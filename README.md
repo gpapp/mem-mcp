@@ -78,7 +78,7 @@ mem-mcp/
 - **Scope-Priority Search** — An explicit `client`/`context` **prioritises** results (sort key `(scopeStrength, score, confidence)`) but **never excludes** them. A record filed under another client, or under none, still comes back — ranked lower. That is what makes it work with two people called John at the same bank: asked for one project, the right one comes first and the other is still findable.
 - **Scope Inference** — When no explicit client is passed, search infers the client from the query text.
 - **Time- and Person-Bounded Search** — `search_facts` and `diary_search_entries` also take `after` / `before` / `person`, and these **narrow** where scope only ranks: a record outside the window is a wrong answer, not a lower-ranked one. A window widens the fetch before filtering, so a narrow range cannot read as "nothing recorded"; `person` resolves through the same confidence gate that guards automatic `MENTIONS` links, and a name that resolves to nothing filters literally rather than matching the nearest stranger. An explicit range beats date phrasing in the query — the rewriter is told not to invent one.
-- **Inactive Client & Context Handling** — Clients untouched for 90 days are auto-deprioritized (−0.15 score, never hidden). Status can be manually pinned via `set_client_status`, `PUT /api/clients/{id}`, or the Clients-tab toggle; pinned clients are never auto-changed. Similarly, projects (contexts) can be toggled active/inactive, applying the same search ranking penalty unless explicitly requested.
+- **Inactive Client & Context Handling** — Clients untouched for 90 days are auto-deprioritized (−0.15 score, never hidden). Status can be manually pinned via `PUT /api/clients/{id}` or the Clients-tab toggle; pinned clients are never auto-changed. Similarly, projects (contexts) can be toggled active/inactive, applying the same search ranking penalty unless explicitly requested.
 - **Clients & Projects Tab** — The client list with activate/deactivate, rename, delete, and the projects nested under each client. An active client / project filter is stated on the tab bar itself and clearable in one click, so the scope you are looking at does not depend on remembering that the default reads "All clients". Each client and project panel answers six questions through a segmented switcher — the count of each is in its pill, so nothing has to be opened to be counted:
   - **Overview** — the **📋 Brief** button (a one-page meeting-prep brief assembled from what is already recorded: where the engagement stands, what is open, recent meetings, and what is known; it renders the plain brief *before* calling the model, so a model failure costs polish rather than the document) and the facts and diary entries filed under the scope. This is the default.
   - **Timeline (N)** — the engagement's date-ordered narrative, with decisions nested under the meeting that took them.
@@ -248,7 +248,6 @@ identity itself as `X-Vault-User` after stripping any inbound copy.
 | `search_facts` | Semantic search for facts with optional category and client/context **ranking**, plus `after` / `before` / `person` **narrowing**, and LLM query rewriting. |
 | `list_clients` | List all clients with their contexts for the current user. |
 | `create_client` | Explicitly create a new client (idempotent). |
-| `set_client_status` | Pin a client active/inactive (pinned status is never auto-changed). |
 | `link_facts` | Create semantic relationships (e.g., `WORKS_ON`) between two facts or diary entries. |
 | `unlink_facts` | Remove a relationship between two facts or diary entries. |
 | `get_fact_neighborhood`| Traverse the knowledge graph around a fact (context exploration). |
@@ -266,20 +265,9 @@ identity itself as `X-Vault-User` after stripping any inbound copy.
 | `find_skills` | Scan the skills directory and list each skill's name, description and path. |
 | `get_skill_workflow` | Retrieve the detailed Markdown workflow for a specific skill. |
 | `list_action_items` | List commitments — what is owed, by whom, and by when. `client`/`context` here **filter** rather than rank. |
-| `save_action_item` | Record a commitment that did not come out of a diary entry. |
-| `update_action_item` | Mark a commitment done, dropped, or move its owner or deadline. |
 | `list_decisions` | The decision log for an engagement, newest first, including what each replaced. |
-| `save_decision` | Record a decision that did not come out of a diary entry. |
-| `supersede_decision` | Say explicitly that one decision replaced another. |
-| `list_deliverables` | The artifacts shipped for an engagement, newest first. `client`/`context` filter rather than rank. |
-| `save_deliverable` | Record an artifact that did not come out of a diary entry. |
-| `update_deliverable` | Change a deliverable's status, kind, name or delivery date. |
 | `client_timeline` | One engagement's story, newest first and grouped by month: meetings, decisions, closed commitments and records added. |
-| `client_brief` | Assemble a one-page briefing for one engagement out of what is already recorded. |
 | `stakeholder_roster` | Who is on this engagement, what their role is, and when each was last mentioned. |
-| `list_shared_with_me` | List clients and projects shared with the caller by other owners. |
-| `accept_share_link` | Accept a share link token and create a grant for the caller. |
-| `list_share_grants` | List the recipients of a shared client or project (owner only). |
 
 ## Quick Start (Docker)
 
@@ -622,7 +610,7 @@ A vault owner can share a single client or context with another signed-in user v
 
 - Feature flag `MEM_SHARING_ENABLED` (default 0). Enable to turn on.
 - Endpoints: `POST /api/share/links`, `GET /api/share/links`, `DELETE /api/share/links/{id}`, `POST /api/share/accept/{token}`, `POST /api/share/grants`, `GET /api/share/grants`, `PUT /api/share/grants/{id}`, `DELETE /api/share/grants/{id}`, `GET /api/share/mine`, `GET /api/audit`, plus `GET /share/{token}` (the landing page a link opens).
-- MCP tools: `list_shared_with_me`, `accept_share_link`, `list_share_grants`.
+- MCP tools: none (sharing is managed through the GUI/API).
 - Records created under a shared target are stored under the owner's userId with `createdBy`/`updatedBy` set.
 - Audit log in a separate SQLite DB (`MEM_AUDIT_DB`), 90-day retention (`MEM_AUDIT_KEEP_DAYS`). The grants are the sole source of truth — there is no Neo4j mirror, so `audit.db` is copied into every savepoint.
 - Link TTL default 30 days (`MEM_SHARE_LINK_TTL_DAYS`), max 50 recipients (`MEM_SHARE_MAX_RECIPIENTS`).

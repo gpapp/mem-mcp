@@ -138,37 +138,20 @@ def _format_facts_md(facts: list) -> str:
 @mcp.tool()
 @monitor_mcp_tool("add_fact", context_provider=_current_user)
 async def add_fact(name: str, text: str, category: str, client: Optional[str] = None, context: Optional[str] = None):
-    """
-    Save a new fact or memory to the knowledge graph.
-    'name' should be a concise header for the fact.
-    'text' should be the detailed content of the fact. Use Markdown formatting (bold for field labels, bullet lists, etc.) to ensure readable output.
-    'category' should be one of: People, Technology, Client, Project, Tool.
+    """Save a fact to the knowledge graph.
 
-    SCOPING — IMPORTANT. Almost every fact belongs to a client and (when known) a
-    project context. Always pass `client` and `context` when you know them, or the
-    fact is filed unscoped and will only ever surface in global (unfiltered) search.
-    The `client` and `context` arguments drive scope-priority ranking: a fact filed
-    under Deutsche Bank / DB AI Adoption sorts ahead of a generically-named one
-    when those are asked for, and feeds the reclassify / merge / graph filters.
+    Args:
+        name: concise fact header.
+        text: detailed Markdown content (bold field labels, bullets).
+        category: People, Technology, Client, Project, or Tool.
+        client: organisation scope (e.g. "Deutsche Bank"). Reuses stored spelling or creates client; prefer canonical name from `list_clients`.
+        context: project within `client` (e.g. "DB AI Adoption"); created if missing only when `client` is given.
 
-      client  - the organisation the fact is about (e.g. "Deutsche Bank"). The
-                stored spelling is reused if it matches; otherwise a new client
-                node is created, so pass the canonical name, ideally via list_clients first.
-      context - the project within that client (e.g. "DB AI Adoption"). Created if
-                missing, but only when `client` is also given.
+    Behavior:
+        - Always pass known client/context; omitting leaves fact unscoped and hurts scope-priority search/reclassify/merge/graph filters.
+        - People facts: **Role:**, **Company/Team:**, **Domain:**, **Notes:**; include **Client:**/**Project:** lines matching passed scope.
 
-    People facts should follow this format:
-    **Role:** [job title or function]
-    **Company/Team:** [organization or team name]
-    **Domain:** [area of expertise or responsibility]
-    **Notes:** [any other relevant stable information]
-    (Add **Client:** and **Project:** lines mirroring the `client`/`context` you pass so they agree.)
-
-    Other categories should use similar structured Markdown: bold field labels followed by content.
-
-    `client` and `context` are optional in type only; omitting them leaves the
-    fact unclassified. Prefer passing the real scope over guessing.
-    """
+    Returns: success message with memory ID."""
     user_id = _current_user()
     client_id = None
     context_id = None
@@ -193,73 +176,26 @@ async def add_fact(name: str, text: str, category: str, client: Optional[str] = 
 @mcp.tool()
 @monitor_mcp_tool("search_facts", context_provider=_current_user)
 async def search_facts(query: str, category: Optional[str] = None, limit: int = 5, top_p: float = 0.5, names_only: bool = False, client: Optional[str] = None, context: Optional[str] = None, after: Optional[str] = None, before: Optional[str] = None, person: Optional[str] = None):
-    """
-    Search for facts in the knowledge graph. Returns Markdown-formatted results.
+    """Search facts by keyword/vector blend. Returns Markdown with `confidence` (0-1) and `evidence`.
 
-    SCOPE - pass `client` (and optionally `context`) whenever you want a particular
-    organisation's facts to surface first. Scope PRIORITISES instead of filtering:
-    records filed under another client, or under none, still come back, ranked lower.
-    Ask unscoped only when you genuinely want the whole vault.
+    Scope (`client`, `context`) PRIORITISES, never filters: other/unscoped records still return, ranked lower. Ask unscoped only for whole-vault search.
+    Narrowing (`after`, `before`, `person`) REMOVES records. Explicit after/before win over date phrasing in query.
 
-    HOW TO QUERY — use keywords that appear in fact names, not natural language:
-      Good: "Alice" (name), "SAP" (keyword), "DB AI Adoption" (project name),
-            "work" (broad keyword), "project" (category word), "2026" (year)
-      Bad:  "who do I work with on AI projects" (too verbose),
-            "things I need to follow up on" (abstract),
-            "what am I passionate about" (no matching facts)
+    Query: short keywords/names/dates, not long natural language. Short queries (<=2 words) skip LLM rewrite; longer queries are rewritten/cached per query+filters.
+    Evidence: exact/alias/first+last/first_name = same record; partial_token/fuzzy_name/surname_strong/name_conflict = near miss. Unconfirmed matches are NOT the same record - never link/merge/update/report them as found.
 
-    Short queries (≤2 words) go direct to the vector index — no LLM rewrite.
-    Longer queries are rewritten by a tiny LLM (cached per unique query+filters,
-    so repeating the same search within a session is free).
+    Args:
+        query: keyword/short phrase.
+        category: optional People/Technology/Client/Project/Tool.
+        limit: max confirmed results (default 5).
+        top_p: min confidence (default 0.5). 0.75 ~= exact/alias/first+last; 0.35 includes fuzzy.
+        names_only: if True, return confirmed fact names only.
+        client: optional client to prioritise; abbreviations like "DB" resolve. Never filters.
+        context: optional project within client, resolved against that client's projects, weighted double.
+        after/before: inclusive ISO date/datetime bounds; date-only covers whole day; records with no date are outside any window.
+        person: mention filter; resolves to stored People record first, else literal string.
 
-    The search combines Neo4j substring matching (fast, exact) with Qdrant
-    vector similarity (semantic), then re-scores every hit as a normalized
-    confidence in 0-1. Each result shows `confidence` and `evidence`:
-      evidence=exact / alias / first+last / first_name — same record
-      evidence=partial_token / fuzzy_name / surname_strong / name_conflict — near miss
-    Results are split into confirmed matches and an "Unconfirmed matches"
-    section. Unconfirmed results are NOT the same record; never link, merge, or
-    update them, and do not report them as found.
-
-    NARROWING (different from SCOPE) — `after`, `before` and `person` REMOVE
-    records, where `client`/`context` only rank them. Use them when you already
-    know which records are in question:
-      after/before: inclusive ISO date or datetime bounds, e.g. "2026-01-01".
-            A date-only bound covers that whole day. A record with no date is
-            outside every window rather than inside it.
-      person: only records that mention this person by name. The name resolves
-            to a stored People record first, so a near-miss spelling lands on
-            the record you meant; if it resolves to nothing the literal string
-            is used, and the answer says it found nobody rather than guessing.
-    An explicit `after`/`before` WINS over time phrasing in the query: the
-    rewrite is told not to add a date expression, and one it adds anyway is
-    stripped, so "last quarter" plus an explicit range means the range.
-
-    Parameters:
-      query: keyword or short phrase matching fact names/content
-      category: optional filter ('People', 'Technology', 'Client', 'Project', 'Tool')
-      limit: max confirmed results (default 5)
-      top_p: minimum confidence (0-1, default 0.5). Raise to 0.75 to require an
-        exact name/alias/first+last, lower to 0.35 to include fuzzy name hits
-      names_only: if True, returns only fact names as newline-separated list
-      client: optional client to PRIORITISE (e.g. "Deutsche Bank", or "DB" — the
-        abbreviation declared in "Deutsche Bank (DB)" resolves automatically).
-        This never filters: records filed under another client, or under none,
-        still come back, ranked lower.
-      context: optional project within the client (e.g. "DB AI Adoption"). It is
-        resolved only against that client's own projects and weighted double,
-        because a project is the finer discriminator.
-
-    Scope results show `🎯 scope: <tier> (<client> · <context>)`, where tier is
-    assigned (FOR_CLIENT / IN_CONTEXT edge) > relevant (RELEVANT_TO edge) >
-    inferred (named in the text). Unrelated and misclassified records still rank
-    — weakly — rather than disappearing. Call `list_clients` for exact spellings.
-
-    Strategy: If the first search returns weak results, try shorter/simpler queries.
-    For people, use first name only. For projects, use the project name directly.
-    If a name search returns nothing confirmed, the person is not recorded yet —
-    add the fact rather than editing an unconfirmed match.
-    """
+    Returns: Markdown results; scope tier shown as assigned/relevant/inferred. If nothing confirmed for a name, add the fact rather than editing an unconfirmed match. Call `list_clients` for exact spellings."""
     facts = await mem.db_search_memories(query, _current_user(), limit, category, top_p, client, context, after=after, before=before, person=person)
     if names_only:
         return "\n".join(f.get("name", "") or f.get("text", "")[:50] for f in facts if f.get("name") and not f.get("weak"))
@@ -379,89 +315,31 @@ async def find_patterns():
 async def diary_save_entry(content: str, name: Optional[str] = None, timestamp: Optional[str] = None, entryId: Optional[str] = None, metadata: Optional[dict] = None, linked_facts: Optional[list[str]] = None, client: Optional[str] = None, context: Optional[str] = None):
     """Save a new diary entry, or update an existing one.
 
-    - content: The entry body. **Pass an empty string with `entryId` to change
-      an entry you cannot resend** — `metadata`, `linked_facts` or both; see
-      "Updating an entry you cannot resend" below.
-    - name: Concise name for the entry. Required for a new entry.
-    - timestamp: ISO-8601 datetime string including time (e.g. '2026-05-15T14:30:00').
-      Required for a new entry. **Must be aligned to 15-minute boundaries**
-      (:00, :15, :30, :45) — round the original time to the nearest 15 minutes.
-      Passing the same timestamp a second time **replaces** the existing entry.
-    - entryId: Optional ID of an existing entry. Use this if you are changing the
-      timestamp of an existing entry to ensure the old one is moved/deleted.
-      Together with an empty `content` it selects the metadata-only path.
-    - metadata: Optional dict of extra fields, e.g. {"original_file": "path/to/file.txt"}.
-      Keys are **merged** into whatever the entry already carries, so sending one
-      field does not drop the others. Send `metadata` alone to update an entry
-      you cannot resend.
-    - An empty `content` with an `entryId` updates **only** what you name:
-      `metadata` merges its keys, `linked_facts` replaces the MENTIONS link set
-      (pass `[]` to clear them). Naming neither is refused rather than treated
-      as a no-op that reports success.
-    - linked_facts: Optional list of fact IDs to link via MENTIONS. Pass [] to clear existing links.
-      When omitted, existing MENTIONS relationships are preserved.
-    - client: Optional client name to scope the entry. Must match an existing
-      client; see "Matching a client or project" below.
-    - context: Optional project name within the client. Must be a project of
-      *that* client; a project belonging to a different client is rejected.
-    - Returns a dict with 'id' (use this to update or delete the entry later),
-      'timestamp' (the ISO string that keys the entry), the resolved 'client'
-      and 'context' as the **stored** spellings (null when not asked for or not
-      matched), and 'metadataOnly': True when nothing but metadata was written.
+    Args:
+    - content: Entry body. For metadata/link-only updates on an existing entry,
+      pass `content=""` with `entryId` and `metadata` and/or `linked_facts`.
+    - name: Concise name. Required for a new entry.
+    - timestamp: ISO-8601 datetime (e.g. '2026-05-15T14:30:00'), required for new
+      entries. **Align to 15-minute boundaries** (:00,:15,:30,:45). Same timestamp
+      replaces the existing entry for that timestamp.
+    - entryId: Existing entry ID. Use when changing timestamp to move/delete old
+      entry, or with empty `content` for metadata/link-only update.
+    - metadata: Optional dict merged into existing metadata (does not drop other keys).
+    - linked_facts: Optional fact IDs to MENTIONS-link. `[]` clears links; omit to
+      preserve existing links. With empty `content`+`entryId`, replaces the link set.
+    - client/context: Optional scope. Must match existing client/project; nothing is
+      created. Abbreviations/near-misses resolve to stored names; no match is an
+      error listing candidates. `context` must belong to `client`.
 
-    ## Matching a client or project
+    Behavior:
+    - New entry: requires name, timestamp, non-empty content.
+    - Metadata/link-only update: `entryId` + `content=""` + (`metadata` and/or
+      `linked_facts`); naming neither is refused. No re-embed/keyword/LLM call.
+    - Body rewrite: `entryId` + non-empty content; missing name/timestamp are read
+      from stored row. Unknown `entryId` is an error (omit entryId to create).
 
-    `client` and `context` are matched against what already exists — an exact
-    match first, then the stored names' own abbreviations, then an LLM asked to
-    pick the closest existing name. **Nothing is created.** If a name matches
-    nothing, the call fails with an error naming the candidates instead of
-    quietly adding a near-duplicate node that no later query resolves to.
-
-    So `"DB"` finds `Deutsche Bank (DB)` through its declared abbreviation, and
-    a near-miss is approximated rather than duplicated — but `"Acme Corp"` in a
-    vault with no such client is an error, not a new client. The `client` and
-    `context` returned in the response are the spellings actually used, so
-    check them if the entry landed somewhere you did not expect.
-
-    ## Updating an entry you cannot resend
-
-    A long transcription is expensive to re-send: it has to be read back, split,
-    embedded and re-keyworded. To change an entry you do not have the body of,
-    pass the existing entry's `id` as `entryId` with `content` empty, and name
-    what you are changing:
-
-        # metadata only
-        diary_save_entry(content="", entryId="...", metadata={"original_file": "meeting.md"})
-        # link facts to it, no re-embed
-        diary_save_entry(content="", entryId="...", linked_facts=["<fact id>", ...])
-        # both at once
-        diary_save_entry(content="", entryId="...", metadata={"topic": "..."}, linked_facts=[...])
-
-    `linked_facts` **replaces** the link set — it removes the MENTIONS edges not
-    in the list and adds the ones that are missing, so attaching a fact after a
-    wrong id was sent corrects it instead of accumulating. Pass `[]` to clear
-    them all.
-
-    The body, name, timestamp and keywords are left exactly as they are, and no
-    embedding or LLM call is made. Naming neither `metadata` nor `linked_facts`
-    is refused, because a call that changes nothing and reports success is a
-    write you cannot see the result of. **Do not do this for a new entry** — an
-    empty body with no `entryId` is rejected rather than stored as a blank entry.
-
-    ## Replacing the body of an existing entry
-
-    An `entryId` with **non-empty** `content` rewrites that entry's body:
-
-        diary_save_entry(content="...", entryId="...")
-
-    `name` and `timestamp` are read from the stored row when you do not send
-    them, because the id already names the entry and those two fields *encode*
-    it — demanding them back left a caller holding a new body and no stored name
-    with no valid call at all. Send either only to change it.
-
-    An `entryId` that matches none of your entries is an error, not a new entry:
-    a create is what you get by omitting `entryId`, and silently creating on a
-    stale id is a second entry nobody asked for.
+    Returns: dict with `id`, `timestamp`, resolved `client`/`context` (stored
+    spellings or null), and `metadataOnly: true` for metadata/link-only writes.
     """
     user = _current_user()
     metadata_only = entryId is not None and not (content or "").strip()
@@ -545,71 +423,33 @@ async def diary_save_entry(content: str, name: Optional[str] = None, timestamp: 
 @mcp.tool()
 @monitor_mcp_tool("diary_search_entries", context_provider=_current_user)
 async def diary_search_entries(query: str, limit: int = 3, top_p: float = 0.4, client: Optional[str] = None, context: Optional[str] = None, after: Optional[str] = None, before: Optional[str] = None, person: Optional[str] = None):
-    """
-    Search diary entries by vector similarity. Best for finding entries about specific topics.
+    """Search diary entries by vector similarity.
 
-    SCOPE - pass `client` (and optionally `context`) whenever you want one
-    organisation's or one project's entries to surface first. Scope PRIORITISES
-    instead of filtering: entries filed under another client, or under none,
-    still come back, ranked lower.
+    Scope (`client`, `context`) PRIORITISES, never filters; other/unscoped entries still return, ranked lower.
+    Narrowing (`after`, `before`, `person`) REMOVES entries; explicit after/before win over date phrasing.
 
-    HOW TO QUERY — use topic keywords or dates, not full sentences:
-      Good: "SAP evaluation" (topic), "Deutsche Bank" (client), "AI kickoff" (event),
-            "May 2026" (date), "2026-07-15" (ISO date), "meeting with Tim" (event)
-      Bad:  "what did I discuss with the client last week" (too verbose),
-            "things that happened recently" (too vague)
+    Args:
+        query: topic keywords or date string (e.g. "SAP evaluation", "May 2026"); avoid long natural-language questions.
+        limit: max results (default 3).
+        top_p: similarity threshold (default 0.4).
+        client: optional client to prioritise; abbreviations resolve. Never filters.
+        context: optional project within client, weighted double.
+        after/before: inclusive ISO date/datetime; date-only covers whole day.
+        person: mention filter by person name.
 
-    Date-aware queries work well: "May 2026", "2026-07", "last Tuesday"
-
-    NARROWING (different from SCOPE) — `after`, `before` and `person` REMOVE
-    entries, where `client`/`context` only rank them. `after`/`before` take an
-    inclusive ISO date or datetime (a date-only bound covers the whole day);
-    `person` keeps only entries that mention that person by name. An explicit
-    range wins over date phrasing in the query.
-
-    Parameters:
-      query: topic keywords or date string
-      limit: max results (default 3)
-      top_p: similarity threshold (default 0.4)
-      client: optional client to PRIORITISE (abbreviations resolve, e.g. "DB").
-        Never filters — other clients' entries still return, ranked lower.
-      context: optional project within the client, weighted double.
-
-    Returns list of entries with: id, timestamp, date, name, content, score, mentions,
-    keywords, clientName, clientId, contextName, contextId, metadata, scopeStrength,
-    scope. Use 'id' with diary_delete_entry or diary_save_entry to modify entries.
-    """
+    Returns: entries with id, timestamp, date, name, content, score, mentions, keywords, clientName, clientId, contextName, contextId, metadata, scopeStrength, scope. Use `id` with diary_delete_entry or diary_save_entry."""
     return await mem.db_search_diary(query, _current_user(), limit, top_p, client, context, after=after, before=before, person=person)
 
 @mcp.tool()
 @monitor_mcp_tool("list_diary_entries", context_provider=_current_user)
 async def list_diary_entries(fromTs: Optional[str] = None, toTs: Optional[str] = None):
-    """
-    List diary entries within a time range, newest first, with their client and
-    project assignment and the file they were imported from.
+    """List diary entries in a time range, newest first.
 
-    - fromTs: Start timestamp (ISO-8601). Defaults to 30 days ago.
-    - toTs: End timestamp (ISO-8601). Defaults to now.
+    Args:
+        fromTs: ISO-8601 start (default 30 days ago).
+        toTs: ISO-8601 end (default now).
 
-    Returns a list of objects, one per entry:
-
-      id            entry id — pass this to diary_save_entry or diary_delete_entry
-      timestamp     ISO-8601 string that keys the entry
-      name          entry name, or "Unnamed"
-      original_file the metadata field recording where the entry came from
-                    (e.g. "meeting.md"); "" when the entry has none
-      client        name of the client this entry is filed under, or null
-      context       name of the project within the client, or null
-
-    `client` and `context` are the stored spellings, so they can be handed
-    straight back to diary_save_entry to re-file an entry. Both are null for an
-    entry that was never classified or that was classified as generic — which
-    is a real outcome, not missing data.
-
-    Use it to see what is already there before saving: an entry created from the
-    same file twice will not collide, because entries are keyed by timestamp
-    rather than by name or filename.
-    """
+    Returns: list of {id, timestamp, name, original_file, client, context}. `client`/`context` are stored spellings (null when unclassified/generic - a real outcome) and can be passed back to diary_save_entry. Entries are keyed by timestamp, not filename."""
     return mem.db_list_diary_entries(_current_user(), fromTs, toTs)
 
 @mcp.tool()
@@ -631,35 +471,19 @@ async def diary_delete_entry(entryId: str):
 @mcp.tool()
 @monitor_mcp_tool("find_duplicates", context_provider=_current_user)
 async def find_duplicates(category: str = "People", limit: int = 50, threshold: float = 0.75, max_cluster: int = 4):
-    """Find clusters of records that are probably the same entity, for review.
+    """Find likely-duplicate record clusters for review (not a plain cosine scan).
 
-    NOT a plain cosine scan. Candidates are filtered to **compatible client and
-    project scope** first, then scored by blended evidence — vector similarity
-    plus name, alias and email matches — so a strong name match cannot by
-    itself override a weak vector. Clusters are only kept when they contain a
-    threshold-qualified core member, which is what stops a chain of weak
-    lookalikes being presented as a duplicate group.
+    Candidates are filtered to compatible client/project scope, then scored by blended evidence (vector + name/alias/email). Clusters require a threshold-qualified core member to avoid weak chains.
 
-    **Check scope before merging.** The same person or project name can
-    legitimately exist under different clients — "Tim" at SAP and "Tim" at
-    Deutsche Bank are two people. Each record carries its scope tier, and two
-    records that surface under the same tier are the ones actually competing; a
-    tier difference is itself a reason NOT to merge. Client abbreviations
-    resolve — `"DB"` finds `Deutsche Bank (DB)` — and `list_clients` gives the
-    exact stored spellings.
+    Before merging: check scope tiers - same name under different clients can be legitimate different entities. Use `suggest_merge` to compare, then `merge_facts` to execute.
 
-    Use `suggest_merge` on a cluster to get a structured comparison, then
-    `merge_facts` to execute what you decided.
+    Args:
+        category: category to search (default 'People').
+        limit: max items to fetch (default 50).
+        threshold: starting similarity threshold (default 0.75); raised iteratively if clusters exceed max_cluster.
+        max_cluster: max items per cluster (default 4).
 
-    - category: category to search (default 'People')
-    - limit: max items to fetch (default 50)
-    - threshold: starting similarity threshold (default 0.75). If clusters exceed
-      max_cluster, threshold is increased iteratively.
-    - max_cluster: max items per cluster (default 4). Large clusters are split
-      by increasing threshold.
-    - Returns clusters with an avg_similarity score, the scope each record sits
-      under, and a basic recommendation — never a finished merge.
-    """
+    Returns: clusters with avg_similarity, record scope, and basic recommendation (never a finished merge)."""
     try:
         return await mem.db_find_duplicates(_current_user(), category, limit, threshold, max_cluster)
     except Exception as e:
@@ -669,30 +493,19 @@ async def find_duplicates(category: str = "People", limit: int = 50, threshold: 
 @mcp.tool()
 @monitor_mcp_tool("merge_facts", context_provider=_current_user)
 async def merge_facts(masterId: str, duplicateIds: List[str], mergedName: str, mergedText: str):
-    """Execute a merge you have already reviewed. **Irreversible.**
+    """Execute a reviewed merge. **Irreversible.**
 
-    This is the destructive step: it moves every graph relationship from the
-    duplicates to the master, deletes the duplicate nodes, and records pending
-    Qdrant deletions against the master for the next reconcile. There is no
-    undo, so run `find_duplicates` then `suggest_merge` first, check the scope
-    tiers are the same, and get confirmation before calling this.
+    Before calling: run `find_duplicates`/`suggest_merge`, confirm same scope tiers, and get confirmation. Caller must provide consolidated mergedName/mergedText preserving every detail.
 
-    The caller is responsible for consolidating content before calling this tool:
-    use suggest_merge to retrieve all records, write a comprehensive mergedName
-    and mergedText that preserves every detail from every record, then call this.
+    Behavior: updates master with mergedName/mergedText; moves all graph relationships from duplicates to master; deletes duplicate nodes; records pending Qdrant deletions for reconcile. Requires Neo4j APOC.
 
-    This tool:
-    1. Updates the master record with the provided mergedName and mergedText.
-    2. Moves all graph relationships from duplicates to the master.
-    3. Deletes the duplicate nodes.
+    Args:
+        masterId: surviving record id.
+        duplicateIds: record ids to merge into master.
+        mergedName: consolidated name.
+        mergedText: consolidated Markdown text (bold labels/bullets; People facts keep Role/Company/Domain/Notes).
 
-    mergedText should use Markdown formatting (bold field labels, short paragraphs,
-    and bullets where appropriate) to preserve every detail without creating a wall
-    of text. For People facts: include Role, Company, Domain, and Notes; separate
-    distinct Notes topics with blank lines.
-
-    Requires the Neo4j APOC plugin to be installed (used for dynamic relationship creation).
-    """
+    Returns: success/error message."""
     user = _current_user()
     try:
         master_id, duplicate_ids = await execute_merge(
@@ -712,24 +525,14 @@ async def merge_facts(masterId: str, duplicateIds: List[str], mergedName: str, m
 @mcp.tool()
 @monitor_mcp_tool("suggest_merge", context_provider=_current_user)
 async def suggest_merge(cluster_json: str):
-    """Compare the members of one duplicate cluster. You decide, this reads.
+    """Compare a duplicate cluster; does not merge or pick the master.
 
-    The tool returns every record in the cluster sorted by completeness, with a
-    `suggested_master_id` and the graph relationships each record carries. It
-    does **not** choose the master and it does **not** merge — that is yours, and
-    deliberately: a wrong merge moves graph edges and deletes the duplicates,
-    which is not recoverable from either side.
+    Args:
+        cluster_json: JSON array of full record dicts (from find_duplicates) or string IDs (fetched automatically).
 
-    Pass the cluster you got from `find_duplicates` straight through as JSON, or
-    hand it a list of ids and it will fetch them. `cluster_json` may be:
-      - A JSON array of full record dicts (from find_duplicates output), OR
-      - A JSON array of string IDs — records will be fetched automatically.
+    Returns: records sorted by completeness with `suggested_master_id` and graph relationships.
 
-    Before deciding: read every record's `text` and extra fields, check the
-    scope tier above (same name under different clients is not a duplicate), and
-    write a consolidated `mergedName`/`mergedText` that keeps every unique fact
-    rather than the longest version. Then call `merge_facts` with it.
-    """
+    Before deciding: review all text/fields, check scope tiers (same name in different clients may not be duplicates), then call `merge_facts` with consolidated mergedName/mergedText preserving every unique fact."""
     import json
 
     try:
@@ -867,22 +670,6 @@ async def create_client(name: str):
         return {"id": existing["id"], "name": existing["name"], "created": False}
     client_id = await mem.db_create_client(name, user)
     return {"id": client_id, "name": name.strip(), "created": True}
-
-@mcp.tool()
-@monitor_mcp_tool("set_client_status", context_provider=_current_user)
-async def set_client_status(clientId: str, active: bool):
-    """
-    Manually pin a client as active or inactive.
-    Inactive clients are deprioritized (not hidden) in unscoped global search.
-    Pinned status is never overridden by automatic activity tracking.
-    Returns confirmation or a not-found error.
-    """
-    found = await mem.db_set_client_active(clientId, active, _current_user())
-    if not found:
-        return f"Error: client '{clientId}' not found."
-    state = "active" if active else "inactive"
-    return f"Client '{clientId}' pinned as {state}."
-
 @mcp.tool()
 @monitor_mcp_tool("find_skills", context_provider=_current_user)
 async def find_skills():
@@ -917,69 +704,12 @@ async def get_skill_workflow(skillName: str):
     path = os.path.join(skill_catalogue.default_skills_dir(), f"{skillName}.md")
     with open(path, "r", encoding="utf-8") as f:
         return f.read()
-
-
-# ---------------------------------------------------------------------------
-# Project/context sharing (Phase 7)
-# ---------------------------------------------------------------------------
-@mcp.tool()
-@monitor_mcp_tool("list_shared_with_me", context_provider=_current_user)
-async def list_shared_with_me():
-    """List clients/contexts shared with the current user by other owners."""
-    if not sharing.sharing_enabled():
-        return "Sharing is disabled on this server."
-    user = _current_user()
-    grants = sharing.accessible_grants(user)
-    if not grants:
-        return "_Nothing is shared with you._"
-    lines = ["## Shared with me\n"]
-    for g in grants:
-        lines.append(f"- **{g.get('targetType')}** `{g.get('targetId')}` — "
-                    f"owner `{g.get('owner_user_id')}`, permission `{g.get('permission')}`")
-    return "\n".join(lines)
-
-
-@mcp.tool()
-@monitor_mcp_tool("accept_share_link", context_provider=_current_user)
-async def accept_share_link(token: str):
-    """Accept a share link token and create a grant for the current user."""
-    if not sharing.sharing_enabled():
-        return "Sharing is disabled on this server."
-    user = _current_user()
-    try:
-        accepted = audit.accept_share_link(token, user)
-    except audit.ShareLimitError as e:
-        return f"Error: {e}"
-    except ValueError as e:
-        return f"Error: {e}"
-    return (f"Accepted share: {accepted.get('targetType')} `{accepted.get('targetId')}` "
-            f"from `{accepted.get('owner_user_id')}` with `{accepted.get('permission')}` access"
-            + (" (already had access)" if accepted.get("already_had_access") else "") + ".")
-
-
-@mcp.tool()
-@monitor_mcp_tool("list_share_grants", context_provider=_current_user)
-async def list_share_grants(targetType: str, targetId: str):
-    """List recipients of a shared client/context (owner only)."""
-    if not sharing.sharing_enabled():
-        return "Sharing is disabled on this server."
-    user = _current_user()
-    rows = audit.list_grants_for_target(user, targetType.strip(), targetId.strip())
-    if not rows:
-        return "_No recipients._"
-    lines = [f"## Recipients of {targetType} `{targetId}`\n"]
-    for r in rows:
-        lines.append(f"- `{r.get('grantee_user_id')}` — {r.get('permission')} "
-                    f"({'revoked' if r.get('revoked_at') else 'active'})")
-    return "\n".join(lines)
-
-
 # ---------------------------------------------------------------------------
 # Action items
 #
 # Commitments are the one thing a consultant is actually measured on, and until
-# now they existed only as bullets inside a diary body. These three tools are
-# the read and write halves of the register the diary save path fills.
+# now they existed only as bullets inside a diary body. This tool reads the
+# register the diary save path fills; writes happen in the dashboard/API.
 # ---------------------------------------------------------------------------
 
 def _action_scope_ids(client, context, user):
@@ -1054,29 +784,17 @@ async def list_action_items(client: Optional[str] = None,
                             context: Optional[str] = None,
                             status: Optional[str] = None,
                             dueBefore: Optional[str] = None):
-    """
-    List commitments — what is owed, by whom, and by when.
+    """List commitments (from diary `## Actions` / `## Open Questions`).
 
-    This is the register the diary save path fills from `## Actions` and
-    `## Open Questions` bullets. Use it to answer "what is outstanding for this
-    client", "what is overdue", or "what did I promise in that meeting".
+    `client`/`context` FILTER (not scope-priority): other engagements are wrong answers. Unknown client name widens to whole vault to avoid typo-as-empty.
 
-    Unlike search scope, `client` and `context` here **filter**: the panel is
-    asking a closed question, so an item filed under another engagement is not
-    a lower-ranked answer, it is a wrong one.
+    Args:
+        client: client name (abbreviations resolve).
+        context: project within client.
+        status: open|done|dropped. Default: open when no scope given; all statuses when scoped.
+        dueBefore: ISO date; keep items due on or before it.
 
-    Parameters:
-      client: client name to narrow to (abbreviations resolve against the
-        stored names). An unknown name widens to the whole vault rather than
-        returning nothing, so a typo cannot look like "no commitments".
-      context: project name within that client.
-      status: one of 'open', 'done', 'dropped'. Defaults to open items only
-        when no client or context is given, and to every status when one is.
-      dueBefore: ISO date; keeps items due on or before it.
-
-    Returns Markdown grouped into Overdue / This week and later / No due date.
-    Each row carries its `id` for `update_action_item`.
-    """
+    Returns: Markdown grouped Overdue / This week and later / No due date; each row carries id."""
     user = _current_user()
     client_id, context_id = _action_scope_ids(client, context, user)
     rows = mem.db_list_action_items(user, client_id=client_id, context_id=context_id,
@@ -1085,85 +803,6 @@ async def list_action_items(client: Optional[str] = None,
     if client:
         heading = f"Action Items — {client}"
     return _format_action_items(rows, heading)
-
-
-@mcp.tool()
-@monitor_mcp_tool("save_action_item", context_provider=_current_user)
-async def save_action_item(text: str, owner: Optional[str] = None,
-                           dueAt: Optional[str] = None,
-                           client: Optional[str] = None,
-                           context: Optional[str] = None):
-    """
-    Record a commitment that did not come out of a diary entry.
-
-    Most items are extracted from a meeting's `## Actions` bullet list, so this
-    is for the ones that are not: something agreed in a corridor, a promise made
-    in a call nobody transcribed. Writing it here gives it the same lifecycle as
-    an extracted item — owner, deadline, status, scope, and a place in the
-    panel.
-
-    Parameters:
-      text: what is owed. Write it as an action ("send the architecture doc"),
-        not as a note.
-      owner: who owes it. A person's name, or "me".
-      dueAt: ISO date (YYYY-MM-DD). Omit it when no date was named — a guessed
-        deadline is worse than a missing one, because a missing one reads as
-        "no date" and a guess reads as a fact.
-      client / context: the engagement this belongs to. Resolved to stored
-        names; an unknown name records the item unscoped rather than creating a
-        duplicate client.
-
-    Returns the created item, including its `id`.
-    """
-    user = _current_user()
-    client_id, context_id = _action_scope_ids(client, context, user)
-    result = mem.db_create_action_item(user, text, owner=owner, due_at=dueAt,
-                                       client_id=client_id, context_id=context_id)
-    if not result.get("ok"):
-        return f"Could not record the action item: {result.get('reason')}"
-    item = result["item"]
-    return (f"Recorded action item `{item['id']}`: {item['text']}"
-            + (f" — **{item['owner']}**" if item.get("owner") else "")
-            + (f" — due `{str(item['dueAt'])[:10]}`" if item.get("dueAt") else "")
-            + ".")
-
-
-@mcp.tool()
-@monitor_mcp_tool("update_action_item", context_provider=_current_user)
-async def update_action_item(id: str, status: Optional[str] = None,
-                             dueAt: Optional[str] = None,
-                             owner: Optional[str] = None,
-                             text: Optional[str] = None):
-    """
-    Mark a commitment done, dropped, or move its owner or deadline.
-
-    `status` is the field this exists for: a register nobody can close is a list
-    of guilt rather than a list of work. Allowed values are 'open', 'done' and
-    'dropped'; a re-extraction from the source meeting will not reopen a
-    completed item, so marking it done is safe.
-
-    Parameters:
-      id: the item id from `list_action_items`.
-      status: 'open', 'done' or 'dropped'.
-      dueAt: ISO date (YYYY-MM-DD), or an empty string to clear it.
-      owner: replaces the owner.
-      text: replaces the wording, and its matching key, so a later
-        re-extraction recognises the edited bullet instead of adding a second
-        item for it.
-
-    Returns the updated item, or a refusal naming the reason.
-    """
-    if dueAt == "":
-        dueAt = None
-    result = mem.db_update_action_item(id, _current_user(), status=status,
-                                       due_at=dueAt, owner=owner, text=text)
-    if not result.get("ok"):
-        return f"Could not update action item `{id}`: {result.get('reason')}"
-    item = result["item"]
-    return (f"Updated `{item['id']}` — `{item['status']}`: {item['text']}"
-            + (f" — **{item['owner']}**" if item.get("owner") else "")
-            + (f" — due `{str(item['dueAt'])[:10]}`" if item.get("dueAt") else "")
-            + ".")
 
 
 def _format_decisions(rows, heading="Decisions"):
@@ -1207,31 +846,17 @@ async def list_decisions(client: Optional[str] = None,
                          context: Optional[str] = None,
                          status: Optional[str] = None,
                          includeSuperseded: bool = True):
-    """
-    List the decisions recorded for an engagement, newest first.
+    """List engagement decisions, newest first (from diary `## Decisions`).
 
-    This is the register the diary save path fills from `## Decisions`. Use it
-    to answer "why did we choose this", "who signed off on it", and — the
-    question a bullet list cannot answer — "is this still what we are doing, or
-    did something replace it?".
+    `client`/`context` FILTER (not scope-priority): other engagements are wrong answers. Unknown client name widens to whole vault to avoid typo-as-empty.
 
-    Like the commitment register and unlike search scope, `client` and
-    `context` **filter**: a decision from another engagement is a wrong answer,
-    not a lower-ranked one.
+    Args:
+        client: client name (abbreviations resolve).
+        context: project within client.
+        status: active|superseded|reversed|withdrawn.
+        includeSuperseded: keep replaced decisions (default true) to preserve history.
 
-    Parameters:
-      client: client name to narrow to (abbreviations resolve against the
-        stored names). An unknown name widens to the whole vault rather than
-        returning nothing, so a typo cannot look like "no decisions".
-      context: project name within that client.
-      status: one of 'active', 'superseded', 'reversed', 'withdrawn'.
-      includeSuperseded: keep decisions that have been replaced (default true).
-        A log that hides them shows the current answer with no history, which
-        is the state this register exists to escape.
-
-    Returns Markdown, newest first. Each row carries its `id` for
-    `supersede_decision`, and a superseded row names what replaced it.
-    """
+    Returns: Markdown rows with id; superseded rows name what replaced them."""
     user = _current_user()
     client_id, context_id = _action_scope_ids(client, context, user)
     rows = mem.db_list_decisions(user, client_id=client_id, context_id=context_id,
@@ -1243,155 +868,15 @@ async def list_decisions(client: Optional[str] = None,
 
 
 @mcp.tool()
-@monitor_mcp_tool("save_decision", context_provider=_current_user)
-async def save_decision(text: str, decider: Optional[str] = None,
-                        decidedAt: Optional[str] = None,
-                        client: Optional[str] = None,
-                        context: Optional[str] = None):
-    """
-    Record a decision that did not come out of a diary entry.
-
-    Most decisions are extracted from a meeting's `## Decisions` bullet list, so
-    this is for the ones that are not: a call nobody transcribed, an email, a
-    conversation in a corridor. Writing it here gives it the same lifecycle —
-    decider, date, status, scope, and a place in the panel.
-
-    Parameters:
-      text: the decision itself, stated as a decision ("we will use Postgres
-        for the ledger"), not as a topic.
-      decider: who signed it off. A person's name, not a team.
-      decidedAt: ISO date (YYYY-MM-DD). Omit it when no date was named — a
-        guessed date is worse than a missing one, because a missing one reads
-        as "undated" and a guess reads as a fact.
-      client / context: the engagement this belongs to. Resolved to stored
-        names; an unknown name records the decision unscoped rather than
-        creating a duplicate client.
-
-    Returns the created decision, including its `id`.
-    """
-    user = _current_user()
-    client_id, context_id = _action_scope_ids(client, context, user)
-    result = mem.db_create_decision(user, text, decider=decider,
-                                    decided_at=decidedAt, client_id=client_id,
-                                    context_id=context_id)
-    if not result.get("ok"):
-        return f"Could not record the decision: {result.get('reason')}"
-    item = result["item"]
-    return (f"Recorded decision `{item['id']}`: {item['text']}"
-            + (f" — **{item['decider']}**" if item.get("decider") else "")
-            + (f" — {item['decidedAt']}" if item.get("decidedAt") else "")
-            + ".")
-
-
-@mcp.tool()
-@monitor_mcp_tool("supersede_decision", context_provider=_current_user)
-async def supersede_decision(id: str, supersededBy: str):
-    """
-    Say that one decision replaced another, explicitly.
-
-    **Supersession is never inferred.** A decision that quietly stops being
-    followed is worse than one that was never logged, because the register then
-    says something false. The only two ways a row becomes superseded are a
-    sentence a human wrote in the minutes (`(superseded by: ...)`) and this
-    call. Nothing guesses from the calendar, from a newer decision on the same
-    topic, or from the text drifting.
-
-    Parameters:
-      id: the decision that stopped applying, from `list_decisions`.
-      supersededBy: the decision that replaced it. Both must belong to the
-        caller's vault.
-
-    Returns the link, or a refusal naming the reason.
-    """
-    user = _current_user()
-    result = mem.db_supersede_decision(id, supersededBy, user)
-    if not result.get("ok"):
-        return f"Could not supersede `{id}`: {result.get('reason')}"
-    return f"`{id}` is superseded by `{supersededBy}`."
-
-
-@mcp.tool()
-@monitor_mcp_tool("client_brief", context_provider=_current_user)
-async def client_brief(client: str, context: Optional[str] = None):
-    """
-    Assemble a one-page briefing for one engagement, out of what is already
-    recorded. Use it before a meeting, a steering committee or a status call.
-
-    It gathers the client's projects, its open commitments (overdue first), the
-    most recent meetings and the facts on file, and writes them up. Everything
-    in it is attributed to a record that exists -- it does not research, infer
-    or fill gaps with plausible detail.
-
-    `client` is a client name; `context` narrows it to one project. Both accept
-    the spellings `list_clients` returns, and an abbreviation declared in a
-    stored name (e.g. "DB" for "Deutsche Bank (DB)"). An unknown name is an
-    error rather than a guess, because the brief names the client at the top
-    and a wrong one is read out loud.
-
-    Returns Markdown. When the model is unavailable the same brief comes back
-    unpolished rather than as an error -- a plain list is still worth reading
-    on the way into a meeting.
-    """
-    clients = mem.db_list_clients(_current_user()) or []
-    wanted = (client or "").strip().lower()
-    found = None
-    for row in clients:
-        name = (row.get("name") or "").strip()
-        if name.lower() == wanted:
-            found = row
-            break
-    if found is None:
-        for row in clients:
-            name = (row.get("name") or "").strip().lower()
-            if wanted and (wanted in name or name in wanted):
-                found = row
-                break
-    if found is None:
-        known = ", ".join(sorted(row.get("name") or "?" for row in clients)) or "none"
-        return f"No client matches '{client}'. Known clients: {known}."
-
-    context_id = None
-    if context:
-        wanted_context = context.strip().lower()
-        for row in found.get("contexts") or ():
-            if (row.get("name") or "").strip().lower() == wanted_context:
-                context_id = row.get("id")
-                break
-        if context_id is None:
-            known = ", ".join(row.get("name") or "?" for row in found.get("contexts") or ()) or "none"
-            return (f"No project matches '{context}' under {found.get('name')}. "
-                    f"Known projects: {known}.")
-
-    try:
-        result = await mem.db_build_brief(found["id"], _current_user(),
-                                          context_id=context_id)
-    except ValueError as e:
-        return f"Could not build the brief: {e}"
-    return result["markdown"]
-
-
-@mcp.tool()
 @monitor_mcp_tool("stakeholder_roster", context_provider=_current_user)
 async def stakeholder_roster(client: str, context: Optional[str] = None):
-    """
-    Who is on this engagement, what their role is, and when each of them was
-    last mentioned in a meeting note.
+    """List engagement stakeholders with role and last-mentioned date (from diary MENTIONS edges).
 
-    Use it to prep for a meeting ("who am I about to sit with?") and to notice
-    a relationship going quiet ("who have I not spoken to in two months?"). It
-    reads edges the diary already wrote -- every saved entry links the people it
-    names -- so a person nobody has written about has no last-seen date rather
-    than a guessed one.
+    Args:
+        client: client name (exact/known spelling; unknown is error, not nearest-match).
+        context: optional project name within client.
 
-    `client` is a client name and `context` narrows it to one project; both
-    accept the spellings `list_clients` returns. An unknown name is an error
-    rather than a nearest-match, because a roster is read out loud.
-
-    Returns Markdown. The `Last spoken` column is the newest diary entry that
-    mentions the person, with the number of days since; a stakeholder with no
-    date is unmeasured, not stale. Rows are ordered quietest-first, and anyone
-    past `MEM_ROSTER_STALE_DAYS` is flagged.
-    """
+    Returns: Markdown roster; last spoken = newest mentioning diary entry/days since. No date means unmeasured (not stale). Ordered quietest-first; `MEM_ROSTER_STALE_DAYS` flags stale contacts."""
     clients = mem.db_list_clients(_current_user()) or []
     wanted = (client or "").strip().lower()
     found = None
@@ -1553,26 +1038,14 @@ def _resolve_scope(client: str, context, user):
 @mcp.tool()
 @monitor_mcp_tool("client_timeline", context_provider=_current_user)
 async def client_timeline(client: str, context: Optional[str] = None, limit: int = 200):
-    """
-    The chronological story of one engagement: meetings, the decisions taken in
-    them, the commitments that closed, and when records were added -- merged
-    into one date-sorted stream and grouped by month.
+    """Chronological engagement timeline (meetings, decisions, closed commitments, records added), grouped by month.
 
-    Use it to answer "where did this get to?" and to hand an engagement to a
-    colleague, both of which are questions about sequence rather than about
-    state. `client_brief` says where it stands now; this says how it got there.
+    Args:
+        client: client name.
+        context: optional project name within client.
+        limit: max events (default 200).
 
-    `client` is a client name and `context` narrows it to one project; both
-    accept the spellings `list_clients` returns. Scope is read from the
-    `FOR_CLIENT` / `IN_CONTEXT` edges, so a record whose edges were just
-    changed moves immediately rather than on the next reclassify.
-
-    Returns Markdown, newest month first, with undated rows last. Decisions
-    carry their id so `supersede_decision` can be called on one. On an
-    engagement shared with you, the owner's decision log and commitments are
-    deliberately omitted -- a grant covers the client or project, not their
-    private registers -- and the output says so.
-    """
+    Scope read from FOR_CLIENT/IN_CONTEXT edges. Returns Markdown newest-month-first, undated last; decisions carry ids. Shared engagements omit owner's private decision/commitment registers and state that."""
     user = _current_user()
     found, context_id, error = _resolve_scope(client, context, user)
     if error:
@@ -1623,73 +1096,6 @@ def _format_deliverables(rows, heading="Deliverables"):
         lines.append("- %s — %s (%s), %s" % (prefix, item.get("name"), kind, status))
         lines.append("  _(id: %s)_" % item.get("id"))
     return "\n".join(lines)
-
-
-@mcp.tool()
-@monitor_mcp_tool("list_deliverables", context_provider=_current_user)
-async def list_deliverables(client: str, context: Optional[str] = None,
-                            status: Optional[str] = None,
-                            kind: Optional[str] = None):
-    """List the artifacts delivered for a client or project, newest first.
-
-    `client` / `context` **filter** — an artifact from another engagement is a
-    wrong answer, not a lower-ranked one. `status` is one of draft, in-review,
-    sent, approved; `kind` is one of assessment, roadmap, deck, report, other.
-    """
-    user = _current_user()
-    row, context_id, error = _resolve_scope(client, context, user)
-    if error:
-        return "Error: " + error
-    try:
-        rows = mem.db_list_deliverables(user, client_id=row.get("id"),
-                                        context_id=context_id,
-                                        status=status, kind=kind)
-    except RuntimeError as e:
-        return "Error: %s" % e
-    heading = row.get("name") or client
-    for ctx in row.get("contexts") or ():
-        if context_id and ctx.get("id") == context_id:
-            heading = "%s / %s" % (heading, ctx.get("name"))
-    return _format_deliverables([mem.describe_deliverable(r) for r in rows], heading)
-
-
-@mcp.tool()
-@monitor_mcp_tool("save_deliverable", context_provider=_current_user)
-async def save_deliverable(name: str, client: str, context: Optional[str] = None,
-                           kind: Optional[str] = None, status: Optional[str] = None,
-                           deliveredAt: Optional[str] = None):
-    """Record an artifact that did not come out of a diary entry.
-
-    `kind` is inferred from the name when omitted. `status` defaults to draft —
-    the register never invents that something was sent.
-    """
-    user = _current_user()
-    row, context_id, error = _resolve_scope(client, context, user)
-    if error:
-        return "Error: " + error
-    result = mem.db_create_deliverable(user, name, kind=kind, status=status,
-                                       delivered_at=deliveredAt,
-                                       client_id=row.get("id"),
-                                       context_id=context_id)
-    if not result.get("ok"):
-        return "Error: " + (result.get("reason") or "Could not save.")
-    item = mem.describe_deliverable(result["item"])
-    return "Saved %s (%s, %s)." % (item.get("name"), item.get("kind"),
-                                   item.get("statusLabel"))
-
-
-@mcp.tool()
-@monitor_mcp_tool("update_deliverable", context_provider=_current_user)
-async def update_deliverable(id: str, status: Optional[str] = None,
-                             kind: Optional[str] = None, name: Optional[str] = None,
-                             deliveredAt: Optional[str] = None):
-    """Change a deliverable's status, kind, name or delivery date."""
-    result = mem.db_update_deliverable(id, _current_user(), name=name, kind=kind,
-                                       status=status, delivered_at=deliveredAt)
-    if not result.get("ok"):
-        return "Error: " + (result.get("reason") or "No such deliverable.")
-    item = mem.describe_deliverable(result["item"])
-    return "Updated %s — %s." % (item.get("name"), item.get("statusLabel"))
 
 
 # ---------------------------------------------------------------------------

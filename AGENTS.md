@@ -2036,8 +2036,7 @@ query would either have to filter it out or carry it.
   list return a zeroed / empty result with a WARNING, because a diary save must
   not fail because the register could not be updated.
 
-Surfaces: three MCP tools (`list_action_items`, `save_action_item`,
-`update_action_item`), three GUI routes (`GET /api/action-items`,
+Surfaces: MCP tool `list_action_items`, and three GUI routes (`GET /api/action-items`,
 `POST /api/action-items`, `POST /api/action-items/{id}`), the top-level **✅ Actions** tab (a table filtered by the global client filter, with a Source column that deep-links to the record an item was raised in), the diary entry view's actions badge, and an "Open items" block inside each client and
 project panel fetched by `toggleScopeItems`.
 
@@ -2059,7 +2058,7 @@ and the route wiring.
 
 ### Meeting-Prep Brief
 
-`client_brief` and `GET /api/clients/{id}/brief` answer the question a consultant
+The dashboard brief and `GET /api/clients/{id}/brief` answer the question a consultant
 asks most: *what do I need to know before I walk into this room?* It is a **read**
 that composes reads — no new storage, no extraction, no write path.
 
@@ -2259,7 +2258,7 @@ are stricter than the ones beside them.
 
 **Supersession is explicit, and there are exactly two ways to set it.** A
 sentence a human wrote in the minutes — `(superseded by: we use Postgres)` — or
-an explicit call from `supersede_decision` / `POST /api/decisions/{id}/supersede`.
+an explicit call from the dashboard / `POST /api/decisions/{id}/supersede`.
 Nothing infers it from the calendar, from a newer decision on the same topic, or
 from the text drifting. `_resolve_supersede_links` resolves the written sentence
 against the real rows and binds it **only when exactly one decision has that

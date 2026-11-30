@@ -252,16 +252,11 @@ class RouteWiringTests(unittest.TestCase):
         self.assertIn('@web_app.get("/api/clients/{client_id}/brief"', source)
         self.assertIn('@web_app.get("/api/contexts/{context_id}/brief"', source)
 
-    def test_the_tool_is_registered(self):
+    def test_the_mcp_tool_was_retired_from_the_surface(self):
+        # client_brief was removed from MCP (zero-use context diet); GUI/API remains.
         source = _source("mcp_tools.py")
-        self.assertIn('monitor_mcp_tool("client_brief"', source)
-        self.assertIn("async def client_brief(", source)
-
-    def test_an_unknown_client_is_refused_rather_than_guessed(self):
-        body = _function_body(_source("mcp_tools.py"), "client_brief")
-        self.assertIn("No client matches", body,
-                      msg="the brief names the client at the top; a wrong one "
-                          "is read out loud")
+        self.assertNotIn('monitor_mcp_tool("client_brief"', source)
+        self.assertNotIn("async def client_brief(", source)
 
     def test_the_skill_is_shipped(self):
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
@@ -270,8 +265,8 @@ class RouteWiringTests(unittest.TestCase):
             text = handle.read()
         self.assertTrue(text.startswith("---"))
         self.assertIn("name: meeting-prep", text)
-        self.assertIn("client_brief(", text,
-                      msg="a skill that does not name the tool will be done by hand")
+        self.assertIn("/api/clients/{id}/brief", text,
+                      msg="skill should point to the brief surface")
 
     def test_the_panel_offers_the_brief(self):
         # A feature reachable only by hand-written HTTP is a feature the

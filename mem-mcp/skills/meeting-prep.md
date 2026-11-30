@@ -51,9 +51,10 @@ as if it were this client's is the failure mode worth avoiding.
 Do not open with a summary of what the client does. The reader knows. They are
 asking what is *different* since the last time they looked.
 
-## Use the Tool, or Follow It By Hand
+## Use the Brief, or Follow It By Hand
 
-`client_brief(client, context=None)` does all five steps and writes the page.
+The dashboard's client/project brief (and `GET /api/clients/{id}/brief` /
+`GET /api/contexts/{id}/brief`) does all five steps and writes the page.
 Prefer it: it renders the same material whether or not the model is available,
 so a model outage costs polish and not information.
 

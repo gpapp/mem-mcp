@@ -383,16 +383,11 @@ class CallSiteTests(unittest.TestCase):
         with open(MCP_TOOLS, "r", encoding="utf-8") as handle:
             tree = ast.parse(handle.read())
         names = {n.name for n in tree.body if isinstance(n, ast.AsyncFunctionDef)}
-        for tool in ("list_action_items", "save_action_item", "update_action_item"):
+        self.assertIn("list_action_items", names)
+        # save/update were removed from MCP (zero-use context diet); backend/GUI remain.
+        for tool in ("save_action_item", "update_action_item"):
             with self.subTest(tool=tool):
-                self.assertIn(tool, names)
-
-    def test_the_save_tool_does_not_go_through_the_completion_path(self):
-        # `parse_action_items` must not be reachable from the tools: extraction
-        # is the save path's job, and a tool that parsed would re-derive items
-        # from text the register already reconciled.
-        body = _source(MCP_TOOLS, "save_action_item")
-        self.assertNotIn("parse_action_items", body)
+                self.assertNotIn(tool, names)
 
 
 class DashboardWiringTests(unittest.TestCase):

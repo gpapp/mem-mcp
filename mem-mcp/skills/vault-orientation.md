@@ -89,8 +89,8 @@ sharing an id are one entry, not a duplicate.
    engagement?
 3. `list_diary_entries` — what meetings exist, newest first?
 4. `list_action_items` — what is owed, by whom, and what is overdue?
-5. `client_brief("<client>")` — one page: where it stands, what is open, what is
-   known, and what is missing.
+5. The client/project brief in the dashboard (`GET /api/clients/{id}/brief`) — one
+   page: where it stands, what is open, what is known, and what is missing.
 6. `client_timeline("<client>")` — the same engagement as a story, month by
    month.
 
