@@ -4,6 +4,7 @@ diary_manager.py – Diary entry management, search, and automatic link generati
 
 import json
 import os
+import asyncio
 import time
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -702,6 +703,16 @@ async def sync_diary_mentions(entry_id: str, user_id: str,
             )
 
 
+async def _timed_fanout(label: str, coro):
+    t = time.perf_counter()
+    try:
+        result = await coro
+        return result, int((time.perf_counter() - t) * 1000), None
+    except Exception as e:
+        logger.warning("diary_save_stats %s sync failed: %s", label, e)
+        return None, int((time.perf_counter() - t) * 1000), str(e)
+
+
 async def db_save_diary(content: str, user_id: str, timestamp: str, name: str, metadata: Optional[dict] = None, linked_facts: Optional[list] = None, client_id: Optional[str] = None, context_id: Optional[str] = None) -> str:
     """Upsert a diary entry keyed by user + timestamp. Returns the ISO timestamp string.
     Optional linked_facts is a list of fact IDs to create MENTIONS relationships.
@@ -803,30 +814,39 @@ async def db_save_diary(content: str, user_id: str, timestamp: str, name: str, m
         "date": entry_date,
         "timestamp": timestamp
     })
-    # Auto-link People facts mentioned by name (add-only, fire-and-forget).
-    # The names were extracted alongside the keywords above, so the binding hop
-    # starts straight from them instead of re-reading the entry.
-    people_linked = await _auto_link_people(doc_id, content, user_id, names=people_names)
-    # Commitments come out of the same body the keywords and participants come
-    # from, and are reconciled against what this entry already had rather than
-    # appended. `today` is the entry's own date: "by Friday" means the Friday
-    # after the meeting, and measuring it from the wall clock would move a
-    # three-week-old commitment into next week.
-    actions_sync = await sync_actions_from_text(doc_id, "DiaryEntry", user_id, content,
-                                 today=(entry_date or "")[:10] or None,
-                                 client_id=client_id, context_id=context_id)
-    # Decisions come from the same body, and carry the entry's own date as
-    # their default decidedAt: a decision recorded in March was made in March,
-    # not on the day somebody happened to re-save the file.
-    decisions_sync = await sync_decisions_from_text(doc_id, "DiaryEntry", user_id, content,
-                                   today=(entry_date or "")[:10] or None,
-                                   decided_at=(entry_date or "")[:10] or None,
-                                   client_id=client_id, context_id=context_id)
-    # Deliverables are the artifacts the meeting produced. Extraction only adds
-    # and updates: a re-save that no longer names one does not un-ship it.
-    deliverables_sync = await sync_deliverables_from_text(doc_id, "DiaryEntry", user_id, content,
-                                      delivered_at=(entry_date or "")[:10] or None,
-                                      client_id=client_id, context_id=context_id)
+    # Post-commit fan-out: independent syncs run concurrently. Each is timed
+    # and failure-isolated so one sync does not block others or fail the save.
+    fanout_started = time.perf_counter()
+    (people_res, people_ms, people_err), (actions_res, actions_ms, actions_err), \
+        (decisions_res, decisions_ms, decisions_err), (deliverables_res, deliverables_ms, deliverables_err) = await asyncio.gather(
+        _timed_fanout("people", _auto_link_people(doc_id, content, user_id, names=people_names)),
+        _timed_fanout("actions", sync_actions_from_text(
+            doc_id, "DiaryEntry", user_id, content,
+            today=(entry_date or "")[:10] or None,
+            client_id=client_id, context_id=context_id)),
+        _timed_fanout("decisions", sync_decisions_from_text(
+            doc_id, "DiaryEntry", user_id, content,
+            today=(entry_date or "")[:10] or None,
+            decided_at=(entry_date or "")[:10] or None,
+            client_id=client_id, context_id=context_id)),
+        _timed_fanout("deliverables", sync_deliverables_from_text(
+            doc_id, "DiaryEntry", user_id, content,
+            delivered_at=(entry_date or "")[:10] or None,
+            client_id=client_id, context_id=context_id)),
+    )
+    people_linked = int(people_res) if isinstance(people_res, (int, float)) and not isinstance(people_res, bool) else 0
+    actions_sync = actions_res if isinstance(actions_res, dict) else {"ok": False, "error": actions_err}
+    decisions_sync = decisions_res if isinstance(decisions_res, dict) else {"ok": False, "error": decisions_err}
+    deliverables_sync = deliverables_res if isinstance(deliverables_res, dict) else {"ok": False, "error": deliverables_err}
+
+    def _sync_stat(d, ms, err):
+        out = {k: d.get(k) for k in ("ok", "created", "updated", "closed") if isinstance(d, dict)}
+        out["elapsed_ms"] = ms
+        if err:
+            out["error"] = err
+            out.setdefault("ok", False)
+        return out
+
     logger.info(
         "diary_save_stats %s",
         json.dumps({
@@ -836,12 +856,15 @@ async def db_save_diary(content: str, user_id: str, timestamp: str, name: str, m
             "content_chars": len(content or ""),
             "keywords": len(keywords or []),
             "people_extracted": len(people_names or []),
-            "people_linked": int(people_linked or 0),
-            "actions": {k: actions_sync.get(k) for k in ("ok", "created", "updated", "closed") if isinstance(actions_sync, dict)},
-            "decisions": {k: decisions_sync.get(k) for k in ("ok", "created", "updated", "closed") if isinstance(decisions_sync, dict)},
-            "deliverables": {k: deliverables_sync.get(k) for k in ("ok", "created", "updated", "closed") if isinstance(deliverables_sync, dict)},
+            "people_linked": people_linked,
+            "people_elapsed_ms": people_ms,
+            "people_error": people_err,
+            "actions": _sync_stat(actions_sync, actions_ms, actions_err),
+            "decisions": _sync_stat(decisions_sync, decisions_ms, decisions_err),
+            "deliverables": _sync_stat(deliverables_sync, deliverables_ms, deliverables_err),
             "client_id": bool(client_id),
             "context_id": bool(context_id),
+            "fanout_elapsed_ms": int((time.perf_counter() - fanout_started) * 1000),
             "elapsed_ms": int((time.perf_counter() - started) * 1000),
         }, default=str),
     )
@@ -1406,22 +1429,38 @@ async def db_update_diary(entry_id: str, user_id: str, content: Optional[str] = 
             _stamp_manual_scope(entry_id, "DiaryEntry", user_id)
 
     await publish_db_event(user_id, "diary_changed", {"action": "update", "id": entry_id, "date": entry_date})
-    # Auto-link People facts mentioned by name (add-only, fire-and-forget).
-    # The names came out of the interleaved extraction above, so the binding
-    # hop starts straight from them instead of re-reading the entry.
-    people_linked = await _auto_link_people(entry_id, new_content, user_id, names=people_names)
-    # Same reconciliation the save path runs, against the same entry id, so an
-    # edit updates the register instead of duplicating it.
-    actions_sync = await sync_actions_from_text(entry_id, "DiaryEntry", user_id, new_content,
-                                 today=(entry_date or "")[:10] or None,
-                                 client_id=client_id, context_id=context_id)
-    decisions_sync = await sync_decisions_from_text(entry_id, "DiaryEntry", user_id, new_content,
-                                   today=(entry_date or "")[:10] or None,
-                                   decided_at=(entry_date or "")[:10] or None,
-                                   client_id=client_id, context_id=context_id)
-    deliverables_sync = await sync_deliverables_from_text(entry_id, "DiaryEntry", user_id, new_content,
-                                      delivered_at=(entry_date or "")[:10] or None,
-                                      client_id=client_id, context_id=context_id)
+    # Post-commit fan-out: independent syncs run concurrently. Each is timed
+    # and failure-isolated so one sync does not block others or fail the save.
+    fanout_started = time.perf_counter()
+    (people_res, people_ms, people_err), (actions_res, actions_ms, actions_err), \
+        (decisions_res, decisions_ms, decisions_err), (deliverables_res, deliverables_ms, deliverables_err) = await asyncio.gather(
+        _timed_fanout("people", _auto_link_people(entry_id, new_content, user_id, names=people_names)),
+        _timed_fanout("actions", sync_actions_from_text(entry_id, "DiaryEntry", user_id, new_content,
+            today=(entry_date or "")[:10] or None,
+            client_id=client_id, context_id=context_id)),
+        _timed_fanout("decisions", sync_decisions_from_text(
+            entry_id, "DiaryEntry", user_id, new_content,
+            today=(entry_date or "")[:10] or None,
+            decided_at=(entry_date or "")[:10] or None,
+            client_id=client_id, context_id=context_id)),
+        _timed_fanout("deliverables", sync_deliverables_from_text(
+            entry_id, "DiaryEntry", user_id, new_content,
+            delivered_at=(entry_date or "")[:10] or None,
+            client_id=client_id, context_id=context_id)),
+    )
+    people_linked = int(people_res) if isinstance(people_res, (int, float)) and not isinstance(people_res, bool) else 0
+    actions_sync = actions_res if isinstance(actions_res, dict) else {"ok": False, "error": actions_err}
+    decisions_sync = decisions_res if isinstance(decisions_res, dict) else {"ok": False, "error": decisions_err}
+    deliverables_sync = deliverables_res if isinstance(deliverables_res, dict) else {"ok": False, "error": deliverables_err}
+
+    def _sync_stat(d, ms, err):
+        out = {k: d.get(k) for k in ("ok", "created", "updated", "closed") if isinstance(d, dict)}
+        out["elapsed_ms"] = ms
+        if err:
+            out["error"] = err
+            out.setdefault("ok", False)
+        return out
+
     logger.info(
         "diary_save_stats %s",
         json.dumps({
@@ -1431,12 +1470,15 @@ async def db_update_diary(entry_id: str, user_id: str, content: Optional[str] = 
             "content_chars": len(new_content or ""),
             "keywords": len(keywords or []),
             "people_extracted": len(people_names or []),
-            "people_linked": int(people_linked or 0),
-            "actions": {k: actions_sync.get(k) for k in ("ok", "created", "updated", "closed") if isinstance(actions_sync, dict)},
-            "decisions": {k: decisions_sync.get(k) for k in ("ok", "created", "updated", "closed") if isinstance(decisions_sync, dict)},
-            "deliverables": {k: deliverables_sync.get(k) for k in ("ok", "created", "updated", "closed") if isinstance(deliverables_sync, dict)},
+            "people_linked": people_linked,
+            "people_elapsed_ms": people_ms,
+            "people_error": people_err,
+            "actions": _sync_stat(actions_sync, actions_ms, actions_err),
+            "decisions": _sync_stat(decisions_sync, decisions_ms, decisions_err),
+            "deliverables": _sync_stat(deliverables_sync, deliverables_ms, deliverables_err),
             "client_id": bool(client_id),
             "context_id": bool(context_id),
+            "fanout_elapsed_ms": int((time.perf_counter() - fanout_started) * 1000),
             "elapsed_ms": int((time.perf_counter() - started) * 1000),
         }, default=str),
     )
