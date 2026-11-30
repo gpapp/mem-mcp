@@ -1746,6 +1746,7 @@ async def db_search_memories(query: str, user_id: str, limit: int = 5, category:
     # The rewriter gets the *resolved* names: it echoes them into the query
     # variants, and an unresolvable raw string ("DB" against the node
     # "Deutsche Bank (DB)") would contribute no usable terms.
+    rewrite_started = time.perf_counter()
     query_variants = await rewrite_search_query(
         query,
         category=category,
@@ -1754,6 +1755,7 @@ async def db_search_memories(query: str, user_id: str, limit: int = 5, category:
         expand=not exact_matches,
         no_dates=bool(after or before),
     )
+    rewrite_ms = int((time.perf_counter() - rewrite_started) * 1000)
     # A chunked record occupies one fetch slot per chunk, so the raw limit has to
     # leave room for the family collapsing back down to `limit` records.
     # A window or a person narrows *after* this fetch, so it has to widen the
@@ -1880,6 +1882,7 @@ async def db_search_memories(query: str, user_id: str, limit: int = 5, category:
     final_list = list(merged_results.values())
     if category:
         final_list = [r for r in final_list if r.get("category", "").lower() == category.lower()]
+    merged_count = len(final_list)
 
     # 3b. Narrowing filters. These are the opposite of scope in the paragraph
     # below: scope ranks and removes nothing, a window or a person removes. The
@@ -1890,6 +1893,7 @@ async def db_search_memories(query: str, user_id: str, limit: int = 5, category:
     # why this is a second batched read rather than a filter expression: one
     # query for the surviving ids, not one per record. `fetch_limit` was widened
     # above, so the page this filters was sized to survive the narrowing.
+    date_filtered_out = 0
     if after or before:
         wanted = [r["id"] for r in final_list]
         stamps = {}
@@ -1900,9 +1904,13 @@ async def db_search_memories(query: str, user_id: str, limit: int = 5, category:
                     "RETURN f.id AS id, toString(f.timestamp) AS ts",
                     ids=wanted)
                 stamps = {row["id"]: row["ts"] for row in rows}
+        before_window = len(final_list)
         final_list = [r for r in final_list
                       if timestamp_in_window(stamps.get(r["id"]), after, before)]
+        date_filtered_out = before_window - len(final_list)
 
+    person_filtered_out = 0
+    person_resolved = None
     if person:
         # Resolve the name through the same gate that decides whether an
         # extracted name may become a MENTIONS edge. Nothing above the threshold
@@ -1916,9 +1924,12 @@ async def db_search_memories(query: str, user_id: str, limit: int = 5, category:
                 ownerIds=owner_ids or [user_id])
             candidates = [row["name"] for row in rows if row["name"]]
         canonical = resolve_person_name(person, candidates) or person
+        person_resolved = canonical
+        before_person = len(final_list)
         final_list = [r for r in final_list
                       if mention_in_text(r.get("name"), canonical)
                       or mention_in_text(r.get("text"), canonical)]
+        person_filtered_out = before_person - len(final_list)
 
     # Scope ranking. This is a separate number from `score` and a separate
     # concern from `confidence`: it says how well the record matches the scope
@@ -2015,17 +2026,36 @@ async def db_search_memories(query: str, user_id: str, limit: int = 5, category:
             "knownClients": scope["knownClients"],
         }
 
+    evidence_dist = {}
+    for r in final_list:
+        ev = r.get("evidence", "none")
+        evidence_dist[ev] = evidence_dist.get(ev, 0) + 1
+    conf_vals = [r.get("confidence", 0.0) for r in final_list]
     log_search_stats(
+        kind="fact",
         query=query,
         category=category,
         top_p=top_p,
         name_like=name_like,
         exact_hits=len(exact_matches),
+        rewrite_variants=[q for q, _w in query_variants],
+        rewrite_ms=rewrite_ms,
+        scope_requested_client=want_client,
+        scope_requested_context=want_context,
+        scope_unresolved_client=scope["unresolvedClient"],
+        scope_unresolved_context=scope["unresolvedContext"],
+        merged_candidates=merged_count,
+        date_filtered_out=date_filtered_out,
+        person_filtered_out=person_filtered_out,
+        person_resolved=person_resolved,
         candidates=len(final_list),
         confident=len(confident),
         weak=len(weak),
         returned=len(results),
         elapsed_ms=int((time.perf_counter() - started) * 1000),
+        evidence_dist=evidence_dist,
+        confidence_min=round(min(conf_vals), 3) if conf_vals else None,
+        confidence_max=round(max(conf_vals), 3) if conf_vals else None,
         top=[
             {
                 "name": r.get("name"),

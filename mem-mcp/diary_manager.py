@@ -4,6 +4,7 @@ diary_manager.py – Diary entry management, search, and automatic link generati
 
 import json
 import os
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -14,7 +15,7 @@ from qdrant_client.models import PointStruct, Filter, FieldCondition, MatchValue
 import re
 from common import (
     get_qdrant, get_neo4j, logger, get_embedding, get_llm_response, publish_db_event,
-    DIARY_COLLECTION, QDRANT_URL, clean_extracted_people_names, EXTRACT_MODEL,
+    log_search_stats, DIARY_COLLECTION, QDRANT_URL, clean_extracted_people_names, EXTRACT_MODEL,
     get_extraction_response, LLM_QUERY_MODEL,
 )
 from matching_utils import (
@@ -706,6 +707,7 @@ async def db_save_diary(content: str, user_id: str, timestamp: str, name: str, m
     Optional linked_facts is a list of fact IDs to create MENTIONS relationships.
     Optional client_id and context_id link the entry to a Client and/or Context.
     """
+    started = time.perf_counter()
     qdrant = await get_qdrant()
     neo4j_driver = get_neo4j()
     if not qdrant or not neo4j_driver:
@@ -804,27 +806,45 @@ async def db_save_diary(content: str, user_id: str, timestamp: str, name: str, m
     # Auto-link People facts mentioned by name (add-only, fire-and-forget).
     # The names were extracted alongside the keywords above, so the binding hop
     # starts straight from them instead of re-reading the entry.
-    await _auto_link_people(doc_id, content, user_id, names=people_names)
+    people_linked = await _auto_link_people(doc_id, content, user_id, names=people_names)
     # Commitments come out of the same body the keywords and participants come
     # from, and are reconciled against what this entry already had rather than
     # appended. `today` is the entry's own date: "by Friday" means the Friday
     # after the meeting, and measuring it from the wall clock would move a
     # three-week-old commitment into next week.
-    await sync_actions_from_text(doc_id, "DiaryEntry", user_id, content,
+    actions_sync = await sync_actions_from_text(doc_id, "DiaryEntry", user_id, content,
                                  today=(entry_date or "")[:10] or None,
                                  client_id=client_id, context_id=context_id)
     # Decisions come from the same body, and carry the entry's own date as
     # their default decidedAt: a decision recorded in March was made in March,
     # not on the day somebody happened to re-save the file.
-    await sync_decisions_from_text(doc_id, "DiaryEntry", user_id, content,
+    decisions_sync = await sync_decisions_from_text(doc_id, "DiaryEntry", user_id, content,
                                    today=(entry_date or "")[:10] or None,
                                    decided_at=(entry_date or "")[:10] or None,
                                    client_id=client_id, context_id=context_id)
     # Deliverables are the artifacts the meeting produced. Extraction only adds
     # and updates: a re-save that no longer names one does not un-ship it.
-    await sync_deliverables_from_text(doc_id, "DiaryEntry", user_id, content,
+    deliverables_sync = await sync_deliverables_from_text(doc_id, "DiaryEntry", user_id, content,
                                       delivered_at=(entry_date or "")[:10] or None,
                                       client_id=client_id, context_id=context_id)
+    logger.info(
+        "diary_save_stats %s",
+        json.dumps({
+            "action": "save",
+            "entry_id": doc_id,
+            "user_id": user_id,
+            "content_chars": len(content or ""),
+            "keywords": len(keywords or []),
+            "people_extracted": len(people_names or []),
+            "people_linked": int(people_linked or 0),
+            "actions": {k: actions_sync.get(k) for k in ("ok", "created", "updated", "closed") if isinstance(actions_sync, dict)},
+            "decisions": {k: decisions_sync.get(k) for k in ("ok", "created", "updated", "closed") if isinstance(decisions_sync, dict)},
+            "deliverables": {k: deliverables_sync.get(k) for k in ("ok", "created", "updated", "closed") if isinstance(deliverables_sync, dict)},
+            "client_id": bool(client_id),
+            "context_id": bool(context_id),
+            "elapsed_ms": int((time.perf_counter() - started) * 1000),
+        }, default=str),
+    )
     return timestamp
 
 
@@ -845,6 +865,7 @@ async def db_search_diary(query: str, user_id: str, limit: int = 3, top_p: float
     from fact_manager import (DATE_WINDOW_FETCH_MULTIPLIER, rewrite_search_query,
                              _db_relevant_scope, _record_scope_ids)
 
+    started = time.perf_counter()
     qdrant = await get_qdrant()
     neo4j_driver = get_neo4j()
     if not qdrant or not neo4j_driver:
@@ -859,7 +880,9 @@ async def db_search_diary(query: str, user_id: str, limit: int = 3, top_p: float
     want_context = scope["context"]
 
     # 1. Rewrite query into keyword variants for better semantic coverage
+    rewrite_started = time.perf_counter()
     query_variants = await rewrite_search_query(query, client=want_client, context=want_context)
+    rewrite_ms = int((time.perf_counter() - rewrite_started) * 1000)
     # A chunked entry contributes one point per chunk, so each entry can appear
     # several times in a single result set. Over-fetch or a long entry crowds
     # every other entry out of the window before the merge below can collapse it.
@@ -964,11 +987,15 @@ async def db_search_diary(query: str, user_id: str, limit: int = 3, top_p: float
             v["relatedIds"] = rel_ids.get(rid, set())
             all_results[rid] = v
 
+    merged_count = len(all_results)
+
     # 2b. Narrowing filters. Unlike scope, these remove -- the caller who names a
     #     date or a person has said which entries are in question, not which are
     #     merely preferred. The diary payload carries `timestamp`, so no second
     #     read is needed here the way fact search needs one.
+    date_filtered_out = 0
     if after or before:
+        before_window = len(all_results)
         all_results = {
             rid: v for rid, v in all_results.items()
             if timestamp_in_window(
@@ -976,7 +1003,10 @@ async def db_search_diary(query: str, user_id: str, limit: int = 3, top_p: float
                 or (v["point"].payload or {}).get("date"),
                 after, before)
         }
+        date_filtered_out = before_window - len(all_results)
 
+    person_filtered_out = 0
+    person_resolved = None
     if person:
         # Resolve against the names this page already carries, then fall back to
         # the literal string. Nothing resolved means there is no stored record to
@@ -988,6 +1018,7 @@ async def db_search_diary(query: str, user_id: str, limit: int = 3, top_p: float
                 if isinstance(name, str) and name:
                     seen.add(name)
         canonical = resolve_person_name(person, sorted(seen)) or person
+        person_resolved = canonical
 
         def _mentions_person(v):
             payload = v["point"].payload or {}
@@ -997,7 +1028,9 @@ async def db_search_diary(query: str, user_id: str, limit: int = 3, top_p: float
             return (mention_in_text(payload.get("content"), canonical)
                     or mention_in_text(payload.get("name"), canonical))
 
+        before_person = len(all_results)
         all_results = {rid: v for rid, v in all_results.items() if _mentions_person(v)}
+        person_filtered_out = before_person - len(all_results)
 
     # 3. Scope ranking, before the top_p cut. Ordering has to happen first so the
     #    limit is spent on the entries the caller asked for; the threshold still
@@ -1154,7 +1187,37 @@ async def db_search_diary(query: str, user_id: str, limit: int = 3, top_p: float
     # vector similarity happened to lead. Everything still returns: an entry
     # assigned elsewhere only ranks lower.
     entries.sort(key=lambda x: (x["scopeStrength"], x["score"]), reverse=True)
-    return entries[:limit]
+    results = entries[:limit]
+    score_vals = [e.get("score", 0.0) for e in entries]
+    log_search_stats(
+        kind="diary",
+        query=query,
+        top_p=top_p,
+        rewrite_variants=[q for q, _w in query_variants],
+        rewrite_ms=rewrite_ms,
+        scope_requested_client=want_client,
+        scope_requested_context=want_context,
+        scope_unresolved_client=scope["unresolvedClient"],
+        scope_unresolved_context=scope["unresolvedContext"],
+        merged_candidates=merged_count,
+        date_filtered_out=date_filtered_out,
+        person_filtered_out=person_filtered_out,
+        person_resolved=person_resolved,
+        candidates=len(entries),
+        returned=len(results),
+        elapsed_ms=int((time.perf_counter() - started) * 1000),
+        score_min=round(min(score_vals), 3) if score_vals else None,
+        score_max=round(max(score_vals), 3) if score_vals else None,
+        top=[
+            {
+                "name": e.get("name"),
+                "score": e.get("score"),
+                "scopeStrength": e.get("scopeStrength"),
+            }
+            for e in results[:5]
+        ],
+    )
+    return results
 
 
 def db_get_diary_entry(entry_id: str, user_id: str) -> Optional[dict]:
@@ -1199,6 +1262,7 @@ async def db_update_diary(entry_id: str, user_id: str, content: Optional[str] = 
     entry's existing FOR_CLIENT / IN_CONTEXT links alone. They cannot be cleared
     through this path -- db_set_diary_scope is the one that drops a side.
     """
+    started = time.perf_counter()
     qdrant = await get_qdrant()
     neo4j_driver = get_neo4j()
     if not qdrant or not neo4j_driver:
@@ -1345,19 +1409,37 @@ async def db_update_diary(entry_id: str, user_id: str, content: Optional[str] = 
     # Auto-link People facts mentioned by name (add-only, fire-and-forget).
     # The names came out of the interleaved extraction above, so the binding
     # hop starts straight from them instead of re-reading the entry.
-    await _auto_link_people(entry_id, new_content, user_id, names=people_names)
+    people_linked = await _auto_link_people(entry_id, new_content, user_id, names=people_names)
     # Same reconciliation the save path runs, against the same entry id, so an
     # edit updates the register instead of duplicating it.
-    await sync_actions_from_text(entry_id, "DiaryEntry", user_id, new_content,
+    actions_sync = await sync_actions_from_text(entry_id, "DiaryEntry", user_id, new_content,
                                  today=(entry_date or "")[:10] or None,
                                  client_id=client_id, context_id=context_id)
-    await sync_decisions_from_text(entry_id, "DiaryEntry", user_id, new_content,
+    decisions_sync = await sync_decisions_from_text(entry_id, "DiaryEntry", user_id, new_content,
                                    today=(entry_date or "")[:10] or None,
                                    decided_at=(entry_date or "")[:10] or None,
                                    client_id=client_id, context_id=context_id)
-    await sync_deliverables_from_text(entry_id, "DiaryEntry", user_id, new_content,
+    deliverables_sync = await sync_deliverables_from_text(entry_id, "DiaryEntry", user_id, new_content,
                                       delivered_at=(entry_date or "")[:10] or None,
                                       client_id=client_id, context_id=context_id)
+    logger.info(
+        "diary_save_stats %s",
+        json.dumps({
+            "action": "update",
+            "entry_id": entry_id,
+            "user_id": user_id,
+            "content_chars": len(new_content or ""),
+            "keywords": len(keywords or []),
+            "people_extracted": len(people_names or []),
+            "people_linked": int(people_linked or 0),
+            "actions": {k: actions_sync.get(k) for k in ("ok", "created", "updated", "closed") if isinstance(actions_sync, dict)},
+            "decisions": {k: decisions_sync.get(k) for k in ("ok", "created", "updated", "closed") if isinstance(decisions_sync, dict)},
+            "deliverables": {k: deliverables_sync.get(k) for k in ("ok", "created", "updated", "closed") if isinstance(deliverables_sync, dict)},
+            "client_id": bool(client_id),
+            "context_id": bool(context_id),
+            "elapsed_ms": int((time.perf_counter() - started) * 1000),
+        }, default=str),
+    )
     return True
 
 
