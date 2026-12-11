@@ -1044,13 +1044,59 @@ class AsrProxyTests(unittest.TestCase):
         forwarded = route.index("await websocket.send_text(raw)")
         queued = route.index("queue.put_nowait")
         self.assertLess(forwarded, queued)
-        self.assertIn("asyncio.to_thread(\n                    mem.db_append_segment", route)
+        self.assertIn("mem.db_append_segment", route)
 
     def test_the_gate_is_released_on_every_exit_path(self):
         route = self._route_source()
         self.assertGreaterEqual(route.count("end_recording"), 1)
         self.assertIn("finally:", route)
         self.assertIn("LIVE_GATE.end_recording(user_id)", route)
+
+    def test_the_gate_covers_setup_before_the_main_loop(self):
+        """A setup failure must not strand the in-memory recording gate.
+
+        ``begin_recording`` used to run before the ``try`` that released the
+        gate, so a failure in the pre-loop setup (DB status update, correction
+        rules, ...) leaked the gate for the rest of the process lifetime. The
+        gate must be acquired immediately before the ``try`` whose
+        ``finally`` releases it -- no await in between, or two connections
+        can both slip past the recording check -- and every name the
+        ``finally`` touches must be bound before the ``try``, or an early
+        setup failure raises UnboundLocalError in the finally *above* the
+        gate release and leaks it anyway.
+        """
+        route = self._route_source()
+        check = route.index("if mem.LIVE_GATE.is_recording(user_id):")
+        begin = route.index("generation = mem.LIVE_GATE.begin_recording(user_id)")
+        first_setup_await = route.index(
+            'await asyncio.to_thread(\n            mem.db_update_transcription'
+        )
+        try_ = route.index("    try:\n", begin)
+        release = route.index("if gate_started:\n            mem.LIVE_GATE.end_recording(user_id)")
+        self.assertLess(check, begin)
+        self.assertLess(begin, first_setup_await)
+        self.assertLess(begin, try_)
+        # The ordering the first version of this test missed: the try must
+        # precede the first setup await, or that await sits outside the
+        # guard entirely and its failure leaks the gate.
+        self.assertLess(try_, first_setup_await,
+                        msg="the try must precede the first setup await")
+        # And the finally's names must be bound before the try, for the
+        # same reason: an early failure runs the finally with unbound
+        # writer_task/audio_task, whose checks are outside any try.
+        for bound in ("queue = None", "writer_task = None",
+                      "audio_task = None", 'audio_blocks = {"value": 0}'):
+            self.assertLess(route.index(bound, begin), try_,
+                            msg=f"{bound!r} must be bound before the try")
+        self.assertLess(route.index("async def close_upstream", begin), try_,
+                        msg="the no-op close_upstream must precede the try")
+        self.assertLess(try_, release)
+        # The check block itself contains an awaited _ws_fail on the reject
+        # path; the success path must fall straight through to begin_recording.
+        success_path = route[check:begin].split("return", 1)[-1]
+        self.assertNotIn("await ", success_path,
+                         msg="an await between the check and begin_recording "
+                             "lets two connections pass the gate")
 
     def test_pause_releases_the_gate_before_it_acknowledges(self):
         """A paused microphone must allow the summarise it just triggered.

@@ -3979,6 +3979,7 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
         return
 
     generation = mem.LIVE_GATE.begin_recording(user_id)
+    gate_started = True
     mem.logger.info(
         f"live notes: recording started user={user_id} "
         f"transcription={transcription_id} generation={generation}"
@@ -3988,209 +3989,223 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
     # wait for an HTTP round trip to Ollama.
     asyncio.create_task(_unload_live_model())
 
-    await asyncio.to_thread(
-        mem.db_update_transcription, transcription_id, user_id,
-        None, None, "recording",
-    )
-
-    # The client's mishear dictionary is read ONCE per connection. A lookup per
-    # segment would put a Neo4j round trip in front of the microphone, and the
-    # rules cannot change while a meeting is being recorded. A session with no
-    # client has no dictionary -- an empty list, which leaves the reader below
-    # exactly as it was.
-    correction_rules = await asyncio.to_thread(
-        mem.db_client_correction_rules, user_id, record.get("clientId"),
-    )
-
-    queue: asyncio.Queue = asyncio.Queue()
+    # Everything the finally touches is bound BEFORE the try. If an early
+    # setup await fails (DB down), the finally still runs, and its
+    # writer_task/audio_task checks sit outside any try -- unbound names
+    # there raised UnboundLocalError above the gate release, re-leaking
+    # the gate this restructure exists to prevent. The real bindings and
+    # close_upstream are (re)made inside the try once setup reaches them.
+    queue = None
     writer_task = None
-    upstream = None
-    asr_task = None
-    asr_quiet = None
-    # Set by the reader when asr-mcp's `stats` frame arrives (or when the stream
-    # ends), so a pause can wait for the last utterance instead of guessing at a
-    # delay. Replaced on every connection: a stale event would make the next
-    # pause return before its own tail had been transcribed.
-    asr_drained = {"event": asyncio.Event()}
     audio_task = None
-    stopping = False
-    # Counted so a recorder that is open but silent can say so. A browser whose
-    # AudioContext began suspended sends nothing at all, and every other symptom
-    # of that is "no transcript yet" -- indistinguishable from a quiet room.
     audio_blocks = {"value": 0}
 
-    async def audio_watchdog():
-        await asyncio.sleep(_LIVE_AUDIO_WARN_SECONDS)
-        if stopping or audio_blocks["value"]:
-            return
-        mem.logger.warning(
-            f"live notes: no microphone audio reached the proxy for "
-            f"{transcription_id} within {_LIVE_AUDIO_WARN_SECONDS}s -- the "
-            f"browser opened the recorder but is sending nothing. A suspended "
-            f"AudioContext is the usual cause; the browser tab's console will "
-            f"show it if audio capture failed outright."
-        )
-
-
-    async def writer_loop():
-        while True:
-            item = await queue.get()
-            try:
-                await asyncio.to_thread(
-                    mem.db_append_segment,
-                    transcription_id, user_id, item["text"],
-                    item.get("speaker") or "", item["startSec"], item["endSec"],
-                )
-            except Exception as exc:  # noqa: BLE001 - keep the socket alive
-                mem.logger.error(
-                    f"live notes: could not store segment for "
-                    f"{transcription_id}: {exc}"
-                )
-            finally:
-                queue.task_done()
-
-    async def asr_reader(connection, offset: float, quiet: dict, drained):
-        try:
-            async for raw in connection:
-                if isinstance(raw, bytes):
-                    # ASR speaks JSON to us; binary is unexpected but harmless
-                    # to pass through for a client that understands it.
-                    await websocket.send_bytes(raw)
-                    continue
-                # Forward first: the user watching the transcript must not wait
-                # for a Neo4j write. Persisting is the queue's job.
-                await websocket.send_text(raw)
-                try:
-                    payload = json.loads(raw)
-                except (ValueError, TypeError):
-                    continue
-                if not isinstance(payload, dict):
-                    continue
-                if payload.get("type") == "stats":
-                    # asr-mcp sends `stats` only after its decode queue has
-                    # drained, so receiving it is proof that every transcript
-                    # this stream produced has already been forwarded -- the
-                    # one end-of-stream ack the protocol has.
-                    drained.set()
-                    continue
-                item = asr_segment(payload, offset)
-                if item:
-                    # Corrected before the queue, not in the writer. The browser
-                    # has already been sent the raw text (it is a transcript of
-                    # what was heard), but what is STORED is what every later
-                    # note, search and retroactive pass is built from -- and a
-                    # segment already stored with the mishear would have to be
-                    # found again by the sweep.
-                    if correction_rules:
-                        item["text"], _applied = apply_corrections(
-                            item["text"], correction_rules)
-                    queue.put_nowait(item)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:  # noqa: BLE001 - a dropped ASR link is reported
-            # A close we initiated is not a fault: pausing and stopping both
-            # close the upstream on purpose, and reporting that as "service
-            # disconnected" would put an error on a perfectly normal pause.
-            if quiet.get("value"):
-                return
-            mem.logger.warning(
-                f"live notes: ASR stream ended for {transcription_id}: "
-                f"{type(exc).__name__}: {exc}"
-            )
-            if not stopping:
-                try:
-                    await websocket.send_json({
-                        "type": "error",
-                        "message": "The transcription service disconnected.",
-                    })
-                except Exception:
-                    pass
-        finally:
-            # A stream that ends without `stats` must still release a waiting
-            # pause; otherwise the alternative is the full timeout below.
-            drained.set()
-
-    async def open_upstream():
-        state = await asyncio.to_thread(
-            mem.db_transcription_state, transcription_id, user_id
-        )
-        offset = float((state or {}).get("maxEndSec") or 0.0)
-        url = _asr_url_with_language(mem.ASR_WS_URL, record.get("language"))
-        connection = await asyncio.wait_for(
-            _ws_connect(
-                url, **{_WS_HEADER_KWARG: {"X-API-Key": token}},
-            ),
-            timeout=15,
-        )
-        return connection, offset
-
     async def close_upstream(wait_tail: bool = True):
-        nonlocal upstream, asr_task, asr_quiet
-        connection = upstream
-        reader = asr_task
-        quiet = asr_quiet
-        drained = asr_drained["event"]
+        pass
+
+    try:
+        await asyncio.to_thread(
+            mem.db_update_transcription, transcription_id, user_id,
+            None, None, "recording",
+        )
+
+        # The client's mishear dictionary is read ONCE per connection. A lookup per
+        # segment would put a Neo4j round trip in front of the microphone, and the
+        # rules cannot change while a meeting is being recorded. A session with no
+        # client has no dictionary -- an empty list, which leaves the reader below
+        # exactly as it was.
+        correction_rules = await asyncio.to_thread(
+            mem.db_client_correction_rules, user_id, record.get("clientId"),
+        )
+
+        queue: asyncio.Queue = asyncio.Queue()
+        writer_task = None
         upstream = None
         asr_task = None
         asr_quiet = None
-        flushed = False
-        if wait_tail and connection is not None:
-            # The last utterance is still open in asr-mcp's detector when the
-            # microphone stops. Its turns end on 320 ms of sub-threshold AUDIO,
-            # never on a wall clock, so merely stopping the audio strands the
-            # tail until disconnect -- and the transcripts that flush produces
-            # are then written to a socket this side has already closed, which
-            # is a pause that loses the end of a sentence.
-            #
-            # So the tail is sent as real frames: silence closes the detector's
-            # turn, and the end-of-stream frame then releases it without waiting
-            # out the coalescer's one-second merge window. The order matters --
-            # asr-mcp skips its own detector flush once it has seen an explicit
-            # one, so flushing first would discard the open utterance instead.
-            try:
-                for frame in mem.pause_flush_frames():
-                    await connection.send(frame)
-                flushed = True
-            except Exception as exc:  # noqa: BLE001 - close anyway
-                mem.logger.warning(
-                    f"live notes: could not flush the tail of "
-                    f"{transcription_id}: {type(exc).__name__}: {exc}"
-                )
-        if flushed:
-            # Deliberately no close yet: the flush exists to read the answer.
-            # asr-mcp decodes its queue and then sends `stats` on this socket,
-            # and closing first would throw those frames away -- the exact
-            # failure this replaced.
-            try:
-                await asyncio.wait_for(
-                    drained.wait(), timeout=_LIVE_TAIL_DRAIN_SECONDS
-                )
-            except asyncio.TimeoutError:
-                mem.logger.warning(
-                    f"live notes: the tail of {transcription_id} did not arrive "
-                    f"within {_LIVE_TAIL_DRAIN_SECONDS}s -- pausing anyway"
-                )
-        if quiet is not None:
-            quiet["value"] = True
-        if connection is not None:
-            try:
-                await connection.close()
-            except Exception:
-                pass
-        if reader is not None:
-            try:
-                # The server sends its flushed tail and `stats` as part of the
-                # close handshake, so the reader gets a bounded chance to drain
-                # before it is cancelled.
-                await asyncio.wait_for(reader, timeout=6)
-            except Exception:
-                reader.cancel()
+        # Set by the reader when asr-mcp's `stats` frame arrives (or when the stream
+        # ends), so a pause can wait for the last utterance instead of guessing at a
+        # delay. Replaced on every connection: a stale event would make the next
+        # pause return before its own tail had been transcribed.
+        asr_drained = {"event": asyncio.Event()}
+        audio_task = None
+        stopping = False
+        # Counted so a recorder that is open but silent can say so. A browser whose
+        # AudioContext began suspended sends nothing at all, and every other symptom
+        # of that is "no transcript yet" -- indistinguishable from a quiet room.
+        audio_blocks = {"value": 0}
+
+        async def audio_watchdog():
+            await asyncio.sleep(_LIVE_AUDIO_WARN_SECONDS)
+            if stopping or audio_blocks["value"]:
+                return
+            mem.logger.warning(
+                f"live notes: no microphone audio reached the proxy for "
+                f"{transcription_id} within {_LIVE_AUDIO_WARN_SECONDS}s -- the "
+                f"browser opened the recorder but is sending nothing. A suspended "
+                f"AudioContext is the usual cause; the browser tab's console will "
+                f"show it if audio capture failed outright."
+            )
+
+
+        async def writer_loop():
+            while True:
+                item = await queue.get()
                 try:
-                    await reader
+                    await asyncio.to_thread(
+                        mem.db_append_segment,
+                        transcription_id, user_id, item["text"],
+                        item.get("speaker") or "", item["startSec"], item["endSec"],
+                    )
+                except Exception as exc:  # noqa: BLE001 - keep the socket alive
+                    mem.logger.error(
+                        f"live notes: could not store segment for "
+                        f"{transcription_id}: {exc}"
+                    )
+                finally:
+                    queue.task_done()
+
+        async def asr_reader(connection, offset: float, quiet: dict, drained):
+            try:
+                async for raw in connection:
+                    if isinstance(raw, bytes):
+                        # ASR speaks JSON to us; binary is unexpected but harmless
+                        # to pass through for a client that understands it.
+                        await websocket.send_bytes(raw)
+                        continue
+                    # Forward first: the user watching the transcript must not wait
+                    # for a Neo4j write. Persisting is the queue's job.
+                    await websocket.send_text(raw)
+                    try:
+                        payload = json.loads(raw)
+                    except (ValueError, TypeError):
+                        continue
+                    if not isinstance(payload, dict):
+                        continue
+                    if payload.get("type") == "stats":
+                        # asr-mcp sends `stats` only after its decode queue has
+                        # drained, so receiving it is proof that every transcript
+                        # this stream produced has already been forwarded -- the
+                        # one end-of-stream ack the protocol has.
+                        drained.set()
+                        continue
+                    item = asr_segment(payload, offset)
+                    if item:
+                        # Corrected before the queue, not in the writer. The browser
+                        # has already been sent the raw text (it is a transcript of
+                        # what was heard), but what is STORED is what every later
+                        # note, search and retroactive pass is built from -- and a
+                        # segment already stored with the mishear would have to be
+                        # found again by the sweep.
+                        if correction_rules:
+                            item["text"], _applied = apply_corrections(
+                                item["text"], correction_rules)
+                        queue.put_nowait(item)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - a dropped ASR link is reported
+                # A close we initiated is not a fault: pausing and stopping both
+                # close the upstream on purpose, and reporting that as "service
+                # disconnected" would put an error on a perfectly normal pause.
+                if quiet.get("value"):
+                    return
+                mem.logger.warning(
+                    f"live notes: ASR stream ended for {transcription_id}: "
+                    f"{type(exc).__name__}: {exc}"
+                )
+                if not stopping:
+                    try:
+                        await websocket.send_json({
+                            "type": "error",
+                            "message": "The transcription service disconnected.",
+                        })
+                    except Exception:
+                        pass
+            finally:
+                # A stream that ends without `stats` must still release a waiting
+                # pause; otherwise the alternative is the full timeout below.
+                drained.set()
+
+        async def open_upstream():
+            state = await asyncio.to_thread(
+                mem.db_transcription_state, transcription_id, user_id
+            )
+            offset = float((state or {}).get("maxEndSec") or 0.0)
+            url = _asr_url_with_language(mem.ASR_WS_URL, record.get("language"))
+            connection = await asyncio.wait_for(
+                _ws_connect(
+                    url, **{_WS_HEADER_KWARG: {"X-API-Key": token}},
+                ),
+                timeout=15,
+            )
+            return connection, offset
+
+        async def close_upstream(wait_tail: bool = True):
+            nonlocal upstream, asr_task, asr_quiet
+            connection = upstream
+            reader = asr_task
+            quiet = asr_quiet
+            drained = asr_drained["event"]
+            upstream = None
+            asr_task = None
+            asr_quiet = None
+            flushed = False
+            if wait_tail and connection is not None:
+                # The last utterance is still open in asr-mcp's detector when the
+                # microphone stops. Its turns end on 320 ms of sub-threshold AUDIO,
+                # never on a wall clock, so merely stopping the audio strands the
+                # tail until disconnect -- and the transcripts that flush produces
+                # are then written to a socket this side has already closed, which
+                # is a pause that loses the end of a sentence.
+                #
+                # So the tail is sent as real frames: silence closes the detector's
+                # turn, and the end-of-stream frame then releases it without waiting
+                # out the coalescer's one-second merge window. The order matters --
+                # asr-mcp skips its own detector flush once it has seen an explicit
+                # one, so flushing first would discard the open utterance instead.
+                try:
+                    for frame in mem.pause_flush_frames():
+                        await connection.send(frame)
+                    flushed = True
+                except Exception as exc:  # noqa: BLE001 - close anyway
+                    mem.logger.warning(
+                        f"live notes: could not flush the tail of "
+                        f"{transcription_id}: {type(exc).__name__}: {exc}"
+                    )
+            if flushed:
+                # Deliberately no close yet: the flush exists to read the answer.
+                # asr-mcp decodes its queue and then sends `stats` on this socket,
+                # and closing first would throw those frames away -- the exact
+                # failure this replaced.
+                try:
+                    await asyncio.wait_for(
+                        drained.wait(), timeout=_LIVE_TAIL_DRAIN_SECONDS
+                    )
+                except asyncio.TimeoutError:
+                    mem.logger.warning(
+                        f"live notes: the tail of {transcription_id} did not arrive "
+                        f"within {_LIVE_TAIL_DRAIN_SECONDS}s -- pausing anyway"
+                    )
+            if quiet is not None:
+                quiet["value"] = True
+            if connection is not None:
+                try:
+                    await connection.close()
                 except Exception:
                     pass
+            if reader is not None:
+                try:
+                    # The server sends its flushed tail and `stats` as part of the
+                    # close handshake, so the reader gets a bounded chance to drain
+                    # before it is cancelled.
+                    await asyncio.wait_for(reader, timeout=6)
+                except Exception:
+                    reader.cancel()
+                    try:
+                        await reader
+                    except Exception:
+                        pass
 
-    try:
         writer_task = asyncio.create_task(writer_loop())
         upstream, offset = await open_upstream()
         asr_quiet = {"value": False}
@@ -4339,8 +4354,9 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
             )
         except Exception:
             pass
-        mem.LIVE_GATE.end_recording(user_id)
-        await _announce_gate_release(user_id, transcription_id)
+        if gate_started:
+            mem.LIVE_GATE.end_recording(user_id)
+            await _announce_gate_release(user_id, transcription_id)
         mem.logger.info(
             f"live notes: recording stopped user={user_id} "
             f"transcription={transcription_id} audioBlocks={audio_blocks['value']}"
