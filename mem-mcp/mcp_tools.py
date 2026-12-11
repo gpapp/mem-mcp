@@ -471,11 +471,11 @@ async def diary_delete_entry(entryId: str):
 @mcp.tool()
 @monitor_mcp_tool("find_duplicates", context_provider=_current_user)
 async def find_duplicates(category: str = "People", limit: int = 50, threshold: float = 0.75, max_cluster: int = 4):
-    """Find likely-duplicate record clusters for review (not a plain cosine scan).
+    """Find likely-duplicate record clusters for review. NOT a plain cosine scan.
 
-    Candidates are filtered to compatible client/project scope, then scored by blended evidence (vector + name/alias/email). Clusters require a threshold-qualified core member to avoid weak chains.
+    Candidates are filtered to **compatible client and project scope** first, then scored by blended evidence (vector + name/alias/email). Clusters require a threshold-qualified core member to avoid weak chains.
 
-    Before merging: check scope tiers - same name under different clients can be legitimate different entities. Use `suggest_merge` to compare, then `merge_facts` to execute.
+    Before merging: check scope tiers - the same person or project name can legitimately exist under different clients. Use `suggest_merge` to compare, then `merge_facts` to execute.
 
     Args:
         category: category to search (default 'People').
@@ -495,7 +495,7 @@ async def find_duplicates(category: str = "People", limit: int = 50, threshold: 
 async def merge_facts(masterId: str, duplicateIds: List[str], mergedName: str, mergedText: str):
     """Execute a reviewed merge. **Irreversible.**
 
-    Before calling: run `find_duplicates`/`suggest_merge`, confirm same scope tiers, and get confirmation. Caller must provide consolidated mergedName/mergedText preserving every detail.
+    Before calling: run `find_duplicates` then `suggest_merge` first, confirm same scope tiers, and get confirmation. Caller must provide consolidated mergedName/mergedText preserving every detail.
 
     Behavior: updates master with mergedName/mergedText; moves all graph relationships from duplicates to master; deletes duplicate nodes; records pending Qdrant deletions for reconcile. Requires Neo4j APOC.
 
@@ -525,7 +525,7 @@ async def merge_facts(masterId: str, duplicateIds: List[str], mergedName: str, m
 @mcp.tool()
 @monitor_mcp_tool("suggest_merge", context_provider=_current_user)
 async def suggest_merge(cluster_json: str):
-    """Compare a duplicate cluster; does not merge or pick the master.
+    """Compare a duplicate cluster; it does **not** choose the master and does not merge.
 
     Args:
         cluster_json: JSON array of full record dicts (from find_duplicates) or string IDs (fetched automatically).
