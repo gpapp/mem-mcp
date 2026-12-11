@@ -1,5 +1,9 @@
 # AGENTS.md
 
+## Workflow
+
+- **Delegate to agents when possible.** Use subagents for independent, parallelizable, or well-scoped exploration/implementation tasks to keep the main context focused.
+
 ## Dev Commands
 
 ```powershell
