@@ -305,8 +305,12 @@ unreachable", because those have different fixes.
   `VaultSessionMiddleware`); `auth_guard` is HTTP-only and does not run here.
 - Verify the transcription belongs to the session user before any upstream
   connect.
-- Check `Origin` against `BASE_URL` to prevent cross-site WebSocket hijacking.
-  An absent or foreign origin closes with `4403`.
+- Check `Origin` against `BASE_URL` to prevent cross-site WebSocket hijacking
+  (`live_notes.origin_allowed`): an **absent** Origin is allowed (scripted/raw
+  clients; the session cookie is still required), a literal `null` is refused,
+  a relative/unset `BASE_URL` with no `request_origin` refuses any supplied
+  Origin, and otherwise the Origin must equal `BASE_URL`. A mismatch closes
+  with `4403`.
 - Close codes: `4401` no session, `4403` wrong owner/origin, `4409` no ASR token,
   `4502` upstream unreachable, `1008` upstream rejected the token.
 - Upstream URL: `MEM_ASR_WS_URL`, default
@@ -356,6 +360,14 @@ Notes are also readable through the existing `/api/memories` routes. Changing th
 transcription's client or project re-scopes the running note with
 `db_set_fact_scope`.
 
+Zero-segment and conflicting states:
+
+- `POST .../summarize` with no unconsumed segments → `400`
+  "There is no speech to summarise yet."
+- `POST .../reprocess` `{mode: "all"}` with no stored segments → `400`
+  "This transcription has no segments to rebuild from."
+- Scope change while a job is running → `409`; delete while a recording is open → `409`.
+
 ---
 
 ## 10. UI
@@ -381,6 +393,11 @@ like Memories/Diary.
   reprocessing changes.
 - Notes pane shows the referenced-fact badges, a **Rebuild note** button, and the
   job state (`updating`, `deferred — recording resumed`, `error`).
+- The job's `changed` flag is surfaced: a run that produced no diff reports
+  "no change" rather than a normal result.
+- Retry loop: a job error toasts the reason and points at **Rebuild note**
+  (`reprocess {mode: "all"}`); a "no change" result points at the same button
+  with "nothing to update". No silent retries.
 - Poll `/status` only while a job is in flight, then stop. No idle polling.
 - Persist `activeLiveTranscriptionId` and `liveTab` in
   `mem_vault_session_state`; `switchTab` already falls back safely if the page is
@@ -401,7 +418,7 @@ it is unreachable (`test_env_wiring`).
 | `MEM_ASR_WS_URL` | `ws://host.docker.internal:8087/api/asr/ws/stream` | Upstream ASR WebSocket. |
 | `MEM_LIVE_MODEL` | `MEM_EXTRACT_MODEL` | LLM for note updates. |
 | `MEM_LIVE_FACT_LIMIT` | `100` | Candidate fact titles per update. |
-| `MEM_LIVE_CONTEXT_TOKENS` | `16332` | Must track `OLLAMA_CONTEXT_LENGTH`. |
+| `MEM_LIVE_CONTEXT_TOKENS` | `16332` | Must track `OLLAMA_CONTEXT_LENGTH` — see §16. |
 | `MEM_LIVE_MIN_NUM_PREDICT` | `1500` | Refusal floor for the output budget. |
 | `MEM_LIVE_NOTE_MAX_CHARS` | `12000` | Bounds the note and the output budget. |
 | `MEM_LIVE_WINDOW` | `6000` | Chars per sequential update window. |
@@ -416,12 +433,12 @@ uvicorn is not installed with `[standard]`).
 
 | Suite | Additions |
 |---|---|
-| `test_live_notes.py` (new) | Calls pure helpers: prompt contents, candidate ranking and client filtering, id validation, offset maths, budget floor, origin check, gate preemption/commit semantics. |
+| `test_live_notes.py` (new) | Calls pure helpers: prompt contents, candidate ranking and client filtering, id validation, offset maths, budget floor, the origin matrix, gate preemption/commit semantics, the two zero-segment 400s, `changed`/no-change, and the reconnect-during-drain sequence. |
 | `test_sessions.py` | Token store round-trip, hint, isolation, clear, empty refusal. |
 | `test_env_wiring.py` | New variables documented and forwarded. |
 | `test_cypher_safety.py` | Lints new Cypher (list parameters, `scopeManual`-style coalesce, no `FOREACH` self-reference). |
 | `test_mobile_layout.py` | New tab/layout selectors, stacked panes, inline-style traps. |
-| `test_auth_guard.py` | WS auth is not covered by `auth_guard`; pin the origin/session checks and that no token route returns plaintext. |
+| `test_auth_guard.py` | WS auth is not covered by `auth_guard`; pin the origin/session checks (absent Origin allowed, literal `null` refused) and that no token route returns plaintext. |
 
 Plus `py_compile` on every touched Python module, `node --check` on the extracted
 dashboard script, and `git -c core.whitespace=cr-at-eol diff --check`.
@@ -487,3 +504,24 @@ This table is only a map.
   silently interleaves the transcript.
 - **No audio retention** means a mis-transcribed segment can only be corrected by
   hand. That is deliberate: it keeps the feature out of the backup-size problem.
+
+---
+
+## 16. Post-ship maintenance
+
+- **`MEM_LIVE_CONTEXT_TOKENS` drift.** `gui.py` sets it with the comment "Must track
+  `OLLAMA_CONTEXT_LENGTH` on the ollama service". Derive the default from the
+  `OLLAMA_CONTEXT_LENGTH` environment variable (the pattern in
+  `model_bench.py::DEFAULT_NUM_CTX`) and add an invariant test so the two cannot
+  drift silently.
+- **Cross-user VRAM trade-off of `MEM_LIVE_UNLOAD_ON_RECORD`.** With the flag set,
+  any recording start unloads the live model for **every** user, not just the
+  recorder. Keep the documented trade-off in mind before changing it.
+- **Job registry semantics.** Job status is in-memory: terminal jobs are pruned,
+  the registry is capped (50), and the durable state lives in the graph
+  (`Transcription.status`, the note Fact). On restart, re-derive `processing` →
+  `deferred` for live transcriptions without a live stream.
+- **Reconnect during drain.** A job may still be draining when the user resumes
+  (a new upstream connection): the writer assigns `seq` from the stored maximum
+  via `db_append_segment`, so sequence numbers stay contiguous across a
+  reconnect. Pin this with a test.
