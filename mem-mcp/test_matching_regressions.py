@@ -32,6 +32,7 @@ from matching_utils import (
     format_people_merge_text,
     identity_confidence,
     looks_like_person_name,
+    strip_date_variants,
     text_windows,
     people_match_allowed,
     resolve_people_candidates,
@@ -1550,7 +1551,7 @@ _REWRITE = "rewrite_search_query"
 # swallows its own exception -- so a missing global reads as "the model
 # returned something unusable" and the tests keep passing against the heuristic
 # fallback. That is how the first version of this list shipped wrong.
-_REWRITE_CONSTANTS = ("REWRITE_FILTER_ECHO_STEMS",)
+_REWRITE_CONSTANTS = ("REWRITE_FILTER_ECHO_STEMS", "REWRITE_LLM_TIMEOUT_CAP_S")
 _REWRITE_HELPERS = ("_expand_query", "_is_filter_echo")
 
 
@@ -1608,6 +1609,7 @@ def _load_rewrite(cache, responder):
         "cache_key": cache_key,
         "QUERY_REWRITE_CACHE": cache,
         "get_llm_response": responder,
+        "strip_date_variants": strip_date_variants,
         "SEARCH_LLM_TIMEOUT": 45.0,
         # rewrite_search_query names the extraction model explicitly now. A
         # NameError on this name is swallowed by the function's own except and
@@ -1633,10 +1635,12 @@ class RewriteSearchQueryCallSiteTests(unittest.TestCase):
     def _responder(self, answer=None, raises=None):
         self.calls = []
         self.models = []
+        self.timeouts = []
 
         async def _r(prompt, system="", model="", num_predict=0, timeout=0.0):
             self.calls.append(prompt)
             self.models.append(model)
+            self.timeouts.append(timeout)
             if raises is not None:
                 raise raises
             return self.ANSWER if answer is None else answer
@@ -1780,14 +1784,49 @@ class RewriteSearchQueryCallSiteTests(unittest.TestCase):
         self.assertEqual(self.calls, [])
         self.assertEqual(result, [("correction", 1.0)])
 
-    def test_expand_bypasses_the_short_circuit_and_is_cached_separately(self):
+    def test_expand_on_a_short_query_never_calls_the_llm(self):
+        """The log-measured defect: expand misses paid 24-39s LLM rewrites.
+
+        `search_stats.log` showed name-like People lookups that missed the
+        exact pass ("Kateryna Bukhtoiarova" ten times, "Stephen", "Xavier
+        Hill") waiting half a minute on a rewrite that returned keywords the
+        query tokens already contained -- and, on the timeout path, was not
+        cached, so the same absent name paid it again next time. For <=2
+        words the broadening that matters is per-token, which is free;
+        expand must add the tokens and stay away from the model entirely.
+        """
         cache = TTLCache(ttl=900.0, max_entries=8)
         responder = self._responder()
-        self._run(cache, responder, "Radoslav", expand=True)
-        self._run(cache, responder, "Radoslav", expand=False)
-        self.assertEqual(len(self.calls), 1,
-                         msg="expand=True and expand=False ask different questions")
-        self.assertEqual(len(cache), 1)
+        result = self._run(cache, responder, "Kateryna Bukhtoiarova",
+                           expand=True, category="People")
+        self.assertEqual(self.calls, [])
+        self.assertEqual(result, [("Kateryna Bukhtoiarova", 1.0),
+                                  ("Kateryna", 0.85),
+                                  ("Bukhtoiarova", 0.85)])
+
+    def test_expand_on_a_one_word_query_adds_nothing_and_calls_nothing(self):
+        cache = TTLCache(ttl=900.0, max_entries=8)
+        responder = self._responder()
+        result = self._run(cache, responder, "Stephen", expand=True)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(result, [("Stephen", 1.0)])
+
+    def test_the_rewrite_timeout_is_capped_below_the_search_timeout(self):
+        """Interactive search must not wait out a cold model load.
+
+        SEARCH_LLM_TIMEOUT is 45s in the stub namespace, as in production;
+        the rewrite may only borrow REWRITE_LLM_TIMEOUT_CAP_S of it and then
+        fall back to the heuristic. An operator-set *lower* search timeout
+        still wins via min().
+        """
+        cache = TTLCache(ttl=900.0, max_entries=8)
+        responder = self._responder()
+        ns = _load_rewrite(cache, responder)
+        asyncio.run(ns[_REWRITE]("who is running the ai adoption wave two"))
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.timeouts, [ns["REWRITE_LLM_TIMEOUT_CAP_S"]],
+                         msg="the rewrite must be handed the capped timeout, "
+                             "not the full search budget")
 
     def test_fenced_json_is_still_parsed(self):
         cache = TTLCache(ttl=900.0, max_entries=8)

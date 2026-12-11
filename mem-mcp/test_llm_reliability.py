@@ -434,9 +434,11 @@ class HappyPathTests(unittest.TestCase):
         """So a log reader can tell a 300s wait from a 45s one."""
         ns = _load(self.rec, _ok("x"))
         asyncio.run(ns[_FUNCTION]("x", timeout=45.0))
+        # The request line is routine telemetry now (INFO); the budget must
+        # still be recoverable from it at that level.
         self.assertTrue(
-            any("timeout_s=45" in w for w in self.rec.warnings),
-            msg=f"no timeout_s in the request lines: {self.rec.warnings}",
+            any("timeout_s=45" in w for w in self.rec.infos),
+            msg=f"no timeout_s in the request lines: {self.rec.infos}",
         )
 
 
@@ -533,8 +535,10 @@ class ContentLoggingTests(unittest.TestCase):
                 ns = _load(rec, _ok(content))
                 asyncio.run(ns[_FUNCTION](**kwargs))
                 self.assertTrue(
-                    any(record in w and expected in w for w in rec.warnings),
-                    msg=f"{expected!r} is not in the {record!r} line: {rec.warnings}",
+                    any(record in w and expected in w
+                        for w in rec.warnings + rec.infos),
+                    msg=f"{expected!r} is not in the {record!r} line: "
+                        f"{rec.warnings + rec.infos}",
                 )
 
     def test_a_huge_prompt_does_not_land_in_the_log_unbounded(self):
@@ -542,7 +546,7 @@ class ContentLoggingTests(unittest.TestCase):
         ns = _load(self.rec, _ok("x"))
         asyncio.run(ns[_FUNCTION]("q" * 40000))
         request_line = next(
-            w for w in self.rec.warnings if "Ollama request" in w
+            w for w in self.rec.infos if "Ollama request" in w
         )
         self.assertIn("+39000 more chars", request_line)
         self.assertLess(len(request_line), 1400)
@@ -551,13 +555,13 @@ class ContentLoggingTests(unittest.TestCase):
         """One logical event, one line — otherwise grep reads fragments."""
         ns = _load(self.rec, _ok("line one\nline two"))
         asyncio.run(ns[_FUNCTION]("first\nsecond\nthird", system="sys\nprompt"))
-        for line in self.rec.warnings:
+        for line in self.rec.warnings + self.rec.infos + self.rec.errors:
             self.assertNotIn("\n", line, msg=f"embedded newline in: {line!r}")
 
     def test_content_logging_can_be_switched_off_end_to_end(self):
         ns = _load(self.rec, _ok("SENSITIVE ANSWER"), LLM_LOG_CHARS=0)
         asyncio.run(ns[_FUNCTION]("SENSITIVE PROMPT"))
-        joined = " ".join(self.rec.warnings)
+        joined = " ".join(self.rec.warnings + self.rec.infos)
         self.assertNotIn("SENSITIVE PROMPT", joined)
         self.assertNotIn("SENSITIVE ANSWER", joined)
         # the sizes are still there, which is the point of the knob
@@ -591,8 +595,12 @@ class ExtractionTimingLogTests(unittest.TestCase):
                    "eval_duration": 300_000_000}
         ns = _load(self.rec, lambda url, body, n: FakeResponse(200, payload))
         asyncio.run(ns[_FUNCTION]("p", label="extract_diary_keywords window 1/1"))
-        self.assertEqual(len(self.rec.infos), 1)
-        line = self.rec.infos[0]
+        # Filter for the receipt itself: the routine request/response/result
+        # lines are INFO now too, so counting infos no longer isolates it.
+        timing_lines = [l for l in self.rec.infos
+                        if l.startswith("[extract_diary_keywords window 1/1]")]
+        self.assertEqual(len(timing_lines), 1)
+        line = timing_lines[0]
         for needle in ("[extract_diary_keywords window 1/1]", "prompt=120 tok",
                        "prompt_chars=1", "answer=40 tok"):
             self.assertTrue(needle in line, msg=f"{needle!r} missing from: {line}")
@@ -600,7 +608,9 @@ class ExtractionTimingLogTests(unittest.TestCase):
     def test_an_unlabelled_call_writes_no_timing_line(self):
         ns = _load(self.rec, _ok("ok"))
         asyncio.run(ns[_FUNCTION]("p"))
-        self.assertEqual(self.rec.infos, [])
+        # Timing lines are the ones opening with "[label]"; the routine
+        # request/result INFO lines are expected and are not the receipt.
+        self.assertEqual([l for l in self.rec.infos if l.startswith("[")], [])
 
     def test_a_failed_call_writes_no_timing_line(self):
         """The receipt is for an answer; the failure paths have their own lines."""
@@ -608,7 +618,7 @@ class ExtractionTimingLogTests(unittest.TestCase):
                    lambda url, body, n: FakeTimeoutException("read timed out"))
         with self.assertRaises(RuntimeError):
             asyncio.run(ns[_FUNCTION]("p", label="extraction"))
-        self.assertEqual(self.rec.infos, [])
+        self.assertEqual([l for l in self.rec.infos if l.startswith("[")], [])
 
 
 # ---------------------------------------------------------------------------
@@ -1034,6 +1044,89 @@ class ExtractionDecodeGuardTests(unittest.TestCase):
         self.assertTrue(ns["is_repeat_abort"](RuntimeError("TOKEN REPEAT LIMIT reached")))
         self.assertFalse(ns["is_repeat_abort"](None))
         self.assertFalse(ns["is_repeat_abort"]("read timeout"))
+
+
+# ---------------------------------------------------------------------------
+# mcp_logging: routine tool stats are INFO, failures WARNING, args bounded
+# ---------------------------------------------------------------------------
+class McpToolLogLevelTests(unittest.TestCase):
+    """`log_mcp_interaction` lifted from mcp_logging.py (unimportable here:
+    it imports `common`, which needs the DB drivers).
+
+    The defect: every successful tool call logged at WARNING with its full
+    argument dict, so at production LOG_LEVEL=WARNING the per-call stats
+    were the majority of memory-vault.log and a diary save logged its whole
+    body. Success must be INFO, failure WARNING, and a long argument value
+    must be cut with the remainder counted.
+    """
+
+    def _ns(self):
+        import logging as _logging
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "mcp_logging.py")
+        with open(path, encoding="utf-8") as fh:
+            source = fh.read()
+        tree = ast.parse(source)
+        chunks = []
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and node.name in (
+                    "_truncate_for_log", "log_mcp_interaction"):
+                chunks.append(ast.get_source_segment(source, node))
+            elif isinstance(node, ast.Assign) and any(
+                    isinstance(t, ast.Name) and t.id == "_MCP_LOG_LEVEL"
+                    for t in node.targets):
+                chunks.append(ast.get_source_segment(source, node))
+
+        class _FakeStructLogger:
+            def __init__(self):
+                self.records = []
+
+            def info(self, msg, **kw):
+                self.records.append(("info", msg, kw))
+
+            def warning(self, msg, **kw):
+                self.records.append(("warning", msg, kw))
+
+        fake = _FakeStructLogger()
+        ns = {"logger": fake, "logging": _logging, "LOG_LEVEL": _logging.WARNING}
+        exec("\n\n".join(chunks), ns)
+        return ns, fake
+
+    def test_a_successful_call_logs_at_info_not_warning(self):
+        ns, fake = self._ns()
+        ns["log_mcp_interaction"]("search_facts", {"q": "x"}, result="ok",
+                                  duration_ms=1.0)
+        self.assertEqual([r[0] for r in fake.records], ["info"])
+
+    def test_a_failed_call_logs_at_warning(self):
+        ns, fake = self._ns()
+        ns["log_mcp_interaction"]("search_facts", {"q": "x"}, error="boom")
+        self.assertEqual([r[0] for r in fake.records], ["warning"])
+
+    def test_a_soft_error_result_logs_at_warning(self):
+        ns, fake = self._ns()
+        ns["log_mcp_interaction"]("search_facts", {"q": "x"}, result="Error: nope")
+        self.assertEqual([r[0] for r in fake.records], ["warning"])
+
+    def test_a_long_argument_is_truncated_with_the_remainder_counted(self):
+        ns, fake = self._ns()
+        ns["log_mcp_interaction"]("diary_save_entry",
+                                  {"content": "x" * 5000}, result="ok")
+        logged = fake.records[0][2]["arguments"]["content"]
+        self.assertLessEqual(len(logged), 520)
+        self.assertIn("+4500 chars", logged)
+
+    def test_the_file_level_sits_below_warning_but_above_error(self):
+        import logging as _logging
+        ns, _fake = self._ns()
+        self.assertEqual(ns["_MCP_LOG_LEVEL"], _logging.INFO,
+                         msg="WARNING deployments keep mcp_tools.log at INFO")
+        ns2 = dict(ns)
+        ns2["LOG_LEVEL"] = _logging.ERROR
+        exec("_MCP_LOG_LEVEL = min(LOG_LEVEL, logging.INFO) "
+             "if LOG_LEVEL <= logging.WARNING else LOG_LEVEL", ns2)
+        self.assertEqual(ns2["_MCP_LOG_LEVEL"], _logging.ERROR,
+                         msg="an operator-set ERROR must still silence the file")
 
 
 if __name__ == "__main__":

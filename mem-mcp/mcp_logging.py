@@ -15,7 +15,14 @@ LOG_FILE = os.path.join(LOG_DIR, "mcp_tools.log")
 
 # Configure standard logging handler for the file
 mcp_logger = logging.getLogger("mcp.memory")
-mcp_logger.setLevel(LOG_LEVEL)
+# Routine tool telemetry is logged at INFO (see log_mcp_interaction), and
+# production runs at WARNING, so this logger/handler pair deliberately sits
+# one level below LOG_LEVEL -- capped at WARNING, floored at INFO -- so the
+# dedicated mcp_tools.log keeps its stats while the shared memory-vault.log
+# (whose root handler stays at LOG_LEVEL) is not filled with them. An
+# operator who sets LOG_LEVEL=ERROR still silences this file.
+_MCP_LOG_LEVEL = min(LOG_LEVEL, logging.INFO) if LOG_LEVEL <= logging.WARNING else LOG_LEVEL
+mcp_logger.setLevel(_MCP_LOG_LEVEL)
 
 
 class _StripAnsiFilter(logging.Filter):
@@ -38,7 +45,7 @@ if not any(isinstance(h, RotatingFileHandler) for h in mcp_logger.handlers):
     file_handler = RotatingFileHandler(LOG_FILE, maxBytes=10 * 1024 * 1024, backupCount=5)
     file_handler.setFormatter(logging.Formatter('%(asctime)s %(levelname)s %(name)s %(message)s'))
     file_handler.addFilter(_StripAnsiFilter())
-    file_handler.setLevel(LOG_LEVEL)
+    file_handler.setLevel(_MCP_LOG_LEVEL)
     mcp_logger.addHandler(file_handler)
 
 # Configure structlog to use the standard library logging so messages reach the file handler
@@ -56,6 +63,25 @@ structlog.configure(
 )
 
 logger = structlog.get_logger("mcp.memory")
+
+def _truncate_for_log(value, limit=500):
+    """Bound one logged argument value, recursively.
+
+    A diary save passes the whole entry body as an argument, and the old
+    payload logged it verbatim -- tens of KB per call in a file whose job is
+    usage stats. Strings (and anything nested in a dict/list) are cut at
+    `limit` chars with the remainder counted; scalars pass through typed.
+    """
+    if isinstance(value, str):
+        if len(value) <= limit:
+            return value
+        return value[:limit] + f"…[+{len(value) - limit} chars]"
+    if isinstance(value, dict):
+        return {k: _truncate_for_log(v, limit) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_truncate_for_log(v, limit) for v in value]
+    return value
+
 
 def log_mcp_interaction(
     tool_name: str,
@@ -81,7 +107,7 @@ def log_mcp_interaction(
     log_payload = {
         "mcp_event": "mcp_tool_execution",
         "tool": tool_name,
-        "arguments": arguments,
+        "arguments": _truncate_for_log(arguments),
         "duration_ms": round(duration_ms, 2),
         "success": effective_success,
         "context_hint": context,
@@ -94,7 +120,14 @@ def log_mcp_interaction(
     if effective_error:
         log_payload["error"] = str(effective_error)
 
-    logger.warning("tool_use_stats", **log_payload)
+    # A successful call is routine telemetry, not a warning: at the old
+    # WARNING level these lines were the single largest share of
+    # memory-vault.log (over half of it), burying real warnings under
+    # per-call stats. Failures stay WARNING here and in the shared log.
+    if effective_success:
+        logger.info("tool_use_stats", **log_payload)
+    else:
+        logger.warning("tool_use_stats", **log_payload)
 
 def monitor_mcp_tool(tool_name: str, context_provider: Optional[Callable] = None):
     """Decorator for async MCP tool handlers."""

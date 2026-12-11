@@ -971,7 +971,11 @@ async def get_llm_response(prompt: str, system: str = "", model: str = "",
         request_body["tools"] = list(tools)
     budget = timeout or LLM_TIMEOUT
     url = f"{OLLAMA_URL}/api/chat"
-    logger.warning(
+    # Routine chat traffic at INFO, not WARNING: every call logged a
+    # request/response/result triple at WARNING, which at production
+    # LOG_LEVEL=WARNING filled memory-vault.log with prompt excerpts and
+    # buried real warnings. Failures below still log at ERROR.
+    logger.info(
         f"Ollama request: POST {OLLAMA_URL}/api/chat model={resolved_model} "
         f"prompt_chars={len(prompt)} system_chars={len(system)} timeout_s={budget:g} "
         f"system={_llm_excerpt(system)} prompt={_llm_excerpt(prompt)}"
@@ -1008,7 +1012,7 @@ async def get_llm_response(prompt: str, system: str = "", model: str = "",
             f"(docker exec ollama ollama pull {resolved_model})."
         ) from exc
 
-    logger.warning(
+    (logger.warning if resp.is_error else logger.info)(
         f"Ollama response: POST /api/chat status={resp.status_code} "
         f"response_chars={len(resp.text)} body={_llm_excerpt(resp.text)}"
     )
@@ -1076,7 +1080,7 @@ async def get_llm_response(prompt: str, system: str = "", model: str = "",
             + (f", {timing}" if timing else "")
             + ". The model answered with nothing."
         )
-    logger.warning(
+    logger.info(
         f"Ollama result: chat model={resolved_model} content_chars={len(content)} "
         f"tool_calls={len(tool_calls)} content={_llm_excerpt(content)}"
     )

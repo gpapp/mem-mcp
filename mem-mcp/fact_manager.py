@@ -837,6 +837,13 @@ def _record_related_ids(session, record_ids):
     - the target id, not the name. ``sharing.record_visible_related`` matches
       against the grant's stored target id; ``_db_relevant_scope`` collects
       names because it feeds a ranking tier, and the two cannot share a query.
+    - a pattern comprehension, not ``OPTIONAL MATCH`` + ``collect``. The
+      OPTIONAL MATCH yields a null row for every record with no RELEVANT_TO
+      edge, and Neo4j answers ``collect`` over nulls with a `01G11` "null
+      value eliminated in set function" warning -- emitted on *every* call,
+      which on the diary polling path was hundreds of identical warnings
+      drowning the real ones. The comprehension never materialises the null
+      row; the Python set() below still dedupes.
 
     A failure here degrades to "no related links" — a weaker grant match and
     never a lost result — so the caller's except must not turn it into one.
@@ -849,8 +856,8 @@ def _record_related_ids(session, record_ids):
             """
             MATCH (n)
             WHERE n.id IN $ids AND (n:Fact OR n:DiaryEntry)
-            OPTIONAL MATCH (n)-[:RELEVANT_TO]->(rc)
-            RETURN n.id as id, collect(DISTINCT rc.id) as rids
+            RETURN n.id as id,
+                   [(n)-[:RELEVANT_TO]->(rc) | rc.id] as rids
             """,
             ids=list(record_ids),
         ):
@@ -1165,6 +1172,14 @@ def db_get_connections_by_type(fact_id: str, user_id: str) -> dict:
 # drop a legitimate keyword that happens to share a word with a client name.
 REWRITE_FILTER_ECHO_STEMS = ("categor", "client", "context", "scope")
 
+# An interactive search must not wait out a cold model load for keyword
+# phrases. Measured from `search_stats.log`: when the rewrite ran it took a
+# p50 of ~0.9s warm but a p95 over 10s and a max near 39s cold, and the whole
+# search waited on it. The heuristic fallback (`_expand_query`) is decent, so
+# the rewrite gets a bounded slice of the search timeout instead of all of
+# it; an operator-set lower MEM_SEARCH_LLM_TIMEOUT still wins.
+REWRITE_LLM_TIMEOUT_CAP_S = 15.0
+
 
 def _is_filter_echo(keyword: str) -> bool:
     """Whether a rewritten keyword is just the filter line read back.
@@ -1187,10 +1202,13 @@ async def rewrite_search_query(query: str, category: Optional[str] = None,
 
     Returns a list of (keyword_string, weight) tuples.
 
-    Short queries (<=2 words) are returned as-is unless ``expand`` is set. Callers
-    pass ``expand`` when the exact-name lookup already came back empty, so a
-    one-word miss ("Radoslav") can still be broadened while a one-word hit
-    ("correction") stays a single cheap embedding.
+    Short queries (<=2 words) never reach the LLM. Callers pass ``expand``
+    when the exact-name lookup already came back empty, and for a name-shaped
+    miss the broadening that matters is per-token ("Kateryna Bukhtoiarova" ->
+    each name alone), which is free. Measured from `search_stats.log`, the
+    old expand path paid 24-39s LLM rewrites for exactly these lookups --
+    including one-word misses like "Stephen" and the same absent name ten
+    times over -- to come back with keywords the tokens already contained.
 
     The LLM call is cached on the inputs that produce the prompt. The rewrite
     does not depend on the vault's contents, so the same query under the same
@@ -1200,8 +1218,17 @@ async def rewrite_search_query(query: str, category: Optional[str] = None,
     cached — a timeout is transient and must not be pinned for the TTL.
     """
     q = query.strip()
-    if len(q.split()) <= 2 and not expand:
-        return [(q, 1.0)]
+    if len(q.split()) <= 2:
+        if not expand:
+            return [(q, 1.0)]
+        variants = [(q, 1.0)]
+        seen = {q.casefold()}
+        for word in q.split():
+            token = word.strip(".,;:!?()[]{}\"'")
+            if len(token) > 2 and token.casefold() not in seen:
+                seen.add(token.casefold())
+                variants.append((token, 0.85))
+        return strip_date_variants(variants) if no_dates else variants
 
     key = cache_key(q, category, client, context, bool(expand), bool(no_dates))
     cached = QUERY_REWRITE_CACHE.get(key)
@@ -1236,7 +1263,8 @@ async def rewrite_search_query(query: str, category: Optional[str] = None,
     try:
         import json as _json
         raw = await get_llm_response(prompt, system=system, model=EXTRACT_MODEL,
-                                   timeout=SEARCH_LLM_TIMEOUT)
+                                   timeout=min(SEARCH_LLM_TIMEOUT,
+                                               REWRITE_LLM_TIMEOUT_CAP_S))
         # Strip optional markdown code fences
         raw = re.sub(r"```[a-z]*\n?", "", raw).strip()
         json_match = re.search(r'\{[^{}]*"keywords"[^{}]*\}', raw, re.DOTALL)
