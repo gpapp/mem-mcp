@@ -17,7 +17,7 @@ import re
 from common import (
     get_qdrant, get_neo4j, logger, get_embedding, get_llm_response, publish_db_event,
     log_search_stats, DIARY_COLLECTION, QDRANT_URL, clean_extracted_people_names, EXTRACT_MODEL,
-    get_extraction_response, LLM_QUERY_MODEL,
+    get_extraction_response, LLM_QUERY_MODEL, SCOPE_BACKFILL_ENABLED,
 )
 from matching_utils import (
     mention_in_text,
@@ -42,7 +42,7 @@ from client_manager import (
     link_diary_to_client, link_diary_to_context,
     _resolve_client_by_id, _resolve_context_by_id, _stamp_manual_scope,
     infer_scope_from_text, db_get_client_status_map, db_plan_search_scope,
-    db_owner_of_target,
+    db_list_clients, db_owner_of_target,
     INFERRED_SCOPE_BOOST, INACTIVE_PENALTY
 )
 
@@ -58,6 +58,14 @@ import sharing  # Phase 3: shared-vault read access policy layer
 # test suites until it raises ModuleNotFoundError on a box with no qdrant_client.
 from fact_manager import (_shared_record_visible, _record_related_ids_sync,
                           _shared_records_visible)
+# The scope classifier lives in migrate_client_context (shared by the boot
+# backfill and single-item reclassify). It imports client_manager/common but
+# not this module, so a module-level import here is acyclic -- and it puts
+# the names in this module's namespace, which the lift-based suites stub.
+from migrate_client_context import (
+    _backfill_qdrant, _capture_scope_snapshot, _classify_and_link_diary,
+    _scope_signature,
+)
 from asr_corrections import apply_corrections
 from live_manager import db_client_correction_rules
 
@@ -713,6 +721,45 @@ async def _timed_fanout(label: str, coro):
         return None, int((time.perf_counter() - t) * 1000), str(e)
 
 
+async def _classify_new_diary_scope(doc_id, user_id, neo4j_driver, qdrant) -> bool:
+    """Classify a just-committed diary entry that arrived without scope.
+
+    The save path linked only caller-supplied client/context, so a GUI-created
+    entry -- whose form sends no scope at all -- stayed unclassified until the
+    next restart's ``llm_backfill_scope`` pass. This runs the same
+    ``_classify_and_link_diary`` that pass uses, on the committed row (so the
+    corrected text and the fan-out's MENTIONS edges are the evidence), then
+    syncs just this entry's Qdrant payload. Returns whether it linked.
+    Never stamps a transient classifier failure: that stays the backfill's
+    to retry, exactly as ``_classify_and_link_diary`` itself guarantees.
+    """
+    if not SCOPE_BACKFILL_ENABLED:
+        return False
+    clients = db_list_clients(user_id)
+    if not clients:
+        return False
+    with neo4j_driver.session() as s:
+        rows = list(s.run(
+            "MATCH (d:DiaryEntry {id: $id, userId: $userId}) "
+            "RETURN d.id AS id, d.name AS name, d.content AS content, d.keywords AS keywords",
+            id=doc_id, userId=user_id,
+        ))
+    if not rows:
+        return False
+    item = dict(rows[0])
+    sig = _scope_signature(clients)
+    scope_snapshot = await asyncio.to_thread(_capture_scope_snapshot, user_id, neo4j_driver)
+    linked = await _classify_and_link_diary(
+        item, clients, user_id, asyncio.Semaphore(1), neo4j_driver, sig, scope_snapshot)
+    await _backfill_qdrant(user_id, neo4j_driver, qdrant, only_ids={doc_id})
+    await publish_db_event(user_id, "diary_changed", {
+        "action": "update",
+        "id": doc_id,
+    })
+    logger.info("diary scope classified on create: id=%s linked=%s", doc_id, linked)
+    return linked
+
+
 async def db_save_diary(content: str, user_id: str, timestamp: str, name: str, metadata: Optional[dict] = None, linked_facts: Optional[list] = None, client_id: Optional[str] = None, context_id: Optional[str] = None) -> str:
     """Upsert a diary entry keyed by user + timestamp. Returns the ISO timestamp string.
     Optional linked_facts is a list of fact IDs to create MENTIONS relationships.
@@ -834,6 +881,22 @@ async def db_save_diary(content: str, user_id: str, timestamp: str, name: str, m
             delivered_at=(entry_date or "")[:10] or None,
             client_id=client_id, context_id=context_id)),
     )
+    # Scope classification on create, when the caller gave none. Explicit
+    # client/context is the user's answer (stamped manual above) and must
+    # never be re-derived by a guess. Runs after the fan-out so the people
+    # pass's MENTIONS edges exist for the classifier's fast path. Failure
+    # isolated like the fan-out: the entry is already committed, and an
+    # unclassified entry is the backfill's to retry, not a failed save.
+    scope_linked = None
+    scope_ms = 0
+    if not client_id and not context_id:
+        scope_started = time.perf_counter()
+        try:
+            scope_linked = await _classify_new_diary_scope(doc_id, user_id, neo4j_driver, qdrant)
+        except Exception as exc:
+            logger.warning(f"diary scope classification on create failed for {doc_id}: {exc}")
+        scope_ms = int((time.perf_counter() - scope_started) * 1000)
+
     people_linked = int(people_res) if isinstance(people_res, (int, float)) and not isinstance(people_res, bool) else 0
     actions_sync = actions_res if isinstance(actions_res, dict) else {"ok": False, "error": actions_err}
     decisions_sync = decisions_res if isinstance(decisions_res, dict) else {"ok": False, "error": decisions_err}
@@ -864,6 +927,8 @@ async def db_save_diary(content: str, user_id: str, timestamp: str, name: str, m
             "deliverables": _sync_stat(deliverables_sync, deliverables_ms, deliverables_err),
             "client_id": bool(client_id),
             "context_id": bool(context_id),
+            "scope_linked": scope_linked,
+            "scope_ms": scope_ms,
             "fanout_elapsed_ms": int((time.perf_counter() - fanout_started) * 1000),
             "elapsed_ms": int((time.perf_counter() - started) * 1000),
         }, default=str),

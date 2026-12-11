@@ -2349,5 +2349,122 @@ class DiarySaveScopeRoutingTests(unittest.TestCase):
                              f"{call} is the create/lookup path replaced by resolve_write_scope")
         self.assertIn("resolve_write_scope", segment)
 
+class DiaryCreateScopeClassificationTests(unittest.TestCase):
+    """Classification on create: the save path must not leave scope to boot.
+
+    ``db_save_diary`` never classified -- it linked only caller-supplied
+    ``client_id``/``context_id`` -- so a GUI-created entry (whose form sends
+    no scope at all) stayed unclassified until the next restart's backfill.
+    ``_classify_new_diary_scope`` is the create-time pass: read the freshly
+    committed entry back, run the same ``_classify_and_link_diary`` the
+    backfill and single-item reclassify use, and sync just its Qdrant
+    payload. Lifted and called against stubs, because the call-site source
+    pins in this file cannot see whether the helper fetches the committed
+    row or classifies the in-memory text.
+    """
+
+    def _session(self, rows):
+        outer = self
+
+        class _S:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def run(self, query, **kw):
+                outer.query = query
+                outer.params = kw
+                return [dict(r) for r in rows]
+
+        return _S()
+
+    def _driver(self, rows):
+        session = self._session(rows)
+        return types.SimpleNamespace(session=lambda: session)
+
+    def _lift_helper(self, classify_result=True, clients=None, enabled=True):
+        self.calls = []
+        calls = self.calls
+
+        async def _classify(item, clients_, user_id, sem, driver, sig, snapshot):
+            calls.append(("classify", item, clients_, user_id, sig, snapshot))
+            return classify_result
+
+        async def _backfill(user_id, driver, qdrant, only_ids=None):
+            calls.append(("backfill", user_id, only_ids))
+
+        async def _publish(user_id, event, payload):
+            calls.append(("publish", user_id, event, payload))
+
+        return _lift(
+            "_classify_new_diary_scope",
+            asyncio=asyncio,
+            SCOPE_BACKFILL_ENABLED=enabled,
+            db_list_clients=lambda uid: (clients if clients is not None
+                                         else [{"id": "c1", "name": "EPAM"}]),
+            _scope_signature=lambda clients_: "sig1",
+            _capture_scope_snapshot=lambda uid, drv: {"snap": uid},
+            _classify_and_link_diary=_classify,
+            _backfill_qdrant=_backfill,
+            publish_db_event=_publish,
+            logger=_Recorder(),
+        )
+
+    def test_classifies_the_committed_row_and_syncs_its_payload(self):
+        helper = self._lift_helper()
+        row = {"id": "d1", "name": "Meeting", "content": "EPAM PPC sync",
+               "keywords": []}
+        driver = self._driver([row])
+        linked = asyncio.run(helper("d1", "gpapp", driver, object()))
+        self.assertTrue(linked)
+        kinds = [c[0] for c in self.calls]
+        self.assertEqual(kinds, ["classify", "backfill", "publish"])
+        _k, item, _clients, user_id, sig, snapshot = self.calls[0]
+        self.assertEqual(item["id"], "d1")
+        self.assertEqual(user_id, "gpapp")
+        self.assertEqual(sig, "sig1")
+        self.assertEqual(snapshot, {"snap": "gpapp"})
+        self.assertEqual(self.calls[1][2], {"d1"},
+                         msg="only this entry's payload changed")
+        self.assertEqual(self.params.get("id"), "d1")
+
+    def test_no_clients_means_no_classification(self):
+        helper = self._lift_helper(clients=[])
+        driver = self._driver([{"id": "d1"}])
+        self.assertFalse(asyncio.run(helper("d1", "gpapp", driver, object())))
+        self.assertEqual(self.calls, [])
+
+    def test_disabled_backfill_means_no_classification(self):
+        helper = self._lift_helper(enabled=False)
+        driver = self._driver([{"id": "d1"}])
+        self.assertFalse(asyncio.run(helper("d1", "gpapp", driver, object())))
+        self.assertEqual(self.calls, [])
+
+    def test_a_missing_row_classifies_nothing(self):
+        helper = self._lift_helper()
+        driver = self._driver([])
+        self.assertFalse(asyncio.run(helper("gone", "gpapp", driver, object())))
+        self.assertEqual(self.calls, [])
+
+    def test_db_save_diary_classifies_only_without_explicit_scope(self):
+        """The call site: after the fan-out, guarded on no explicit scope.
+
+        Explicit client/context is the user's answer and is stamped manual;
+        re-deriving it would override a human with a guess. The guard is
+        asserted on the shipped source because db_save_diary itself is not
+        liftable (it is pinned that way elsewhere in this file).
+        """
+        _src, _tree, _target, segment = _segment("db_save_diary")
+        self.assertIn("_classify_new_diary_scope(doc_id, user_id, neo4j_driver, qdrant)",
+                      segment)
+        guard = segment.index("if not client_id and not context_id:")
+        fanout = segment.index("_timed_fanout(\"people\"")
+        self.assertLess(fanout, guard,
+                        msg="classification runs after people linking so the "
+                            "fast MENTIONS path can see the edges")
+
+
 if __name__ == "__main__":
     unittest.main()
