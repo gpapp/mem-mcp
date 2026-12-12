@@ -2448,6 +2448,27 @@ class DiaryCreateScopeClassificationTests(unittest.TestCase):
         self.assertFalse(asyncio.run(helper("gone", "gpapp", driver, object())))
         self.assertEqual(self.calls, [])
 
+    def test_an_already_scoped_entry_is_left_alone(self):
+        """``db_save_diary`` is also the reprocess/rewrite path, not only
+        create. Re-saving an entry that already has scope -- auto-classified,
+        caller-specified, or human-set -- must not have a guess pile links
+        onto it; only unlinked, non-manual entries are classified."""
+        helper = self._lift_helper()
+        base = {"id": "d1", "name": "x", "content": "EPAM", "keywords": []}
+        for marker in ({"scope_count": 1}, {"scope_manual": True}):
+            with self.subTest(marker=marker):
+                self.calls.clear()
+                driver = self._driver([{**base, **marker}])
+                self.assertFalse(asyncio.run(helper("d1", "gpapp", driver, object())))
+                self.assertEqual(self.calls, [])
+
+    def test_an_unscoped_entry_with_no_markers_is_classified(self):
+        helper = self._lift_helper()
+        driver = self._driver([{"id": "d1", "name": "x", "content": "EPAM",
+                                "keywords": [], "scope_count": 0,
+                                "scope_manual": False}])
+        self.assertTrue(asyncio.run(helper("d1", "gpapp", driver, object())))
+
     def test_db_save_diary_classifies_only_without_explicit_scope(self):
         """The call site: after the fan-out, guarded on no explicit scope.
 

@@ -741,12 +741,21 @@ async def _classify_new_diary_scope(doc_id, user_id, neo4j_driver, qdrant) -> bo
     with neo4j_driver.session() as s:
         rows = list(s.run(
             "MATCH (d:DiaryEntry {id: $id, userId: $userId}) "
-            "RETURN d.id AS id, d.name AS name, d.content AS content, d.keywords AS keywords",
+            "RETURN d.id AS id, d.name AS name, d.content AS content, d.keywords AS keywords, "
+            "size([(d)-[:FOR_CLIENT]->(:Client) | 1]) as scope_count, "
+            "coalesce(d.scopeManual, false) as scope_manual",
             id=doc_id, userId=user_id,
         ))
     if not rows:
         return False
-    item = dict(rows[0])
+    row = dict(rows[0])
+    # `db_save_diary` is also the reprocess/rewrite path, not only create.
+    # An entry that already has scope keeps it: a re-save that omits
+    # client/context must not have a guess pile links onto (or a checked
+    # verdict re-derived onto) a human-set or previously classified entry.
+    if row.get("scope_count") or row.get("scope_manual"):
+        return False
+    item = row
     sig = _scope_signature(clients)
     scope_snapshot = await asyncio.to_thread(_capture_scope_snapshot, user_id, neo4j_driver)
     linked = await _classify_and_link_diary(
