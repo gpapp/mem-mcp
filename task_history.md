@@ -65,6 +65,16 @@ shipped-prompt measurements remain binding. qwen3.5:4b was the sole
 clean scope pass but is slow and majority-CPU; no incumbent changes.
 Test models removed, nothing resident.
 
+**Granite 4 (2026-12-14).** The rerun covered granite3.3:2b but not the
+Granite 4 family `model_bench.py` encodes (Granite 4.2 3B card: temperature
+1.0, top_p 0.95 across all tasks, verified on the ModelScope IBM card). The
+Ollama registry has no `granite4.2-3b`, `granite4.1-3b`, or `granite4.0-h-1b`,
+so `granite4:micro` (Granite 4.0 dense ~3B, 2.1 GB) was probed at the card
+parameters on the same simplified probes: client correct, but `context`
+carried the client name (`"SAP SE"`) on a note naming no project; keywords
+and people clean; 3.0 GB resident at 11% CPU / 89% GPU, ~35-42 tok/s decode.
+No adoption; test models removed, nothing resident.
+
 - **Nanbeige4.2-3B instruct Q4_K_M** (`ndavat/nanbeige4.2-3b`, 2.6 GB): loads
   under 0.34.4, but invented `context: "PPC"` plus a fabricated `related` on a
   no-project-named scope probe, leaked `</think>` into people extraction, and
