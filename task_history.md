@@ -5,6 +5,36 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Complete fictional rerun for all 13 chat models
+
+The fictional-sample probe (invented Kestrel Vale Ltd (KVL) / Bramblewick
+Foods / Tidewater Instruments scope note, Solstice Hotels keywords, Rosa
+Delacroix / Ken Watanabe people; separate fresh conversation per task type;
+vendor-card sampling; `num_ctx=16332`; `think: false`) was completed for
+every pulled chat model in one session on Ollama 0.40.22, including the four
+newly pulled candidates (`granite4:micro`,
+`hf.co/ibm-granite/granite-4.2-3b-GGUF:Q4_K_M`,
+`hf.co/LiquidAI/LFM2.5-2.6B-GGUF:Q4_K_M`, and the official Q4_0
+`hf.co/google/gemma-4-E2B-it-qat-q4_0-gguf`). Full per-model record:
+`docs/tiny-model-tests.md`.
+
+**Finding.** No model passed the simplified scope probe cleanly. Eight
+models invented the first-listed project `Harbour Ledger`; the Gemma-4 QAT
+build also dropped the `related` field; batiai/gemma4-e2b returned
+disciplined nulls but missed the client; Tiny Aya missed the client with a
+wrong-typed context array. Closest verdicts were LFM2.5-2.6B (correct
+client/null, but over-linked both projects, fenced answers, 1,118 think
+tokens for a 30-token scope answer) and Nanbeige4.2-3B (correct
+client/null/`[]`, but `<think>` leakage on every answer, 6.2 GB resident,
+~6 tok/s). qwen3.5:4b's earlier clean pass did not reproduce at temperature
+0.7 (invented `Orchard Portal` this run) — single-probe sampling variance,
+which is why role decisions stay with `model_bench.py` on shipped prompts
+plus the `context_named_in_text` guard. No incumbent changes
+(granite3.3:2b extraction, nemotron-3-nano:4b judgement); nothing resident
+afterwards (GPU 68 MiB idle); all models left pulled per instruction.
+
+---
+
 # AGENTS.md lean pass 2: specific topics moved to docs/
 
 **Why.** The first lean pass (4023a6d) left AGENTS.md at 1062 lines / 24431
