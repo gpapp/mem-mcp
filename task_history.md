@@ -21,6 +21,18 @@ people F1 0.938, nemotron at 0 scope nulls.
 nothing is resident. The full measured record is in AGENTS.md → Critical
 Config, bullet "Two candidates were measured live…".
 
+**Re-checked at vendor parameters.** Those first probes deviated from the
+vendors' recommendations (`temperature: 0` vs Nanbeige 0.6/top_p 0.95/top_k 20
+and Tiny Aya 0.1/top_p 0.95; Tiny Aya first imported with a raw template
+because its official GGUF has no `chat_template`; Nanbeige's `think` knob
+inert under the community template), so both were retested at vendor
+sampling — Nanbeige via its generation config, Tiny Aya via a
+template-bearing import with the native Cohere template. The failures
+reproduced identically (Nanbeige scope invention/think leak/invented
+keywords; Tiny Aya null client with an all-projects `context` array), and
+Ollama 0.34.4 was confirmed sufficient for both architectures (no template
+or converter changes in 0.35–0.40.22), so no Ollama update is needed.
+
 - **Nanbeige4.2-3B instruct Q4_K_M** (`ndavat/nanbeige4.2-3b`, 2.6 GB): loads
   under 0.34.4, but invented `context: "PPC"` plus a fabricated `related` on a
   no-project-named scope probe, leaked `</think>` into people extraction, and
