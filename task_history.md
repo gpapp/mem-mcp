@@ -5,6 +5,46 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Two chat-model candidates measured live and rejected (Nanbeige, Tiny Aya)
+
+**Why.** Two small GGUF models were proposed as replacements for the incumbent
+chat models (granite3.3:2b extraction, nemotron-3-nano:4b judgement): a 2-loop
+4.2B with strong vendor agentic benchmarks, and Cohere's multilingual 3.3B.
+Both fit the 4 GB card on file size, so the question was whether either clears
+the measured bars — granite at 99.0% keyword precision with 0 invented and
+people F1 0.938, nemotron at 0 scope nulls.
+
+**What was done.** Each model was loaded into the pinned
+`ollama/ollama:0.34.4` container and probed with mem-mcp-shaped calls
+(`system`+`user`, `temperature: 0`, `think: false`, production
+`num_ctx=16332`), then removed; `ollama list` is back to its original six and
+nothing is resident. The full measured record is in AGENTS.md → Critical
+Config, bullet "Two candidates were measured live…".
+
+- **Nanbeige4.2-3B instruct Q4_K_M** (`ndavat/nanbeige4.2-3b`, 2.6 GB): loads
+  under 0.34.4, but invented `context: "PPC"` plus a fabricated `related` on a
+  no-project-named scope probe, leaked `</think>` into people extraction, and
+  at 16,332 context is 6.2 GB resident at 57% CPU / 43% GPU and ~6 tok/s
+  decode (44 layer-passes per token). Rejected on contract and residency.
+- **Tiny Aya Q4_K_M** (`bartowski/CohereLabs_tiny-aya-global-GGUF:Q4_K_M`,
+  tested via the equivalent official ModelScope file after HuggingFace
+  anonymous access returned 401): `cohere2` recognized, genuinely good
+  residency (2.4 GB, 100% GPU at 16,332) and speed (~55 tok/s decode), and an
+  11,781-token needle probe passed — but the scope probe missed the client and
+  invented a wrong-typed `context` array at both 8192 and 16332, keywords had
+  one derived term, and people output arrived fenced. Rejected on contract
+  quality; a smoke failure on scope discipline ends an evaluation because a
+  wrong verdict is stamped permanent while a slow one is merely slow.
+
+**Verified.** Live probes in the container (scope/keywords/people contracts,
+residency via `ollama ps`/`nvidia-smi`, long-context needle); both models
+removed and the container restored to its prior state afterwards. No repo
+code changed — incumbents unchanged, embedder untouched.
+
+Commit: this entry's commit — see `git log` for the hash.
+
+---
+
 # Doc-tree drift repaired, and a guard so it cannot recur
 
 **Why.** A review — a full pass over `tasks.md`, the module trees in
