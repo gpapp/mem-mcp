@@ -39,8 +39,9 @@ people F1 0.938, nemotron at 0 scope nulls.
 `ollama/ollama:0.34.4` container and probed with mem-mcp-shaped calls
 (`system`+`user`, `temperature: 0`, `think: false`, production
 `num_ctx=16332`), then removed; `ollama list` is back to its original six and
-nothing is resident. The full measured record is in AGENTS.md → Critical
-Config, bullet "Two candidates were measured live…".
+nothing is resident. The full measured record is in
+[`docs/tiny-model-tests.md`](docs/tiny-model-tests.md) (moved there from
+AGENTS.md Critical Config on 2026-12-15; AGENTS.md keeps a pointer bullet).
 
 **Re-checked at vendor parameters.** Those first probes deviated from the
 vendors' recommendations (`temperature: 0` vs Nanbeige 0.6/top_p 0.95/top_k 20
