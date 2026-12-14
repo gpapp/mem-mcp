@@ -5,6 +5,36 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# AGENTS.md lean pass 2: specific topics moved to docs/
+
+**Why.** The first lean pass (4023a6d) left AGENTS.md at 1062 lines / 24431
+words — still mostly topic reference material. The rule applied since: keep
+AGENTS.md lean and generic (cross-cutting rules only); specific topics live in
+`docs/` and AGENTS.md refers to each subdocument's location and contents.
+
+**What shipped.** Nine sections moved verbatim to new subdocuments, each
+replaced by its heading, a concise hard-rule stub and a pointer:
+Authentication + Sessions & Access Keys → `docs/authentication.md`;
+Project/Context Sharing → `docs/sharing.md`; Critical Config →
+`docs/critical-config.md`; Diary Consistency + Scope Reclassification →
+`docs/scope-reclassification.md`; Backup & Restore + maintenance lock →
+`docs/backup-and-restore.md`; Long Records, Embedding Reliability, Query
+Rewrite Cache, LLM Chat Reliability → `docs/chunking-embeddings-and-llm.md`;
+Server Status Widget → `docs/server-status-widget.md`; Gotchas →
+`docs/gotchas.md`; Matching/Search Scoring/Scope-Priority →
+`docs/search.md`. A Document Map table in AGENTS.md now indexes every
+`docs/` file. AGENTS.md: 1062 lines / 24431 words → 201 lines / ~3073 words;
+AGENTS+docs word count preserved (55271 → 57412, delta = stubs, map and doc
+headers). No test asserts on AGENTS.md text (grep-verified); `test_docs_trees`
++ `test_env_wiring` green.
+
+**The one thing to rediscover later.** Cross-references inside moved sections
+name the old AGENTS.md headings ("see Embedding Reliability"); the headings
+survive as stubs, so those references still resolve — keep stub headings when
+renaming a subdocument.
+
+---
+
 # Ollama updated 0.34.4 → 0.40.22 and pinned
 
 **Why.** The pinned `ollama/ollama:0.34.4` was several releases behind; the
