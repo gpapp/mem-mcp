@@ -75,6 +75,25 @@ carried the client name (`"SAP SE"`) on a note naming no project; keywords
 and people clean; 3.0 GB resident at 11% CPU / 89% GPU, ~35-42 tok/s decode.
 No adoption; test models removed, nothing resident.
 
+**Fictional-sample rerun (2026-12-15).** All tests were rerun on invented
+samples only — made-up clients/projects/people (`Kestrel Vale Ltd (KVL)`,
+`Harbour Ledger`, `Solstice Hotels`, Rosa Delacroix, Ken Watanabe), never
+real vault names — on level grounds: identical prompts, a separate fresh
+conversation per task type, vendor-card sampling per model, `num_ctx=16332`,
+one model resident at a time, and each quant/Modelfile template checked
+against its fitting card (some repacks bake different parameters than the
+original card; request options override sampling, never the template).
+Seven models probed so far (granite3.3:2b, nemotron-3-nano:4b, phi4-mini,
+qwen3.5:4b, batiai/gemma4-e2b:q4, Nanbeige, Tiny Aya): qwen3.5:4b was again
+the only clean scope pass; the incumbents invented the first-listed fictional
+project just as they had on the earlier probe, confirming the simplified
+probe is relative only and `model_bench.py` shipped-prompt results remain
+binding. No incumbent changes. A mistaken cleanup removed this run's pulled
+models and probe script mid-run; the run was re-executed and models are now
+left pulled until removal is explicitly requested. Remaining pulls/probes
+(gemma3:4b-it-q4_K_M, qwen3.5:2b-q4_K_M, granite4:micro, granite-4.2-3b GGUF,
+LFM2.5-2.6B GGUF, gemma-4 E2B QAT) were in flight at documentation time.
+
 - **Nanbeige4.2-3B instruct Q4_K_M** (`ndavat/nanbeige4.2-3b`, 2.6 GB): loads
   under 0.34.4, but invented `context: "PPC"` plus a fabricated `related` on a
   no-project-named scope probe, leaked `</think>` into people extraction, and
