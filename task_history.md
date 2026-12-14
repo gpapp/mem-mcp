@@ -54,6 +54,17 @@ keywords; Tiny Aya null client with an all-projects `context` array), and
 Ollama 0.34.4 was confirmed sufficient for both architectures (no template
 or converter changes in 0.35–0.40.22), so no Ollama update is needed.
 
+**Full rerun at card parameters (2026-12-14, Ollama 0.40.22).** Every
+previously tested model was re-probed at its vendor-recommended sampling
+(granite greedy; nemotron 0.6/0.95; phi4-mini greedy per its README;
+qwen3.5:2b/4b 0.7/0.8/20; gemma3 and gemma4-e2b 1.0/0.95/64; Nanbeige
+0.6/0.95/20; Tiny Aya 0.1/0.95) on the same simplified probes. Honest
+caveat recorded in AGENTS.md: the incumbents fail the simplified scope
+probe too, so the probe is relative only — the `model_bench.py`
+shipped-prompt measurements remain binding. qwen3.5:4b was the sole
+clean scope pass but is slow and majority-CPU; no incumbent changes.
+Test models removed, nothing resident.
+
 - **Nanbeige4.2-3B instruct Q4_K_M** (`ndavat/nanbeige4.2-3b`, 2.6 GB): loads
   under 0.34.4, but invented `context: "PPC"` plus a fabricated `related` on a
   no-project-named scope probe, leaked `</think>` into people extraction, and
