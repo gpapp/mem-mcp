@@ -5,6 +5,27 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Ollama updated 0.34.4 → 0.40.22 and pinned
+
+**Why.** The pinned `ollama/ollama:0.34.4` was several releases behind; the
+latest release is v0.40.22 (2026-12-05). The bump was asked for directly, so
+it was done deliberately: tag changed in `docker-compose.yml` (the one place
+the services are pinned), image pulled, container recreated.
+
+**Verified on the new version.** All six installed models survive (models
+live in the `./ollama_data` bind mount, untouched). Both embed routes the app
+tries return 768-dim vectors for `nomic-embed-text` (`/api/embeddings` legacy
+and `/api/embed`), and mem-mcp-shaped chat calls (`think: false`,
+`temperature: 0`, `num_ctx=16332`) answer on both incumbents. GPU residency:
+granite3.3:2b at 100% GPU; nemotron-3-nano:4b at 86% GPU / 14% CPU at 16332
+context on this version (dominantly GPU, reservation intact — not the
+100% CPU fallback shape). `test_env_wiring` passes against the new compose.
+No backup round trip was run: the bump touched only the ollama image, Qdrant
+and Neo4j are unchanged, and a savepoint restore needs an admin session
+through the GUI. AGENTS.md's pin list now reads `ollama/ollama:0.40.22`.
+
+---
+
 # Two chat-model candidates measured live and rejected (Nanbeige, Tiny Aya)
 
 **Why.** Two small GGUF models were proposed as replacements for the incumbent
