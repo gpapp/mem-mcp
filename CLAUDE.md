@@ -91,15 +91,15 @@ docker compose up -d --build mem-mcp
 Run the suites (no database needed, from `mem-mcp/`):
 
 ```bash
-python3 -m unittest test_matching_regressions.py test_embedding_reliability.py \
-  test_chunking.py test_cypher_safety.py test_backup_compression.py \
-  test_people_extraction.py test_graph_scope.py test_mobile_layout.py \
-  test_llm_reliability.py test_env_wiring.py test_status_monitor.py \
-  test_sessions.py test_auth_guard.py test_google_auth.py test_registration.py \
-  test_vault_migration.py test_sharing.py test_share_endpoints.py \
-  test_sharing_readpaths.py test_live_notes.py test_skill_catalogue.py \
-  test_action_items.py test_briefing.py test_roster.py test_model_bench.py \
-  test_decision_log.py test_timeline.py test_deliverables.py
+python3 -m unittest tests.test_matching_regressions tests.test_embedding_reliability \
+  tests.test_chunking tests.test_cypher_safety tests.test_backup_compression \
+  tests.test_people_extraction tests.test_graph_scope tests.test_mobile_layout \
+  tests.test_llm_reliability tests.test_env_wiring tests.test_status_monitor \
+  tests.test_sessions tests.test_auth_guard tests.test_google_auth tests.test_registration \
+  tests.test_vault_migration tests.test_sharing tests.test_share_endpoints \
+  tests.test_sharing_readpaths tests.test_live_notes tests.test_skill_catalogue \
+  tests.test_action_items tests.test_briefing tests.test_roster tests.test_model_bench \
+  tests.test_decision_log tests.test_timeline tests.test_deliverables
 ```
 
 Before committing: `python3 -m py_compile <file>.py` for Python, `node --check`

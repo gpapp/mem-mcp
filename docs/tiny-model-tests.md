@@ -77,7 +77,7 @@ convention.
 
 ## Harness state
 
-`mem-mcp/model_bench.py`:
+`mem-mcp/scripts/model_bench.py`:
 
 - Expanded roles: **scope 16** (4 legacy + 12 coded: explicit, client-only,
   project-only, neither, end-customer header trap, second-subject

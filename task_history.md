@@ -5,6 +5,31 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Source restructure phase 1: tests/ and scripts/ separated
+
+**Why.** mem-mcp/ held 71 flat .py files (app modules, dev scripts
+and 30 test suites in one directory), making the layout hard to
+scan and the test command ambiguous.
+
+**What shipped.** Tests moved to mem-mcp/tests/ (with
+tests/__init__.py putting tests/, package root and scripts/ on
+sys.path for the suites' sibling/script imports) and dev tools to
+mem-mcp/scripts/ (model_bench, reindex_chunks,
+reindex_diary_keywords, search_batch_test, search_diagnostics,
+search_report, migrate_vault_user). Test lift roots repointed one
+level up; test_docs_trees now counts modules in package root +
+scripts/ and suites in tests/. Run command is now dotted:
+`cd mem-mcp && python3 -m unittest -v tests.test_matching_regressions ...`.
+Full suite green (1951 tests) under the new layout. Docker CMD and
+app imports untouched (phase 2: src/mem_mcp grouping).
+
+**The one thing to rediscover later.** Suites import sibling test
+modules and scripts by bare name; that works only because
+tests/__init__.py extends sys.path -- keep it when adding suites.
+
+---
+
+
 # Tiny-model doc recalculated from test logs; keyword quality judged manually
 
 **Why.** The operator asked for the whole tiny-model record to be
