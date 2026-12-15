@@ -557,9 +557,9 @@ class PeopleBindScoringTests(unittest.TestCase):
 
 class CodedCasesTests(unittest.TestCase):
     """The bigger coded-entity sample: >=15 cases per expanded role using
-    only generic labels (Organisation A/B/…, Initiative One…, Person Alpha…),
-    so more shapes can be measured without any real or previously invented
-    proper name entering the bench."""
+    only unique invented names (Vexholm Dynamics, Lantern Programme, Maren
+    Oskol, …), so more shapes can be measured without any real or previously
+    invented proper name entering the bench."""
 
     @classmethod
     def setUpClass(cls):
@@ -607,7 +607,12 @@ class CodedCasesTests(unittest.TestCase):
         banned = ["EPAM", "SAP", "Daimler", "Deutsche", "Kestrel", "Harbour",
                   "Orchard", "Bramblewick", "Tidewater", "Solstice", "Rosa",
                   "Delacroix", "Watanabe", "Alice Smith", "Bob Jones",
-                  "Carol Meyer", "Frank Moreau", "PPC", "MBAG"]
+                  "Carol Meyer", "Frank Moreau", "PPC", "MBAG",
+                  "Organisation A", "Organisation B", "Organisation C",
+                  "Organisation D", "Organisation Z", "Initiative One",
+                  "Initiative Two", "Initiative Three", "Initiative Four",
+                  "Person Alpha", "Person Beta", "Person Gamma",
+                  "Person Delta", "ORG-D"]
         for role in ("scope", "keywords", "people"):
             for case in self._coded(role):
                 text = self._coded_text(role, case)
@@ -615,9 +620,13 @@ class CodedCasesTests(unittest.TestCase):
                     self.assertNotIn(name, text, f"{case['id']}: {name}")
 
     def test_coded_capitalised_tokens_are_only_the_coded_vocabulary(self):
-        allowed = {"Organisation", "Initiative", "Person", "Speaker", "ORG-D",
-                   "A", "B", "C", "D", "One", "Two", "Three", "Four", "Alpha",
-                   "Beta", "Gamma", "Delta", "Client:", "Project:", "I"}
+        allowed = {"Vexholm", "Dynamics", "Lantern", "Programme", "Timberline",
+                   "Migration", "Halloway", "Freight", "Nightjar", "Deployment",
+                   "Ostwick", "Textiles", "Quillfeather", "Media", "QM",
+                   "Archive", "Renewal", "Umberfield", "Council", "Maren",
+                   "Oskol", "Jonas", "Perlmutter", "Priya", "Nandakumar",
+                   "Felix", "Aramovich", "Daymark", "Fenwick", "Speaker",
+                   "Client:", "Project:", "I"}
         for role in ("scope", "keywords", "people"):
             for case in self._coded(role):
                 text = self._coded_text(role, case)
@@ -642,9 +651,9 @@ class CodedCasesTests(unittest.TestCase):
 
     def test_score_resolves_against_the_cases_own_clients(self):
         case = {"id": "x", "clients": mb.CODED_CLIENTS,
-                "expect": {"client": "Organisation B", "context": "Initiative Three",
+                "expect": {"client": "Halloway Freight", "context": "Nightjar Deployment",
                            "related": []}}
-        answer = '{"client": "Organisation B", "context": "Initiative Three", "related": []}'
+        answer = '{"client": "Halloway Freight", "context": "Nightjar Deployment", "related": []}'
         scored = mb.score("scope", case, answer)
         self.assertTrue(scored["client_ok"])
         self.assertTrue(scored["context_ok"])
@@ -652,18 +661,18 @@ class CodedCasesTests(unittest.TestCase):
 
     def test_score_flags_projects_and_invented_names_in_related(self):
         case = {"id": "x", "clients": mb.CODED_CLIENTS,
-                "expect": {"client": "Organisation A", "context": None, "related": []}}
-        answer = ('{"client": "Organisation A", "context": null, '
-                  '"related": ["Organisation C", "Initiative One"]}')
+                "expect": {"client": "Vexholm Dynamics", "context": None, "related": []}}
+        answer = ('{"client": "Vexholm Dynamics", "context": null, '
+                  '"related": ["Ostwick Textiles", "Lantern Programme"]}')
         scored = mb.score("scope", case, answer)
-        self.assertEqual(scored["related_resolved"], ["Organisation C"])
+        self.assertEqual(scored["related_resolved"], ["Ostwick Textiles"])
         self.assertFalse(scored["related_ok"])
 
     def test_score_flags_a_missing_genuine_second_subject(self):
         case = {"id": "x", "clients": mb.CODED_CLIENTS,
-                "expect": {"client": "Organisation A", "context": "Initiative One",
-                           "related": ["Organisation B"]}}
-        answer = '{"client": "Organisation A", "context": "Initiative One", "related": []}'
+                "expect": {"client": "Vexholm Dynamics", "context": "Lantern Programme",
+                           "related": ["Halloway Freight"]}}
+        answer = '{"client": "Vexholm Dynamics", "context": "Lantern Programme", "related": []}'
         scored = mb.score("scope", case, answer)
         self.assertFalse(scored["related_ok"])
 

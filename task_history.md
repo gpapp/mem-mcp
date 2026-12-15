@@ -5,6 +5,26 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Coded sample renamed to unique invented names; rerun stopped
+
+**What shipped.** The background coded-sample rerun was stopped by
+instruction before completion (8 of 18 models had finished both conditions
+on the old labelled sample; partial raw files in `/tmp/opencode/bench_big/`
+were discarded, not recorded). The coded entities in `model_bench.py` were
+then renamed from labels (`Organisation A`, `Initiative One`,
+`Person Alpha`, shared calendar tool, north office) to unique invented
+names: Vexholm Dynamics, Halloway Freight, Ostwick Textiles, Quillfeather
+Media (QM); Lantern Programme, Timberline Migration, Nightjar Deployment,
+Archive Renewal; Maren Oskol, Jonas Perlmutter, Priya Nandakumar, Felix
+Aramovich; Daymark calendar, Fenwick office. `CodedCasesTests` pins the
+new vocabulary (capitalised-token lint) and now bans the old labels
+outright. `docs/tiny-model-tests.md` records the stopped/discarded run;
+the partial results table for the old labels was removed. Full focused
+suite green (1,927 tests). Relaunching the rerun on the renamed sample is
+pending instruction; models remain pulled, nothing resident.
+
+---
+
 # Tiny-model test record cleaned up to a current-state document
 
 **What shipped (record only).** `docs/tiny-model-tests.md` was rewritten:

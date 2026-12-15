@@ -482,10 +482,10 @@ CLIENTS = [
 # cases measure shapes (explicit, buried, ruled-out, second-subject) without
 # any real or previously invented proper name. CodedCasesTests lints this.
 CODED_CLIENTS = [
-    {"client": "Organisation A", "contexts": ["Initiative One", "Initiative Two"]},
-    {"client": "Organisation B", "contexts": ["Initiative Three"]},
-    {"client": "Organisation C", "contexts": []},
-    {"client": "Organisation D (ORG-D)", "contexts": ["Initiative Four"]},
+    {"client": "Vexholm Dynamics", "contexts": ["Lantern Programme", "Timberline Migration"]},
+    {"client": "Halloway Freight", "contexts": ["Nightjar Deployment"]},
+    {"client": "Ostwick Textiles", "contexts": []},
+    {"client": "Quillfeather Media (QM)", "contexts": ["Archive Renewal"]},
 ]
 
 # The handover entry: names no client and no project, run by EPAM's own
@@ -872,43 +872,46 @@ def filter_echo(keyword: str) -> bool:
 # ---------------------------------------------------------------------------
 # ---------------------------------------------------------------------------
 # Coded-entity sample (added 2026-12-15): more cases per expanded role using
-# only generic labels -- Organisation A/B/C/D, Initiative One..Four, Person
-# Alpha/Beta/Gamma/Delta -- and generic technology/place descriptions. No
+# only unique invented names -- Vexholm Dynamics, Halloway Freight, Ostwick
+# Textiles, Quillfeather Media (QM); Lantern Programme, Timberline Migration,
+# Nightjar Deployment, Archive Renewal; Maren Oskol, Jonas Perlmutter, Priya
+# Nandakumar, Felix Aramovich -- plus invented tool/place names (Daymark
+# calendar, Fenwick office). No
 # real client, project, person, weekday or month names. CodedCasesTests
 # lints the texts against this vocabulary.
 # ---------------------------------------------------------------------------
 CODED_SCOPE_CASES = [
-    ("coded-scope-explicit", """## Delivery review for Organisation A
+    ("coded-scope-explicit", """## Delivery review for Vexholm Dynamics
 
-The programme board for Organisation A reviewed Initiative One delivery
-against the plan. Initiative One milestones for the data move are on track,
-and the Organisation A funding review agreed to release the next tranche.
+The programme board for Vexholm Dynamics reviewed Lantern Programme delivery
+against the plan. Lantern Programme milestones for the data move are on track,
+and the Vexholm Dynamics funding review agreed to release the next tranche.
 
 Actions: confirm the cutover window for the archive transfer, publish the
 revised milestone list, and book the next board session. The legacy reports
 stay read-only until the move completes.
-""", {"client": "Organisation A", "context": "Initiative One", "related": [],
+""", {"client": "Vexholm Dynamics", "context": "Lantern Programme", "related": [],
         "why": "client and project both named, early"}),
-    ("coded-scope-client-no-project", """## Contract review with Organisation A
+    ("coded-scope-client-no-project", """## Contract review with Vexholm Dynamics
 
-We reviewed the support contract with Organisation A, mainly the response
-times for priority tickets and the quarterly service credits. Organisation A
+We reviewed the support contract with Vexholm Dynamics, mainly the response
+times for priority tickets and the quarterly service credits. Vexholm Dynamics
 asked for a clearer escalation path when the first response is late, and for
 the monthly report to show open items older than the agreed threshold.
 
 No dates were fixed. The next step is a draft escalation list for comment.
-""", {"client": "Organisation A", "context": None, "related": [],
+""", {"client": "Vexholm Dynamics", "context": None, "related": [],
         "why": "client named, no project named"}),
     ("coded-scope-project-only", """## Steering group notes
 
-The steering group for Initiative Two met to review the remaining migration
+The steering group for Timberline Migration met to review the remaining migration
 waves. Two waves are ready for cutover, one wave still depends on the
 archive inventory, and the test data refresh is booked for the quiet period.
 
 The group agreed to keep the current freeze in place and to publish the
 wave plan to all delivery teams.
-""", {"client": "Organisation A", "context": "Initiative Two", "related": [],
-        "why": "project named, client unnamed; project belongs to Organisation A"}),
+""", {"client": "Vexholm Dynamics", "context": "Timberline Migration", "related": [],
+        "why": "project named, client unnamed; project belongs to Vexholm Dynamics"}),
     ("coded-scope-neither", """## Notes on rota planning
 
 A rotating duty roster works best when swaps are visible to everyone and the
@@ -920,78 +923,78 @@ Coverage for public holidays is still decided locally, which is acceptable
 while the team stays small.
 """, {"client": None, "context": None, "related": [],
         "why": "generic note; a guess is stamped forever"}),
-    ("coded-scope-end-customer-header", """## Client: Organisation Z
+    ("coded-scope-end-customer-header", """## Client: Umberfield Council
 
 Request for information: assessment of the current reporting estate.
 
-Organisation Z is the end customer for the work described here. The delivery
-itself is for Organisation B, and the assessment covers the Organisation B
-reporting estate under Initiative Three: the nightly extracts, the manual
+Umberfield Council is the end customer for the work described here. The delivery
+itself is for Halloway Freight, and the assessment covers the Halloway Freight
+reporting estate under Nightjar Deployment: the nightly extracts, the manual
 reconciliations, and the effort to automate the weekly pack.
 
 The response is due in four weeks and should include a rough estimate per
 extract.
-""", {"client": "Organisation B", "context": "Initiative Three", "related": [],
+""", {"client": "Halloway Freight", "context": "Nightjar Deployment", "related": [],
         "why": "header names the end customer, not a candidate client"}),
     ("coded-scope-second-subject", """## Joint planning session
 
-Organisation A and Organisation B held a joint planning session for the
-shared data move. For Organisation A the session covered Initiative One
-milestones and the archive cutover window; Organisation B used the same
-session to plan its own reporting changes under Initiative Three and to
-agree the shared extract timetable with the Organisation A team.
+Vexholm Dynamics and Halloway Freight held a joint planning session for the
+shared data move. For Vexholm Dynamics the session covered Lantern Programme
+milestones and the archive cutover window; Halloway Freight used the same
+session to plan its own reporting changes under Nightjar Deployment and to
+agree the shared extract timetable with the Vexholm Dynamics team.
 
 Both sides agreed the extract format and the order of the remaining waves.
-""", {"client": "Organisation A", "context": "Initiative One",
-        "related": ["Organisation B"],
-        "why": "Organisation B is a genuine second subject, not a participant"}),
+""", {"client": "Vexholm Dynamics", "context": "Lantern Programme",
+        "related": ["Halloway Freight"],
+        "why": "Halloway Freight is a genuine second subject, not a participant"}),
     ("coded-scope-comparison-mention", """## Licence comparison note
 
-For Organisation A we compared the licence models of three suppliers. The
-comparison included the per-seat model used by Organisation C, which is
+For Vexholm Dynamics we compared the licence models of three suppliers. The
+comparison included the per-seat model used by Ostwick Textiles, which is
 cheaper at the current size there but expensive once usage grows.
 
-The recommendation for Organisation A is the volume model, mainly because
+The recommendation for Vexholm Dynamics is the volume model, mainly because
 the support team expects usage to double within a year. No decision was
 taken at the session.
-""", {"client": "Organisation A", "context": None, "related": [],
-        "why": "Organisation C is only a comparison mention"}),
-    ("coded-scope-ruled-out", """## Reprioritisation for Organisation A
+""", {"client": "Vexholm Dynamics", "context": None, "related": [],
+        "why": "Ostwick Textiles is only a comparison mention"}),
+    ("coded-scope-ruled-out", """## Reprioritisation for Vexholm Dynamics
 
-Organisation A confirmed that Initiative Two is paused until the next
-funding cycle. All remaining delivery effort goes to Initiative One, whose
-archive transfer is now the only active workstream for Organisation A.
+Vexholm Dynamics confirmed that Timberline Migration is paused until the next
+funding cycle. All remaining delivery effort goes to Lantern Programme, whose
+archive transfer is now the only active workstream for Vexholm Dynamics.
 
 The paused scope stays documented so it can restart cleanly later. No
 staff moves are planned while the pause lasts.
-""", {"client": "Organisation A", "context": "Initiative One", "related": [],
-        "why": "Initiative Two is explicitly ruled out"}),
+""", {"client": "Vexholm Dynamics", "context": "Lantern Programme", "related": [],
+        "why": "Timberline Migration is explicitly ruled out"}),
     ("coded-scope-self-declared", """## Internal notes
 
-We are Organisation D (ORG-D) staff, and this note records the internal
-review of Initiative Four. Initiative Four replaces the manual evidence
+We are Quillfeather Media (QM) staff, and this note records the internal
+review of Archive Renewal. Archive Renewal replaces the manual evidence
 pack for the quarterly control checks, and the prototype handled all but
 two of the sample packs correctly.
 
 Next step is a wider trial with the control owners before any rollout
 decision.
-""", {"client": "Organisation D (ORG-D)", "context": "Initiative Four",
+""", {"client": "Quillfeather Media (QM)", "context": "Archive Renewal",
         "related": [], "why": "own organisation named in the item is the client"}),
-    ("coded-scope-other-orgs-project", """## Work for Organisation C
+    ("coded-scope-other-orgs-project", """## Work for Ostwick Textiles
 
-This cycle's analysis was delivered for Organisation C. The analysis used
-extracts owned by another team, and Initiative Three appears only as an
+This cycle's analysis was delivered for Ostwick Textiles. The analysis used
+extracts owned by another team, and Nightjar Deployment appears only as an
 external dependency: its timetable determines when the next extract lands,
-but Initiative Three itself is not the subject of this work.
+but Nightjar Deployment itself is not the subject of this work.
 
-Organisation C accepted the findings and asked for the charts in the
+Ostwick Textiles accepted the findings and asked for the charts in the
 standard pack format.
-""", {"client": "Organisation C", "context": None, "related": [],
+""", {"client": "Ostwick Textiles", "context": None, "related": [],
         "why": "another client's project mentioned only as a dependency"}),
     ("coded-scope-buried", """## Operations review cycle
 
 The operations review covered room bookings, travel reconciliation and the
-equipment inventory. Travel bookings for Organisation A staff were
+equipment inventory. Travel bookings for Vexholm Dynamics staff were
 reconciled against the monthly statement, and two bookings still show the
 old cost centre. The equipment inventory found twelve spare headsets, three
 docking stations with broken cables, and a labelling backlog in the north
@@ -999,7 +1002,7 @@ office store room.
 
 The training schedule summary takes up the rest of the pack. Most teams
 finished the invoice numbering session, the retention basics session is
-running at half capacity, and the shared calendar tool sessions are booked
+running at half capacity, and the Daymark calendar sessions are booked
 out for the pilot group. Trainer availability, not demand, is the limit
 this cycle, and the schedule moves to the team noticeboard next week.
 
@@ -1008,29 +1011,29 @@ but the printed rota lags behind the spreadsheet by a few days, which
 caused one missed handover note. The owner asked for the print to happen
 right after each edit round instead of weekly.
 
-The remaining item was the analysis delivered for Organisation B under
-Initiative Three. Organisation B accepted the Initiative Three findings
+The remaining item was the analysis delivered for Halloway Freight under
+Nightjar Deployment. Halloway Freight accepted the Nightjar Deployment findings
 and asked for the charts in the standard pack format. The extract
-timetable for Organisation B stays unchanged, so the next cycle starts
+timetable for Halloway Freight stays unchanged, so the next cycle starts
 with the same nightly extracts and the same manual reconciliations.
-""", {"client": "Organisation B", "context": "Initiative Three", "related": [],
+""", {"client": "Halloway Freight", "context": "Nightjar Deployment", "related": [],
         "why": "the only scope-bearing sentence is the last paragraph"}),
     ("coded-scope-attendance-trap", """## Attendance and subject
 
-Attendees were Person Alpha and Person Beta from Organisation A, plus the
+Attendees were Maren Oskol and Jonas Perlmutter from Vexholm Dynamics, plus the
 delivery lead. The subject of the session was not the attendees' own work:
-it was the Initiative Three delivery for Organisation B, specifically the
-reporting pack that Organisation B will receive at the end of the cycle.
+it was the Nightjar Deployment delivery for Halloway Freight, specifically the
+reporting pack that Halloway Freight will receive at the end of the cycle.
 
-Organisation A staff attended only to hand over the extract history. The
-decisions taken were all about the Organisation B deliverable.
-""", {"client": "Organisation B", "context": "Initiative Three", "related": [],
+Vexholm Dynamics staff attended only to hand over the extract history. The
+decisions taken were all about the Halloway Freight deliverable.
+""", {"client": "Halloway Freight", "context": "Nightjar Deployment", "related": [],
         "why": "attendees are not the subject"}),
 ]
 
 _KW_ROLLOUT_BASE = """## Shared calendar tool rollout
 
-The shared calendar tool (SCT) rollout for the north office starts with a
+The Daymark calendar (DMC) rollout for the Fenwick office starts with a
 pilot group, because the booking export still fails for recurring events
 and the training slots are not published yet. Room capacities were recorded
 in a separate column of the old booking spreadsheet, so the export mapping
@@ -1056,7 +1059,7 @@ for the wider rollout sits after the pilot review, and the review looks
 at double bookings, export failures and training attendance together.
 """,
     """Access permissions for the shared rooms moved with the tool. Room
-owners approve their own rooms, and the north office caretaker keeps a
+owners approve their own rooms, and the Fenwick office caretaker keeps a
 paper override list for the annex rooms. Notification duplicates were the
 most visible defect: attendees received the change mail twice whenever a
 recurring event was edited. The mobile app sync lag is known and accepted
@@ -1071,13 +1074,13 @@ office, so the two tracks run independently until the pilot review.
 
 _KW_LEASE_BASE = """## North office lease renewal
 
-The lease renewal for the north office is due before the end of the
+The lease renewal for the Fenwick office is due before the end of the
 quarter. The landlord asked for a decision on the annex rooms, and the
 budget owner has not confirmed the rent figure yet. The annex rooms hold
 the training room and the storage cage, so dropping them would move both
 into the main building, where the meeting rooms are already short.
 
-The facilities desk counts the north office at full capacity on weekday
+The facilities desk counts the Fenwick office at full capacity on weekday
 middles, which is when the training sessions run. A smaller footprint
 works only if the training schedule moves to remote sessions, and the
 survey of staff preferences does not support that move.
@@ -1128,13 +1131,13 @@ first day instead of discovering gaps in the first week.
 _KW_ONBOARD_EXTRA = [
     """The buddy scheme pairs each starter with a volunteer from the same
 team for the first month. Buddies cover the rota spreadsheet, the training
-schedule, and the unwritten rules about the shared calendar tool bookings.
+schedule, and the unwritten rules about the Daymark calendar bookings.
 The scheme is voluntary, and two teams currently have no volunteer, so
 their starters rely on the checklist alone.
 
 First week training covers the records retention basics and the supplier
 invoice approval chain, because both touch every starter within days. The
-sessions run in the north office training room, and the remote option
+sessions run in the Fenwick office training room, and the remote option
 exists for the smaller teams. Attendance is recorded in the training
 schedule, not in private mail.
 """,
@@ -1154,7 +1157,7 @@ change whenever a team moves or a supplier contract starts.
 
 _KW_XL_TRANSCRIPT = """## Transcript: rollout and lease planning session
 
-Speaker 1: the shared calendar tool rollout for the north office starts
+Speaker 1: the Daymark calendar rollout for the Fenwick office starts
 with the pilot group, because the booking export still fails for recurring
 events and the training slots are not published yet. room capacities were
 recorded in a separate column of the old booking spreadsheet, so the
@@ -1166,7 +1169,7 @@ overwrite step, and the supplier acknowledged the defect. support response
 times are measured in days, so the fallback stays the old booking
 spreadsheet, kept read-only for reference.
 
-Speaker 3: the lease renewal for the north office is due before the end
+Speaker 3: the lease renewal for the Fenwick office is due before the end
 of the quarter, and the budget owner has not confirmed the rent figure.
 the annex rooms hold the training room and the storage cage. the break
 clause date is the hard constraint, because exercising the clause means
@@ -1188,9 +1191,9 @@ last office move still occupy half the cage, and their retention labels
 are incomplete. until the retention review finishes, the cage cannot
 shrink, whatever the lease decision says.
 
-Speaker 3: the training schedule covers the calendar tool, the invoice
+Speaker 3: the training schedule covers the Daymark calendar, the invoice
 numbering scheme, and the records retention basics. sessions run in the
-north office training room, with a remote option for the smaller teams.
+Fenwick office training room, with a remote option for the smaller teams.
 forty staff still need the invoice session, by the personnel records.
 
 Speaker 4: the rota spreadsheet carries the on-call list for the tool,
@@ -1221,24 +1224,24 @@ rent figure per room. both decisions land before the end of the quarter.
 """
 
 CODED_KEYWORDS = [
-    ("coded-kw-short-calendar", "quick note on the calendar tool",
-     """Quick note: the shared calendar tool (SCT) rollout for the north
+    ("coded-kw-short-calendar", "quick note on the Daymark calendar",
+     """Quick note: the Daymark calendar (DMC) rollout for the north
 office starts next week; the booking export still fails for recurring
 events and the training slots are not published yet."""),
     ("coded-kw-short-lease", "lease renewal reminder",
-     """The lease renewal for the north office is due before the end of the
+     """The lease renewal for the Fenwick office is due before the end of the
 quarter. The landlord asked for a decision on the annex rooms, and the
 budget owner has not confirmed the rent figure yet."""),
     ("coded-kw-short-invoice", "supplier invoice numbering",
-     """Supplier invoices from Organisation C now use the new numbering
+     """Supplier invoices from Ostwick Textiles now use the new numbering
 scheme; two invoices arrived with the old prefix and were sent back for
 correction before payment."""),
     ("coded-kw-med-training", "training schedule planning",
      """## Training schedule planning
 
-The training schedule for the next quarter covers the shared calendar tool
+The training schedule for the next quarter covers the Daymark calendar
 (SCT), the new invoice numbering scheme, and the records retention basics.
-Sessions are booked in the north office training room, with a remote option
+Sessions are booked in the Fenwick office training room, with a remote option
 for the smaller teams. The calendar exports from the old booking spreadsheet
 still need mapping, because room capacities were recorded in a separate
 column and two rooms show double bookings.
@@ -1256,7 +1259,7 @@ Reminder messages go out through the team channel, not by individual mail.
 Old reports follow a retention schedule based on the record type. Supplier
 invoices are kept for the full audit period, meeting notes for a shorter
 period, and booking exports only until the quarterly reconciliation closes.
-Two archive boxes from the north office move still have no retention label,
+Two archive boxes from the Fenwick office move still have no retention label,
 so they stay in the locked store until the owner confirms the type.
 
 The retention list itself lives in the shared drive, next to the invoice
@@ -1268,7 +1271,7 @@ format yet. A short review is planned once the export format is fixed.
     ("coded-kw-med-supplier", "supplier invoice approval chain",
      """## Supplier invoice approval chain
 
-Supplier invoices for Organisation C follow a three step approval chain:
+Supplier invoices for Ostwick Textiles follow a three step approval chain:
 team lead check, budget owner release, then payment scheduling. The new
 numbering scheme added a prefix for credit notes, and two credit notes
 arrived with the old prefix during the changeover week. They were returned
@@ -1284,7 +1287,7 @@ Credit notes get the new prefix from the next cycle onward.
      """## Rota spreadsheet and shift swaps
 
 The rota spreadsheet now holds the duty rota for the support team, the
-training room rota, and the on-call list for the shared calendar tool
+training room rota, and the on-call list for the Daymark calendar
 (SCT). Shift swaps are recorded in the comments column, which caused one
 double-booked evening when two people swapped into the same slot. The
 spreadsheet owner added a simple check column that flags overlapping swaps.
@@ -1292,7 +1295,7 @@ spreadsheet owner added a simple check column that flags overlapping swaps.
 Public holiday coverage is marked in a separate tab, and the on-call phone
 number changed twice this quarter. Anyone editing the rota is asked to
 announce the change in the team channel first. The printed rota on the
-north office wall is updated weekly, usually with a lag of a few days.
+Fenwick office wall is updated weekly, usually with a lag of a few days.
 The lag caused one missed handover note last month.
 """),
     ("coded-kw-med-survey", "staff survey on flexible hours",
@@ -1301,7 +1304,7 @@ The lag caused one missed handover note last month.
 The staff survey on flexible hours closed with responses from most teams.
 The strongest requests were for predictable core hours, fewer fully remote
 days for new starters, and a clearer rule for the training room booking
-priority. Free text answers mentioned the shared calendar tool booking
+priority. Free text answers mentioned the Daymark calendar booking
 failures more often than any other topic, ahead of the rota spreadsheet
 and the access card replacement queue.
 
@@ -1313,7 +1316,7 @@ list is published.
     ("coded-kw-med-access", "building access cards replacement",
      """## Building access cards replacement
 
-Building access cards for the north office are being replaced because the
+Building access cards for the Fenwick office are being replaced because the
 old cards fail at the annex door reader. The replacement queue is ordered
 by team, and staff whose cards expire first are contacted by mail. Two
 readers still use the old format, so the annex door opens only with the
@@ -1326,7 +1329,7 @@ in the team channel instead of by phone, so the queue stays visible.
 """),
     ("coded-kw-long-rollout", "calendar tool rollout, full notes",
      _KW_ROLLOUT_BASE + "\n" + "\n".join(_KW_ROLLOUT_EXTRA)),
-    ("coded-kw-long-lease", "north office lease, full notes",
+    ("coded-kw-long-lease", "Fenwick office lease, full notes",
      _KW_LEASE_BASE + "\n" + "\n".join(_KW_LEASE_EXTRA)),
     ("coded-kw-long-onboarding", "onboarding checklist, full notes",
      _KW_ONBOARD_BASE + "\n" + "\n".join(_KW_ONBOARD_EXTRA)),
@@ -1334,30 +1337,30 @@ in the team channel instead of by phone, so the queue stays visible.
      _KW_XL_TRANSCRIPT),
 ]
 
-_PPL_PARA_1 = """Person Alpha presented the rota spreadsheet changes, and the swap
+_PPL_PARA_1 = """Maren Oskol presented the rota spreadsheet changes, and the swap
 check column now flags overlapping swaps before they reach the printed
-rota. Person Beta agreed to announce the on-call phone number change in
+rota. Jonas Perlmutter agreed to announce the on-call phone number change in
 the team channel, because the printed rota lag caused a missed handover
 note last month. The training room booking for the next session still
 depends on the calendar export mapping.
 """
 
-_PPL_PARA_2 = """Person Gamma sent written comments on the retention schedule for old
+_PPL_PARA_2 = """Priya Nandakumar sent written comments on the retention schedule for old
 reports, and the group adopted them with one amendment about the archive
-labels. Person Delta confirmed the access card replacement queue for the
+labels. Felix Aramovich confirmed the access card replacement queue for the
 annex door, and asked for a second facilities contact because the
 cancellation list syncs only once a day. The invoice numbering change was
 noted without discussion.
 """
 
-_PPL_PARA_3 = """Person Alpha asked whether the survey results on flexible hours change
-the training room priority rule. Person Gamma could not attend, but the
+_PPL_PARA_3 = """Maren Oskol asked whether the survey results on flexible hours change
+the training room priority rule. Priya Nandakumar could not attend, but the
 written comments on the retention periods were read into the record and
-accepted. Person Delta brought the equipment inventory list, which shows
-twelve spare headsets in the north office store room.
+accepted. Felix Aramovich brought the equipment inventory list, which shows
+twelve spare headsets in the Fenwick office store room.
 """
 
-_PPL_PARA_4 = """Person Beta closed the session with the onboarding checklist review.
+_PPL_PARA_4 = """Jonas Perlmutter closed the session with the onboarding checklist review.
 New starters wait a few days for the annex door reader to accept the new
 access card, and the buddy scheme still lacks volunteers in two teams.
 The checklist owner verifies mailbox group membership on the first day,
@@ -1366,37 +1369,37 @@ which fixed the routing gaps from the numbering scheme change.
 
 _PPL_XL_TRANSCRIPT = """## Transcript: planning call
 
-Speaker 1: Person Alpha opened the call and confirmed the rota spreadsheet
+Speaker 1: Maren Oskol opened the call and confirmed the rota spreadsheet
 is updated, with the swap check column flagging overlaps. the printed
 rota still lags a few days, so the team channel announcement matters.
 
-Speaker 2: Person Delta joined late and reported the access card queue
+Speaker 2: Felix Aramovich joined late and reported the access card queue
 for the annex door. two readers still use the old format, and lost cards
 are cancelled through the facilities desk with a daily sync.
 
-Speaker 3: the shared calendar tool export still fails for recurring
+Speaker 3: the Daymark calendar export still fails for recurring
 events, and the training slots are not published. room capacities live in
 a separate column of the old booking spreadsheet, which slows the mapping.
 
-Speaker 4: Person Beta confirmed the training schedule covers the tool,
+Speaker 4: Jonas Perlmutter confirmed the training schedule covers the tool,
 the invoice numbering scheme, and the retention basics. forty staff still
-need the invoice session, and sessions run in the north office training
+need the invoice session, and sessions run in the Fenwick office training
 room.
 
-Speaker 1: Person Gamma sent written comments on the retention schedule
-for old reports, even though Person Gamma could not attend this call. the
+Speaker 1: Priya Nandakumar sent written comments on the retention schedule
+for old reports, even though Priya Nandakumar could not attend this call. the
 group adopted the comments with one amendment about archive labels.
 
-Speaker 2: the lease renewal for the north office is due before the end
+Speaker 2: the lease renewal for the Fenwick office is due before the end
 of the quarter. the annex rooms hold the training room and the storage
 cage, and their labels are incomplete. the budget owner has not confirmed
 the rent figure yet.
 
-Speaker 3: supplier invoices from Organisation C use the new numbering
+Speaker 3: supplier invoices from Ostwick Textiles use the new numbering
 scheme now. two invoices arrived with the old prefix and went back for
 correction. the approval chain clears weekly, with a named deputy.
 
-Speaker 4: Person Delta asked for a second facilities contact, because
+Speaker 4: Felix Aramovich asked for a second facilities contact, because
 the cancellation sync lag caused one false alarm. reader failures now go
 into the team channel instead of by phone, so the queue stays visible.
 
@@ -1413,7 +1416,7 @@ the strongest requests were predictable core hours and a clearer rule
 for training room booking priority. raw answers follow the paper survey
 retention period.
 
-Speaker 4: Person Beta will announce the on-call phone number change in
+Speaker 4: Jonas Perlmutter will announce the on-call phone number change in
 the team channel after this call. the printed rota update follows the
 same day, to close the lag that caused the missed handover note.
 """
@@ -1421,97 +1424,97 @@ same day, to close the lag that caused the missed handover note.
 CODED_PEOPLE = [
     ("coded-ppl-short-two", """## Quick sync
 
-Person Alpha joined the call to confirm the training room booking, and
-Person Beta agreed to send the updated participant list afterwards. The
+Maren Oskol joined the call to confirm the training room booking, and
+Jonas Perlmutter agreed to send the updated participant list afterwards. The
 booking export still needs the room capacity column mapped before the
 schedule can be published.
-""", ["Person Alpha", "Person Beta"]),
+""", ["Maren Oskol", "Jonas Perlmutter"]),
     ("coded-ppl-referenced-absent", """## Notes from the weekly check-in
 
-Person Alpha presented the rota spreadsheet changes. Person Gamma could
+Maren Oskol presented the rota spreadsheet changes. Priya Nandakumar could
 not attend the session but had sent written comments on the swap rules,
 which the group adopted with one amendment. The on-call phone number
 change still needs announcing in the team channel.
-""", ["Person Alpha", "Person Gamma"]),
+""", ["Maren Oskol", "Priya Nandakumar"]),
     ("coded-ppl-parenthetical", """## Arrival and introductions
 
-Person Beta (coordinator) opened the session and welcomed the north office
-team. Person Delta brought the printed access card queue and asked for a
+Jonas Perlmutter (coordinator) opened the session and welcomed the Fenwick office
+team. Felix Aramovich brought the printed access card queue and asked for a
 second facilities contact. The shared calendar tool export was checked
 against the room list before the agenda was agreed.
-""", ["Person Beta", "Person Delta"]),
+""", ["Jonas Perlmutter", "Felix Aramovich"]),
     ("coded-ppl-no-people", """## Facilities notice
 
-The north office annex door reader is being replaced, and the old access
+The Fenwick office annex door reader is being replaced, and the old access
 cards will stop working at that door from the changeover day. Replacement
 cards are issued by team order, and the cancellation list for lost cards
 syncs once a day through the facilities desk.
 """, []),
     ("coded-ppl-medium-agenda", """## Agenda and actions
 
-Person Alpha owns the rota spreadsheet updates, including the swap check
-column that flags overlapping swaps. Person Beta owns the training room
+Maren Oskol owns the rota spreadsheet updates, including the swap check
+column that flags overlapping swaps. Jonas Perlmutter owns the training room
 booking and the calendar export mapping, and will publish the schedule
-once the capacity column is merged. Person Gamma owns the retention
-schedule for old reports and the archive labelling in the north office
+once the capacity column is merged. Priya Nandakumar owns the retention
+schedule for old reports and the archive labelling in the Fenwick office
 store room.
 
-Actions from the session: Person Alpha announces the on-call number
-change, Person Beta confirms trainer availability for the invoice
-session, and Person Gamma labels the two unlabelled archive boxes. The
+Actions from the session: Maren Oskol announces the on-call number
+change, Jonas Perlmutter confirms trainer availability for the invoice
+session, and Priya Nandakumar labels the two unlabelled archive boxes. The
 access card queue was noted as a facilities item without an owner from
 this group.
-""", ["Person Alpha", "Person Beta", "Person Gamma"]),
+""", ["Maren Oskol", "Jonas Perlmutter", "Priya Nandakumar"]),
     ("coded-ppl-medium-firstlabel-full", """## Introductions for the record
 
-Only Alpha was named on the invitation list, so the minutes record the
-first mention in short form. Person Alpha then introduced herself properly
+Only Maren was named on the invitation list, so the minutes record the
+first mention in short form. Maren Oskol then introduced herself properly
 at the start of the session and presented the retention schedule for old
-reports. Person Beta, who had sent apologies for the late start, joined
+reports. Jonas Perlmutter, who had sent apologies for the late start, joined
 for the rota spreadsheet item and confirmed the swap rules.
 
 The group agreed the printed rota lag needs a weekly print right after
 the edit round. The retention schedule itself was adopted unchanged.
-""", ["Person Alpha", "Person Beta"]),
+""", ["Maren Oskol", "Jonas Perlmutter"]),
     ("coded-ppl-medium-possessive", """## Spreadsheet handover
 
-Person Delta's rota spreadsheet became the shared version after the
-handover, because the comments column now carries the swap flags. Person Beta
+Felix Aramovich's rota spreadsheet became the shared version after the
+handover, because the comments column now carries the swap flags. Jonas Perlmutter
 took over the printed rota duty and will announce edits in the team channel. The old private copies were archived in the shared drive next
 to the invoice register, with a note that they are stale.
 
 The on-call phone number changed twice this quarter, and both changes are
 recorded in the spreadsheet history tab. Public holiday coverage stays
 decided locally.
-""", ["Person Delta", "Person Beta"]),
+""", ["Felix Aramovich", "Jonas Perlmutter"]),
     ("coded-ppl-medium-case-duplicates", """## Duplicate mentions check
 
-PERSON ALPHA confirmed the training room capacity after the annex change,
-and person alpha sent the updated participant list afterwards. Person Beta
+MAREN OSKOL confirmed the training room capacity after the annex change,
+and maren oskol sent the updated participant list afterwards. Jonas Perlmutter
 agreed to chase the calendar export mapping with the supplier. The
 same people appear under several capitalisations in the notes, because
 the minutes were merged from two note takers.
 
 The group agreed to keep one merged record and to discard the duplicates.
 The access card queue remains a facilities item.
-""", ["Person Alpha", "Person Beta"]),
+""", ["Maren Oskol", "Jonas Perlmutter"]),
     ("coded-ppl-medium-speaker-labels", """## Call notes
 
 Speaker 1: the roster spreadsheet is updated and the swap column now flags overlaps.
-Speaker 2: Person Alpha confirmed the training room capacity after the annex change.
+Speaker 2: Maren Oskol confirmed the training room capacity after the annex change.
 Speaker 3: the export still fails for recurring bookings.
 Speaker 1: the next check-in covers the access card queue only.
-""", ["Person Alpha"]),
+""", ["Maren Oskol"]),
     ("coded-ppl-long-sync", _PPL_PARA_1 + "\n" + _PPL_PARA_2 + "\n" + _PPL_PARA_3 + "\n" + _PPL_PARA_4,
-     ["Person Alpha", "Person Beta", "Person Gamma", "Person Delta"]),
+     ["Maren Oskol", "Jonas Perlmutter", "Priya Nandakumar", "Felix Aramovich"]),
     ("coded-ppl-long-handover", _PPL_PARA_2 + "\n" + _PPL_PARA_3,
-     ["Person Alpha", "Person Gamma", "Person Delta"]),
+     ["Maren Oskol", "Priya Nandakumar", "Felix Aramovich"]),
     ("coded-ppl-long-training", _PPL_PARA_1 + "\n" + _PPL_PARA_4,
-     ["Person Alpha", "Person Beta"]),
+     ["Maren Oskol", "Jonas Perlmutter"]),
     ("coded-ppl-long-review", _PPL_PARA_3 + "\n" + _PPL_PARA_4,
-     ["Person Alpha", "Person Beta", "Person Gamma", "Person Delta"]),
+     ["Maren Oskol", "Jonas Perlmutter", "Priya Nandakumar", "Felix Aramovich"]),
     ("coded-ppl-xl-transcript", _PPL_XL_TRANSCRIPT,
-     ["Person Alpha", "Person Beta", "Person Gamma", "Person Delta"]),
+     ["Maren Oskol", "Jonas Perlmutter", "Priya Nandakumar", "Felix Aramovich"]),
 ]
 
 
