@@ -5,6 +5,35 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Offline shadow-scope replay on stamped classifications: parity, no promotion
+
+**Why.** The in-prod shadow trial (46ca497) is awaited inline, so enabling
+it would add challenger latency to live classifications. The operator
+asked whether earlier classifications could be replayed offline instead.
+
+**What was found.** Logs alone cannot replay them: `[scope_backfill]`
+lines are sparse warnings without item text or complete verdicts, and
+`diary_save_entry` stats lines log `content=''`. The stamped scope links
+are the authoritative earlier classifications. A read-only Neo4j
+extraction inside the mem-mcp container produced a 1,108-item corpus
+(local only); 36 items stratified by stamped verdict (16 client+context,
+16 client-only, all 4 stamped-generic) were replayed through production
+`classify_scope_full` lifted verbatim with only the model swapped
+(primary nemotron vs challenger Gemma-4 QAT). Agreement pair 30/36,
+client 33/36, related 23/36; against non-manual stamps both score pair
+12/18; context reproduction where stamped 12/16 each; on disagreements
+the stamp sides primary 2, shadow 1, neither 3. Shadow ~3x faster
+(2.0s vs 6.1s per item). No promotion evidence. Full account in
+`docs/tiny-model-tests.md` (Shadow trial section); scripts/results stay
+local under `/tmp/opencode/shadow_*`, no real names in the repo.
+
+**The one thing to rediscover later.** Fresh primary replay does not
+reproduce every stamp (15/18 client on non-manual): fast-path stamps,
+enriched classification inputs and client-list drift mean stamp fidelity
+is approximate — compare the two models against each other first.
+
+---
+
 # Recommendations 1-3 shipped: prod schemas, bind fix, shadow trial knob
 
 **Why.** The full all-roles rerun (68a6c01) justified no incumbent swap,

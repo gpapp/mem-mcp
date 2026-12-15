@@ -221,6 +221,31 @@ the shadow to beat the primary on that traffic, role by role — the
 this. Note the trial only starts once the code is deployed (ops rebuild)
 *and* the knob is set; until then it is inert by construction.
 
+Offline replay supersedes the live shadow for the promotion decision
+(2026-12-15, later): logs alone cannot replay earlier classifications —
+`[scope_backfill]` lines are sparse warnings carrying neither item text
+nor complete verdicts, and `diary_save_entry` stats lines log
+`content=''`. The stamped scope links in the vault are the authoritative
+earlier classifications. A read-only extraction (Neo4j queries inside the
+mem-mcp container, nothing written) yielded 1,108 items with texts and
+per-user client lists; a stratified sample of 36 (16 client+context, 16
+client-only, all 4 stamped-generic; 18 of them manually stamped) was
+replayed through the production `classify_scope_full` lifted verbatim —
+identical prompt, windows, schema `format` and `think=false`, only the
+model swapped. Both models answered ok on 36/36. Agreement: pair 30/36,
+client 33/36, related only 23/36. Against the stamp on the non-manual
+subset both score pair 12/18 (client 15/18 primary vs 16/18 shadow);
+context reproduction where stamped is 12/16 for each, and on the 6 pair
+disagreements the stamp sides with primary twice, shadow once, neither
+thrice. Both models also assign a client to all 4 stamped-generic items
+(primary included — those stamps likely predate the current client list
+or came from the fast path). Shadow latency was ~2.0s/item vs primary
+~6.1s. Verdict: parity, no promotion evidence — the challenger earns
+nothing on real items yet. The live in-prod shadow is still awaited
+inline behind the default-off knob; making it fire-and-forget or
+removing it now that replay exists is open. Replay scripts and results
+(names included) stay local under `/tmp/opencode/shadow_*`.
+
 Bind diagnosis behind step 2 (same date): the production people binder
 is the judgement model, not granite (granite's 1/12 bench bind was never
 a production signal). Nemotron's bench bind failures were mostly the
