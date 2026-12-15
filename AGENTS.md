@@ -80,6 +80,18 @@ then delete the section from `tasks.md`. A task that is partly done stays in
 | Ollama | 11434 | Internal only |
 | nginx | /mem-mcp | Proxy mount point (must include in all URL configs) |
 
+**Source layout** (`mem-mcp/`): app modules live in `src/mem_mcp/` grouped by
+role -- `core/` (common, matching_utils, chunking, scoped_ids, sessions, audit,
+mcp_logging, status_monitor), `domain/` (memory, the `*_manager` modules,
+migrate_client_context, sharing, skill_catalogue), `api/` (gui, mcp_tools,
+mcp_skills, google_auth, live_manager, live_notes, asr_corrections, backup).
+Tests live in `tests/` (run dotted, `tests.test_*`, from `mem-mcp/`) and dev/ops
+scripts in `scripts/` (model_bench, reindex_*, search_*, migrate_vault_user).
+`server.py` stays at the package root as a shim: it puts the three src subdirs
+on `sys.path` so bare imports keep working -- a new entry point must do the
+same (or imports become package-relative throughout). Put new modules in their
+group's subdir; `templates/` and `skills/` stay at the package root.
+
 ## Document Map
 
 AGENTS.md keeps only cross-cutting rules. Topic detail lives in `docs/`; each stub below names the subdocument and what it covers:
@@ -113,7 +125,7 @@ When a rule is topic-specific, write it in its subdocument and keep only the cro
 removing it is what lets `Authorization: Bearer mvk_…` reach the app at all:
 nginx can only check a username and password against a file on the host, so it
 rejects a PSK before the request is ever forwarded. The app took that job over
-in `McpAuthGuard` (gui.py), which accepts an **access key and nothing else** —
+in `McpAuthGuard` (`mem-mcp/src/mem_mcp/api/gui.py`), which accepts an **access key and nothing else** —
 not a session cookie, not `Basic`. Re-adding `auth_basic` silently breaks PSK
 support with nothing in the logs to say so.
 
@@ -127,7 +139,7 @@ Two gates, different credentials: `/mcp` accepts **`Authorization: Bearer mvk_�
 
 ## Sessions & Access Keys
 
-`sessions.py` is stdlib-only by design (importable and callable with no web framework/DB). Hard rules: `VaultSessionMiddleware` is raw ASGI and registered **after** both gates (final order CORS → session → `log_gui_requests` → `auth_guard` → routes, asserted at boot); sessions are server-side with absolute (non-sliding) expiry, persisted when they have *data* not a *user* (pre-auth OAuth state), expiry enforced on read; `session["pass"]` raises at every layer; login clears the session first. Access keys: SHA-256 hash + 10-char prefix stored, plaintext returned exactly once by `POST /api/psks`, `mvk_` prefix required before any DB lookup, revoked rows stay listed. Full account: [`docs/authentication.md`](docs/authentication.md) — sessions section.
+`mem-mcp/src/mem_mcp/core/sessions.py` is stdlib-only by design (importable and callable with no web framework/DB). Hard rules: `VaultSessionMiddleware` is raw ASGI and registered **after** both gates (final order CORS → session → `log_gui_requests` → `auth_guard` → routes, asserted at boot); sessions are server-side with absolute (non-sliding) expiry, persisted when they have *data* not a *user* (pre-auth OAuth state), expiry enforced on read; `session["pass"]` raises at every layer; login clears the session first. Access keys: SHA-256 hash + 10-char prefix stored, plaintext returned exactly once by `POST /api/psks`, `mvk_` prefix required before any DB lookup, revoked rows stay listed. Full account: [`docs/authentication.md`](docs/authentication.md) — sessions section.
 
 ## Project / Context Sharing
 
@@ -139,7 +151,7 @@ The knob list itself lives in `.env.example` (and must reach the compose `enviro
 
 ## Diary Consistency & Auto-Fix
 
-Boot lifespan order: `migrate_client_context()` → `llm_backfill_scope()` → `run_consistency_checks()` → `run_diary_consistency_checks()` → `fix_diary_entries()` → `sync_orphans()`. A count mismatch at steps 1–2 is step 4's work list, not data loss (same mismatch every boot = step 4 failing). Encapsulation: diary persistence/consistency in `diary_manager.py`, facts in `fact_manager.py`. Full step list, guards and the count-mismatch reading: [`docs/scope-reclassification.md`](docs/scope-reclassification.md), first section.
+Boot lifespan order: `migrate_client_context()` → `llm_backfill_scope()` → `run_consistency_checks()` → `run_diary_consistency_checks()` → `fix_diary_entries()` → `sync_orphans()`. A count mismatch at steps 1–2 is step 4's work list, not data loss (same mismatch every boot = step 4 failing). Encapsulation: diary persistence/consistency in `mem-mcp/src/mem_mcp/domain/diary_manager.py`, facts in `mem-mcp/src/mem_mcp/domain/fact_manager.py`. Full step list, guards and the count-mismatch reading: [`docs/scope-reclassification.md`](docs/scope-reclassification.md), first section.
 
 ## Scope Reclassification Reliability
 
@@ -147,19 +159,19 @@ Hard rules: capture the evidence snapshot **before** clearing links (`_capture_s
 
 ## Backup & Restore
 
-Savepoints are vault-wide directories (`manifest.json`, `neo4j.jsonl.gz`, gzipped Qdrant snapshots). Hard rules: **Qdrant snapshot first, Neo4j export second**; restore decides gzip by filename suffix and rebuilds the upload name as `<collection>.snapshot`; relationships resolve by business key, never `elementId`; temporal properties are type-tagged; `audit.db` is copied into every savepoint; the fingerprint skip applies to the scheduled loop only and an unreadable fingerprint never matches. Maintenance lock is per-user in-process (`claim_maintenance`); the scheduled backup defers while any user holds it; `migrate_vault_user.py` is the one lock-free rewrite. Full account: [`docs/backup-and-restore.md`](docs/backup-and-restore.md) — scheduler, retention, renderer purity, lock semantics.
+Savepoints are vault-wide directories (`manifest.json`, `neo4j.jsonl.gz`, gzipped Qdrant snapshots). Hard rules: **Qdrant snapshot first, Neo4j export second**; restore decides gzip by filename suffix and rebuilds the upload name as `<collection>.snapshot`; relationships resolve by business key, never `elementId`; temporal properties are type-tagged; `audit.db` is copied into every savepoint; the fingerprint skip applies to the scheduled loop only and an unreadable fingerprint never matches. Maintenance lock is per-user in-process (`claim_maintenance`); the scheduled backup defers while any user holds it; `mem-mcp/scripts/migrate_vault_user.py` is the one lock-free rewrite. Full account: [`docs/backup-and-restore.md`](docs/backup-and-restore.md) — scheduler, retention, renderer purity, lock semantics.
 
 ## Moving a Vault Between Users
 
-`mem-mcp/scripts/migrate_vault_user.py` hands everything belonging to one vault user to another. It is a **dry run unless `--apply`** is passed. **Take a savepoint first.** Hard rules: client/context ids are derived in **`scoped_ids.py`** — do not re-inline the `uuid5`; Qdrant is written first and its scope retarget goes before the re-own; the run ends with a verification pass and **exits non-zero if it is not clean**; no vault names belong in this repository. The full account (four stores, refusal conditions, pagination, id remaps, the seven dirty conditions) is in [`docs/vault-migration.md`](docs/vault-migration.md).
+`mem-mcp/scripts/migrate_vault_user.py` hands everything belonging to one vault user to another. It is a **dry run unless `--apply`** is passed. **Take a savepoint first.** Hard rules: client/context ids are derived in **`mem-mcp/src/mem_mcp/core/scoped_ids.py`** — do not re-inline the `uuid5`; Qdrant is written first and its scope retarget goes before the re-own; the run ends with a verification pass and **exits non-zero if it is not clean**; no vault names belong in this repository. The full account (four stores, refusal conditions, pagination, id remaps, the seven dirty conditions) is in [`docs/vault-migration.md`](docs/vault-migration.md).
 
 ## Long Records & Chunking
 
-`chunking.py` (dependency-light) splits long records into vector points: chunk 0 keeps the record id, 1..N-1 get deterministic `chunk_point_id()`s; every chunk carries the full payload, only chunk 0 carries `text`/`content`; `parent_of(point_id, payload)` is the only correct record-id derivation; updates delete the old family before upserting; scope is a property of the record, not the point (manual scope changes and client/context deletes fan out through `_scope_targets()`). Convert existing records with `reindex_chunks.py` (dry-run first); startup re-chunking is automatic and bounded. Full account: [`docs/chunking-embeddings-and-llm.md`](docs/chunking-embeddings-and-llm.md), first section.
+`mem-mcp/src/mem_mcp/core/chunking.py` (dependency-light) splits long records into vector points: chunk 0 keeps the record id, 1..N-1 get deterministic `chunk_point_id()`s; every chunk carries the full payload, only chunk 0 carries `text`/`content`; `parent_of(point_id, payload)` is the only correct record-id derivation; updates delete the old family before upserting; scope is a property of the record, not the point (manual scope changes and client/context deletes fan out through `_scope_targets()`). Convert existing records with `mem-mcp/scripts/reindex_chunks.py` (dry-run first); startup re-chunking is automatic and bounded. Full account: [`docs/chunking-embeddings-and-llm.md`](docs/chunking-embeddings-and-llm.md), first section.
 
 ## Embedding Reliability
 
-`get_embedding()` (`common.py`) is the single choke point: legacy route `/api/embeddings` first, then `/api/embed`; retry only recoverable statuses; an over-long input is a shrunk-and-resent deterministic failure, never a transient; truncation keeps head+tail inside the budget and the cache key stays the original text; final failure is a `RuntimeError` naming model, reason and the `ollama pull` fix. Log levels are contractual (attempts DEBUG, too-long WARNING, failure single ERROR). Every write path embeds+upserts to Qdrant **before** Neo4j — never call `get_embedding()` directly there; route through `_upsert_fact_points`/`_upsert_diary_points`. Tests lift the shipping functions (`tests.test_embedding_reliability`). Full account: [`docs/chunking-embeddings-and-llm.md`](docs/chunking-embeddings-and-llm.md), embedding section.
+`get_embedding()` (`mem-mcp/src/mem_mcp/core/common.py`) is the single choke point: legacy route `/api/embeddings` first, then `/api/embed`; retry only recoverable statuses; an over-long input is a shrunk-and-resent deterministic failure, never a transient; truncation keeps head+tail inside the budget and the cache key stays the original text; final failure is a `RuntimeError` naming model, reason and the `ollama pull` fix. Log levels are contractual (attempts DEBUG, too-long WARNING, failure single ERROR). Every write path embeds+upserts to Qdrant **before** Neo4j — never call `get_embedding()` directly there; route through `_upsert_fact_points`/`_upsert_diary_points`. Tests lift the shipping functions (`tests.test_embedding_reliability`). Full account: [`docs/chunking-embeddings-and-llm.md`](docs/chunking-embeddings-and-llm.md), embedding section.
 
 ## Query Rewrite Cache
 
@@ -167,7 +179,7 @@ Cache the **rewrite**, not the results (results change with the vault). Only a r
 
 ## LLM Chat Reliability
 
-`get_llm_response()` (`common.py`) is the single chat choke point: read budget is its own knob (`MEM_LLM_TIMEOUT` 300 background / `MEM_SEARCH_LLM_TIMEOUT` 45 search rewrite), connect timeout short and independent; every failure logs at ERROR (model, prompt size, elapsed, knob) and raises `RuntimeError`; caller `options=` win over the `temperature 0.0` default; an empty answer is **logged, never raised**. Degenerate decodes (empty / repeated-token / repeat-abort 500) go through `get_extraction_response` with exactly one retry at stronger sampling, on both extraction hops (`_bind_people_llm` included) — see `docs/live-notes.md` for the live-rewrite sampling rule. A 503 must log its reason (`_service_unavailable`/`_conflict`); a single-item-reclassify 503 is usually a lock collision, not a failure. Full account: [`docs/chunking-embeddings-and-llm.md`](docs/chunking-embeddings-and-llm.md), LLM section.
+`get_llm_response()` (`mem-mcp/src/mem_mcp/core/common.py`) is the single chat choke point: read budget is its own knob (`MEM_LLM_TIMEOUT` 300 background / `MEM_SEARCH_LLM_TIMEOUT` 45 search rewrite), connect timeout short and independent; every failure logs at ERROR (model, prompt size, elapsed, knob) and raises `RuntimeError`; caller `options=` win over the `temperature 0.0` default; an empty answer is **logged, never raised**. Degenerate decodes (empty / repeated-token / repeat-abort 500) go through `get_extraction_response` with exactly one retry at stronger sampling, on both extraction hops (`_bind_people_llm` included) — see `docs/live-notes.md` for the live-rewrite sampling rule. A 503 must log its reason (`_service_unavailable`/`_conflict`); a single-item-reclassify 503 is usually a lock collision, not a failure. Full account: [`docs/chunking-embeddings-and-llm.md`](docs/chunking-embeddings-and-llm.md), LLM section.
 
 ## Server Status Widget
 
@@ -179,11 +191,11 @@ The incident catalogue lives in [`docs/gotchas.md`](docs/gotchas.md): env-wiring
 
 ## Matching, Deduplication & Merge Safety
 
-`matching_utils.py` (dependency-light) holds matching/scope/merge-validation/duplicate-scoring helpers. Duplicate candidates filter by compatible scope; fuzzy evidence blends with vector similarity and cannot override a weak vector alone; clusters need a threshold-qualified core member. LLMs adjudicate bounded candidate sets and return validated IDs — they never select arbitrary nodes or mutate storage. `merge_facts` resolves every target for the user first; the master records `pendingQdrantDeletes` and `sync_orphans()` retries/clears it — keep that recovery path intact (merge is cross-store, not transactional). Full account: [`docs/search.md`](docs/search.md), first section.
+`mem-mcp/src/mem_mcp/core/matching_utils.py` (dependency-light) holds matching/scope/merge-validation/duplicate-scoring helpers. Duplicate candidates filter by compatible scope; fuzzy evidence blends with vector similarity and cannot override a weak vector alone; clusters need a threshold-qualified core member. LLMs adjudicate bounded candidate sets and return validated IDs — they never select arbitrary nodes or mutate storage. `merge_facts` resolves every target for the user first; the master records `pendingQdrantDeletes` and `sync_orphans()` retries/clears it — keep that recovery path intact (merge is cross-store, not transactional). Full account: [`docs/search.md`](docs/search.md), first section.
 
 ## Search Scoring & Confidence
 
-Three independent numbers per result — never confuse them: `score` ranks only (never threshold it); `confidence` is what `top_p` filters on; `evidence` labels identity strength; `scopeStrength` measures fit to the requested client/project and **must never be folded into `confidence`**. `top_p` gates with a weak-tail escape hatch; conflicting first names are vetoes, not deductions; `people_match_allowed` is the MENTIONS trust boundary. When a query scores wrong and the log can't explain it, run `search_diagnostics.py`/`search_batch_test.py`/`search_report.py` (dev tools, not request path). Full account: [`docs/search.md`](docs/search.md), scoring section.
+Three independent numbers per result — never confuse them: `score` ranks only (never threshold it); `confidence` is what `top_p` filters on; `evidence` labels identity strength; `scopeStrength` measures fit to the requested client/project and **must never be folded into `confidence`**. `top_p` gates with a weak-tail escape hatch; conflicting first names are vetoes, not deductions; `people_match_allowed` is the MENTIONS trust boundary. When a query scores wrong and the log can't explain it, run `mem-mcp/scripts/search_diagnostics.py`/`search_batch_test.py`/`search_report.py` (dev tools, not request path). Full account: [`docs/search.md`](docs/search.md), scoring section.
 
 ## Scope-Priority Search
 
@@ -195,8 +207,8 @@ Feature contracts live in [`docs/features.md`](docs/features.md): Access Keys & 
 
 ## Live Notes
 
-Live notes turn microphone audio into one growing, enriched note per session (raw transcript Neo4j-only, never embedded; the note is an ordinary `Fact` in category `Notes`; `REFERENCES` edges are one-way). Hard rules: **audio always wins** — no LLM or embedding call may run while a recording socket is open (`LivePriorityGate`); the browser `AudioContext` must be created **before any await** or the recorder runs silent; a pause ends the stream with silence -> `MSG_FLUSH` -> await `stats` ack -> close, in that order; pulled test models and running jobs must not be torn down mid-run. Files: `live_notes.py` (stdlib-only), `live_manager.py`, `gui.py`, `templates/dashboard.html`, `templates/live-worklet.js`; tests in `tests.test_live_notes`. The full account is in [`docs/live-notes.md`](docs/live-notes.md).
+Live notes turn microphone audio into one growing, enriched note per session (raw transcript Neo4j-only, never embedded; the note is an ordinary `Fact` in category `Notes`; `REFERENCES` edges are one-way). Hard rules: **audio always wins** — no LLM or embedding call may run while a recording socket is open (`LivePriorityGate`); the browser `AudioContext` must be created **before any await** or the recorder runs silent; a pause ends the stream with silence -> `MSG_FLUSH` -> await `stats` ack -> close, in that order; pulled test models and running jobs must not be torn down mid-run. Files: `mem-mcp/src/mem_mcp/api/live_notes.py` (stdlib-only), `api/live_manager.py`, `api/gui.py`, `mem-mcp/templates/dashboard.html`, `templates/live-worklet.js`; tests in `tests.test_live_notes`. The full account is in [`docs/live-notes.md`](docs/live-notes.md).
 
 ## ASR Mishear Corrections
 
-A correction is `wrong phrase -> right phrase`, scoped to one client (`:TermCorrection` nodes). The engine is `asr_corrections.py` (stdlib-only: case-insensitive, word boundaries, longest trigger first, one non-overlapping pass that never chains, right side verbatim). It runs **inbound** inside `db_save_diary`/`db_update_diary` and scoped facts (`db_add_memory`/`db_update_memory`) before anything derives from the text; the retroactive sweep is preview (writes nothing) then apply (segments patched in place, records through their ordinary updates). The panel markup lives at body level, outside every `.page`. Routes: `GET`/`POST /api/live/corrections`, `PATCH`/`DELETE /api/live/corrections/{id}`, `POST .../preview`, `POST .../apply`. The full account is in [`docs/asr-corrections.md`](docs/asr-corrections.md).
+A correction is `wrong phrase -> right phrase`, scoped to one client (`:TermCorrection` nodes). The engine is `mem-mcp/src/mem_mcp/api/asr_corrections.py` (stdlib-only: case-insensitive, word boundaries, longest trigger first, one non-overlapping pass that never chains, right side verbatim). It runs **inbound** inside `db_save_diary`/`db_update_diary` and scoped facts (`db_add_memory`/`db_update_memory`) before anything derives from the text; the retroactive sweep is preview (writes nothing) then apply (segments patched in place, records through their ordinary updates). The panel markup lives at body level, outside every `.page`. Routes: `GET`/`POST /api/live/corrections`, `PATCH`/`DELETE /api/live/corrections/{id}`, `POST .../preview`, `POST .../apply`. The full account is in [`docs/asr-corrections.md`](docs/asr-corrections.md).

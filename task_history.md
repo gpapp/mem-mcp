@@ -5,6 +5,19 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# AGENTS.md updated for the restructured layout
+
+**Why.** After restructure phases 1-2 the paths in AGENTS.md
+pointed at the old flat layout.
+
+**What shipped.** Added a Source layout paragraph under
+Architecture (src/mem_mcp/{core,domain,api}, tests/, scripts/,
+server.py shim rule) and qualified the load-bearing file
+references with their new paths. No rule text changed.
+
+---
+
+
 # Source restructure phase 2: app modules grouped under src/mem_mcp
 
 **Why.** Phase 1 (d6ceaca) separated tests and scripts; the 33
