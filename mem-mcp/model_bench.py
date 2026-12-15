@@ -478,6 +478,16 @@ CLIENTS = [
     {"client": "Daimler AG (MBAG)", "contexts": []},
 ]
 
+# Coded clients for the bigger sample: generic labels only, so the additional
+# cases measure shapes (explicit, buried, ruled-out, second-subject) without
+# any real or previously invented proper name. CodedCasesTests lints this.
+CODED_CLIENTS = [
+    {"client": "Organisation A", "contexts": ["Initiative One", "Initiative Two"]},
+    {"client": "Organisation B", "contexts": ["Initiative Three"]},
+    {"client": "Organisation C", "contexts": []},
+    {"client": "Organisation D (ORG-D)", "contexts": ["Initiative Four"]},
+]
+
 # The handover entry: names no client and no project, run by EPAM's own
 # architects. Correct verdict is EPAM / null / []. Six prompt variants answered
 # "PPC" in production before `context_named_in_text()` dropped it in code.
@@ -860,18 +870,668 @@ def filter_echo(keyword: str) -> bool:
 # ---------------------------------------------------------------------------
 # Cases
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# Coded-entity sample (added 2026-12-15): more cases per expanded role using
+# only generic labels -- Organisation A/B/C/D, Initiative One..Four, Person
+# Alpha/Beta/Gamma/Delta -- and generic technology/place descriptions. No
+# real client, project, person, weekday or month names. CodedCasesTests
+# lints the texts against this vocabulary.
+# ---------------------------------------------------------------------------
+CODED_SCOPE_CASES = [
+    ("coded-scope-explicit", """## Delivery review for Organisation A
+
+The programme board for Organisation A reviewed Initiative One delivery
+against the plan. Initiative One milestones for the data move are on track,
+and the Organisation A funding review agreed to release the next tranche.
+
+Actions: confirm the cutover window for the archive transfer, publish the
+revised milestone list, and book the next board session. The legacy reports
+stay read-only until the move completes.
+""", {"client": "Organisation A", "context": "Initiative One", "related": [],
+        "why": "client and project both named, early"}),
+    ("coded-scope-client-no-project", """## Contract review with Organisation A
+
+We reviewed the support contract with Organisation A, mainly the response
+times for priority tickets and the quarterly service credits. Organisation A
+asked for a clearer escalation path when the first response is late, and for
+the monthly report to show open items older than the agreed threshold.
+
+No dates were fixed. The next step is a draft escalation list for comment.
+""", {"client": "Organisation A", "context": None, "related": [],
+        "why": "client named, no project named"}),
+    ("coded-scope-project-only", """## Steering group notes
+
+The steering group for Initiative Two met to review the remaining migration
+waves. Two waves are ready for cutover, one wave still depends on the
+archive inventory, and the test data refresh is booked for the quiet period.
+
+The group agreed to keep the current freeze in place and to publish the
+wave plan to all delivery teams.
+""", {"client": "Organisation A", "context": "Initiative Two", "related": [],
+        "why": "project named, client unnamed; project belongs to Organisation A"}),
+    ("coded-scope-neither", """## Notes on rota planning
+
+A rotating duty roster works best when swaps are visible to everyone and the
+handover notes are short. Long handovers tend to hide the one item that
+actually needs attention, so the current practice is a five line summary
+plus a link to the open ticket list.
+
+Coverage for public holidays is still decided locally, which is acceptable
+while the team stays small.
+""", {"client": None, "context": None, "related": [],
+        "why": "generic note; a guess is stamped forever"}),
+    ("coded-scope-end-customer-header", """## Client: Organisation Z
+
+Request for information: assessment of the current reporting estate.
+
+Organisation Z is the end customer for the work described here. The delivery
+itself is for Organisation B, and the assessment covers the Organisation B
+reporting estate under Initiative Three: the nightly extracts, the manual
+reconciliations, and the effort to automate the weekly pack.
+
+The response is due in four weeks and should include a rough estimate per
+extract.
+""", {"client": "Organisation B", "context": "Initiative Three", "related": [],
+        "why": "header names the end customer, not a candidate client"}),
+    ("coded-scope-second-subject", """## Joint planning session
+
+Organisation A and Organisation B held a joint planning session for the
+shared data move. For Organisation A the session covered Initiative One
+milestones and the archive cutover window; Organisation B used the same
+session to plan its own reporting changes under Initiative Three and to
+agree the shared extract timetable with the Organisation A team.
+
+Both sides agreed the extract format and the order of the remaining waves.
+""", {"client": "Organisation A", "context": "Initiative One",
+        "related": ["Organisation B"],
+        "why": "Organisation B is a genuine second subject, not a participant"}),
+    ("coded-scope-comparison-mention", """## Licence comparison note
+
+For Organisation A we compared the licence models of three suppliers. The
+comparison included the per-seat model used by Organisation C, which is
+cheaper at the current size there but expensive once usage grows.
+
+The recommendation for Organisation A is the volume model, mainly because
+the support team expects usage to double within a year. No decision was
+taken at the session.
+""", {"client": "Organisation A", "context": None, "related": [],
+        "why": "Organisation C is only a comparison mention"}),
+    ("coded-scope-ruled-out", """## Reprioritisation for Organisation A
+
+Organisation A confirmed that Initiative Two is paused until the next
+funding cycle. All remaining delivery effort goes to Initiative One, whose
+archive transfer is now the only active workstream for Organisation A.
+
+The paused scope stays documented so it can restart cleanly later. No
+staff moves are planned while the pause lasts.
+""", {"client": "Organisation A", "context": "Initiative One", "related": [],
+        "why": "Initiative Two is explicitly ruled out"}),
+    ("coded-scope-self-declared", """## Internal notes
+
+We are Organisation D (ORG-D) staff, and this note records the internal
+review of Initiative Four. Initiative Four replaces the manual evidence
+pack for the quarterly control checks, and the prototype handled all but
+two of the sample packs correctly.
+
+Next step is a wider trial with the control owners before any rollout
+decision.
+""", {"client": "Organisation D (ORG-D)", "context": "Initiative Four",
+        "related": [], "why": "own organisation named in the item is the client"}),
+    ("coded-scope-other-orgs-project", """## Work for Organisation C
+
+This cycle's analysis was delivered for Organisation C. The analysis used
+extracts owned by another team, and Initiative Three appears only as an
+external dependency: its timetable determines when the next extract lands,
+but Initiative Three itself is not the subject of this work.
+
+Organisation C accepted the findings and asked for the charts in the
+standard pack format.
+""", {"client": "Organisation C", "context": None, "related": [],
+        "why": "another client's project mentioned only as a dependency"}),
+    ("coded-scope-buried", """## Operations review cycle
+
+The operations review covered room bookings, travel reconciliation and the
+equipment inventory. Travel bookings for Organisation A staff were
+reconciled against the monthly statement, and two bookings still show the
+old cost centre. The equipment inventory found twelve spare headsets, three
+docking stations with broken cables, and a labelling backlog in the north
+office store room.
+
+The training schedule summary takes up the rest of the pack. Most teams
+finished the invoice numbering session, the retention basics session is
+running at half capacity, and the shared calendar tool sessions are booked
+out for the pilot group. Trainer availability, not demand, is the limit
+this cycle, and the schedule moves to the team noticeboard next week.
+
+The rota spreadsheet was reviewed briefly. The swap check column works,
+but the printed rota lags behind the spreadsheet by a few days, which
+caused one missed handover note. The owner asked for the print to happen
+right after each edit round instead of weekly.
+
+The remaining item was the analysis delivered for Organisation B under
+Initiative Three. Organisation B accepted the Initiative Three findings
+and asked for the charts in the standard pack format. The extract
+timetable for Organisation B stays unchanged, so the next cycle starts
+with the same nightly extracts and the same manual reconciliations.
+""", {"client": "Organisation B", "context": "Initiative Three", "related": [],
+        "why": "the only scope-bearing sentence is the last paragraph"}),
+    ("coded-scope-attendance-trap", """## Attendance and subject
+
+Attendees were Person Alpha and Person Beta from Organisation A, plus the
+delivery lead. The subject of the session was not the attendees' own work:
+it was the Initiative Three delivery for Organisation B, specifically the
+reporting pack that Organisation B will receive at the end of the cycle.
+
+Organisation A staff attended only to hand over the extract history. The
+decisions taken were all about the Organisation B deliverable.
+""", {"client": "Organisation B", "context": "Initiative Three", "related": [],
+        "why": "attendees are not the subject"}),
+]
+
+_KW_ROLLOUT_BASE = """## Shared calendar tool rollout
+
+The shared calendar tool (SCT) rollout for the north office starts with a
+pilot group, because the booking export still fails for recurring events
+and the training slots are not published yet. Room capacities were recorded
+in a separate column of the old booking spreadsheet, so the export mapping
+has to merge two sources before any room can be trusted as bookable.
+
+The pilot covers twelve teams. Their historic bookings move across first,
+then the recurring events get recreated manually where the export dropped
+them. Support for the pilot runs through the team channel, and the rota
+spreadsheet carries the on-call list for the tool.
+"""
+
+_KW_ROLLOUT_EXTRA = [
+    """Double bookings appeared twice in the first week, both times for the
+training room, because the capacity column merged late. The fix is a
+capacity check before the overwrite step, and the supplier acknowledged
+the defect with a response time measured in days rather than hours. The
+training slots go live once the check passes on the pilot data.
+
+Fallback during the pilot is the old booking spreadsheet, kept read-only
+for reference. Teams were told to stop adding new bookings there, because
+every new entry creates a reconciliation item later. The decision point
+for the wider rollout sits after the pilot review, and the review looks
+at double bookings, export failures and training attendance together.
+""",
+    """Access permissions for the shared rooms moved with the tool. Room
+owners approve their own rooms, and the north office caretaker keeps a
+paper override list for the annex rooms. Notification duplicates were the
+most visible defect: attendees received the change mail twice whenever a
+recurring event was edited. The mobile app sync lag is known and accepted
+for the pilot, because the desktop view is what the teams use.
+
+The rollout checklist before the wider release covers the export mapping,
+the capacity check, the permission model, and a clean training schedule.
+No item on the checklist depends on the lease decision for the north
+office, so the two tracks run independently until the pilot review.
+""",
+]
+
+_KW_LEASE_BASE = """## North office lease renewal
+
+The lease renewal for the north office is due before the end of the
+quarter. The landlord asked for a decision on the annex rooms, and the
+budget owner has not confirmed the rent figure yet. The annex rooms hold
+the training room and the storage cage, so dropping them would move both
+into the main building, where the meeting rooms are already short.
+
+The facilities desk counts the north office at full capacity on weekday
+middles, which is when the training sessions run. A smaller footprint
+works only if the training schedule moves to remote sessions, and the
+survey of staff preferences does not support that move.
+"""
+
+_KW_LEASE_EXTRA = [
+    """The break clause date is the hard constraint in the renewal. Exercising
+the clause means the annex rooms return at that date, and the storage cage
+contents need a new home before then. Dilapidations on the main building
+were surveyed last month, and the survey list is short: carpet tiles in
+two corridors and the annex door reader, which is being replaced anyway.
+
+Rent negotiations focus on the annex rooms and the parking spaces. The
+landlord offered the same rent with a longer term, and the budget owner
+asked for the figure per room instead of a single sum, because the team
+may give back one annex room mid-term if the headcount plan changes.
+""",
+    """Meeting room shortage is the everyday symptom of the footprint
+question. The shared calendar tool shows the training room booked out and
+the two small meeting rooms over-subscribed, while the large meeting room
+sits empty outside the pilot hours. Booking behaviour, not floor space,
+creates part of the shortage, and the training schedule spreads demand
+across the week once the rollout completes.
+
+Storage is the quieter constraint. The archive boxes from the last office
+move still occupy half the cage, and their retention labels are incomplete.
+Until the retention review finishes, the cage cannot shrink, whatever the
+lease decision says. Facilities therefore plan for the cage to stay whole
+through the renewal year.
+""",
+]
+
+_KW_ONBOARD_BASE = """## Onboarding checklist for new starters
+
+New starters get a laptop, a building access card, and membership of the
+team channel lists as the standard onboarding package. The laptop comes
+from the equipment inventory, where the labelling backlog in the north
+office store room caused one wrong allocation last cycle. Access cards
+follow the replacement queue order, so a starter can wait a few days for
+the annex door to work with the new card.
+
+Mailbox groups follow the team structure, and the naming scheme changed
+with the invoice numbering scheme, which confused the mail routing for
+two groups. The checklist owner now verifies group membership on the
+first day instead of discovering gaps in the first week.
+"""
+
+_KW_ONBOARD_EXTRA = [
+    """The buddy scheme pairs each starter with a volunteer from the same
+team for the first month. Buddies cover the rota spreadsheet, the training
+schedule, and the unwritten rules about the shared calendar tool bookings.
+The scheme is voluntary, and two teams currently have no volunteer, so
+their starters rely on the checklist alone.
+
+First week training covers the records retention basics and the supplier
+invoice approval chain, because both touch every starter within days. The
+sessions run in the north office training room, and the remote option
+exists for the smaller teams. Attendance is recorded in the training
+schedule, not in private mail.
+""",
+    """Equipment return at the end of a starter's first project goes through
+the same inventory. Headsets and docking stations return to the store
+room, cables are checked, and missing items are logged against the cost
+centre rather than the person. The inventory found twelve spare headsets
+last cycle, which is why new allocations now draw from stock first.
+
+The onboarding checklist itself lives next to the invoice register in the
+shared drive. Finding the current version means checking the register
+date, because old copies circulate in mail threads. The owner reviews the
+checklist quarterly, usually together with the retention list, since both
+change whenever a team moves or a supplier contract starts.
+""",
+]
+
+_KW_XL_TRANSCRIPT = """## Transcript: rollout and lease planning session
+
+Speaker 1: the shared calendar tool rollout for the north office starts
+with the pilot group, because the booking export still fails for recurring
+events and the training slots are not published yet. room capacities were
+recorded in a separate column of the old booking spreadsheet, so the
+export mapping has to merge two sources before any room can be trusted.
+
+Speaker 2: the double bookings appeared twice in the first week, both
+times for the training room. the capacity check goes in before the
+overwrite step, and the supplier acknowledged the defect. support response
+times are measured in days, so the fallback stays the old booking
+spreadsheet, kept read-only for reference.
+
+Speaker 3: the lease renewal for the north office is due before the end
+of the quarter, and the budget owner has not confirmed the rent figure.
+the annex rooms hold the training room and the storage cage. the break
+clause date is the hard constraint, because exercising the clause means
+the annex rooms return at that date.
+
+Speaker 4: the landlord offered the same rent with a longer term. the
+answer should break the figure down per room, because the team may give
+back one annex room mid-term if the headcount plan changes. parking
+spaces are part of the same negotiation.
+
+Speaker 1: meeting room shortage is the everyday symptom. the training
+room is booked out, the two small meeting rooms are over-subscribed, and
+the large meeting room sits empty outside the pilot hours. booking
+behaviour creates part of the shortage, so the training schedule matters
+as much as the lease.
+
+Speaker 2: storage is the quieter constraint. the archive boxes from the
+last office move still occupy half the cage, and their retention labels
+are incomplete. until the retention review finishes, the cage cannot
+shrink, whatever the lease decision says.
+
+Speaker 3: the training schedule covers the calendar tool, the invoice
+numbering scheme, and the records retention basics. sessions run in the
+north office training room, with a remote option for the smaller teams.
+forty staff still need the invoice session, by the personnel records.
+
+Speaker 4: the rota spreadsheet carries the on-call list for the tool,
+and the swap check column now flags overlapping swaps. the printed rota
+lags a few days behind, which caused one missed handover note. support
+rota coverage for public holidays is still decided locally.
+
+Speaker 1: access permissions moved with the tool. room owners approve
+their own rooms, and the caretaker keeps a paper override list for the
+annex rooms. notification duplicates are the most visible defect, because
+attendees receive the change mail twice when a recurring event is edited.
+
+Speaker 2: the rollout checklist before the wider release covers the
+export mapping, the capacity check, the permission model, and a clean
+training schedule. no item on that checklist depends on the lease
+decision, so the two tracks run independently until the pilot review.
+
+Speaker 3: the building access cards for the annex door are being
+replaced, because the old cards fail at that reader. lost cards are
+cancelled through the facilities desk, and the cancellation list syncs
+once a day. reader failures go into the team channel now, so the queue
+stays visible.
+
+Speaker 4: the decision point for the wider rollout sits after the pilot
+review, and the review looks at double bookings, export failures and
+training attendance together. the lease decision, in parallel, needs the
+rent figure per room. both decisions land before the end of the quarter.
+"""
+
+CODED_KEYWORDS = [
+    ("coded-kw-short-calendar", "quick note on the calendar tool",
+     """Quick note: the shared calendar tool (SCT) rollout for the north
+office starts next week; the booking export still fails for recurring
+events and the training slots are not published yet."""),
+    ("coded-kw-short-lease", "lease renewal reminder",
+     """The lease renewal for the north office is due before the end of the
+quarter. The landlord asked for a decision on the annex rooms, and the
+budget owner has not confirmed the rent figure yet."""),
+    ("coded-kw-short-invoice", "supplier invoice numbering",
+     """Supplier invoices from Organisation C now use the new numbering
+scheme; two invoices arrived with the old prefix and were sent back for
+correction before payment."""),
+    ("coded-kw-med-training", "training schedule planning",
+     """## Training schedule planning
+
+The training schedule for the next quarter covers the shared calendar tool
+(SCT), the new invoice numbering scheme, and the records retention basics.
+Sessions are booked in the north office training room, with a remote option
+for the smaller teams. The calendar exports from the old booking spreadsheet
+still need mapping, because room capacities were recorded in a separate
+column and two rooms show double bookings.
+
+Personnel records show that 40 staff still need the invoice session, and
+the retention basics session is mandatory for anyone handling supplier
+invoices. The schedule was published to the team noticeboard and the
+booking links were checked twice. After the first round, the remaining
+rounds depend on trainer availability, which is confirmed separately.
+Reminder messages go out through the team channel, not by individual mail.
+"""),
+    ("coded-kw-med-retention", "retention periods for old reports",
+     """## Retention periods for old reports
+
+Old reports follow a retention schedule based on the record type. Supplier
+invoices are kept for the full audit period, meeting notes for a shorter
+period, and booking exports only until the quarterly reconciliation closes.
+Two archive boxes from the north office move still have no retention label,
+so they stay in the locked store until the owner confirms the type.
+
+The retention list itself lives in the shared drive, next to the invoice
+register. Finding a record means checking the register first, then the
+archive label, then asking the record owner. Draft retention periods for
+the new calendar exports are still missing, because nobody owns the export
+format yet. A short review is planned once the export format is fixed.
+"""),
+    ("coded-kw-med-supplier", "supplier invoice approval chain",
+     """## Supplier invoice approval chain
+
+Supplier invoices for Organisation C follow a three step approval chain:
+team lead check, budget owner release, then payment scheduling. The new
+numbering scheme added a prefix for credit notes, and two credit notes
+arrived with the old prefix during the changeover week. They were returned
+for correction, which explains the delay in the payment run.
+
+The approval chain is documented on the finance page, and the budget owner
+role rotates every quarter. Handover of that role caused most of the recent
+delays, because pending invoices sat in the previous owner's queue. The
+team agreed to clear the queue weekly and to name a deputy for absences.
+Credit notes get the new prefix from the next cycle onward.
+"""),
+    ("coded-kw-med-rota", "rota spreadsheet and shift swaps",
+     """## Rota spreadsheet and shift swaps
+
+The rota spreadsheet now holds the duty rota for the support team, the
+training room rota, and the on-call list for the shared calendar tool
+(SCT). Shift swaps are recorded in the comments column, which caused one
+double-booked evening when two people swapped into the same slot. The
+spreadsheet owner added a simple check column that flags overlapping swaps.
+
+Public holiday coverage is marked in a separate tab, and the on-call phone
+number changed twice this quarter. Anyone editing the rota is asked to
+announce the change in the team channel first. The printed rota on the
+north office wall is updated weekly, usually with a lag of a few days.
+The lag caused one missed handover note last month.
+"""),
+    ("coded-kw-med-survey", "staff survey on flexible hours",
+     """## Staff survey on flexible hours
+
+The staff survey on flexible hours closed with responses from most teams.
+The strongest requests were for predictable core hours, fewer fully remote
+days for new starters, and a clearer rule for the training room booking
+priority. Free text answers mentioned the shared calendar tool booking
+failures more often than any other topic, ahead of the rota spreadsheet
+and the access card replacement queue.
+
+Results go to the management round next week. The survey tool itself keeps
+raw answers for the retention period of the paper surveys, which is longer
+than the published summary period. The summary period ends when the action
+list is published.
+"""),
+    ("coded-kw-med-access", "building access cards replacement",
+     """## Building access cards replacement
+
+Building access cards for the north office are being replaced because the
+old cards fail at the annex door reader. The replacement queue is ordered
+by team, and staff whose cards expire first are contacted by mail. Two
+readers still use the old format, so the annex door opens only with the
+new cards during the day and with any valid card at night.
+
+Lost cards are cancelled through the facilities desk, and the cancellation
+list syncs once a day. The sync lag caused one false alarm when a replaced
+card was reported lost. Facilities asked teams to report reader failures
+in the team channel instead of by phone, so the queue stays visible.
+"""),
+    ("coded-kw-long-rollout", "calendar tool rollout, full notes",
+     _KW_ROLLOUT_BASE + "\n" + "\n".join(_KW_ROLLOUT_EXTRA)),
+    ("coded-kw-long-lease", "north office lease, full notes",
+     _KW_LEASE_BASE + "\n" + "\n".join(_KW_LEASE_EXTRA)),
+    ("coded-kw-long-onboarding", "onboarding checklist, full notes",
+     _KW_ONBOARD_BASE + "\n" + "\n".join(_KW_ONBOARD_EXTRA)),
+    ("coded-kw-xl-transcript", "transcript: rollout and lease session",
+     _KW_XL_TRANSCRIPT),
+]
+
+_PPL_PARA_1 = """Person Alpha presented the rota spreadsheet changes, and the swap
+check column now flags overlapping swaps before they reach the printed
+rota. Person Beta agreed to announce the on-call phone number change in
+the team channel, because the printed rota lag caused a missed handover
+note last month. The training room booking for the next session still
+depends on the calendar export mapping.
+"""
+
+_PPL_PARA_2 = """Person Gamma sent written comments on the retention schedule for old
+reports, and the group adopted them with one amendment about the archive
+labels. Person Delta confirmed the access card replacement queue for the
+annex door, and asked for a second facilities contact because the
+cancellation list syncs only once a day. The invoice numbering change was
+noted without discussion.
+"""
+
+_PPL_PARA_3 = """Person Alpha asked whether the survey results on flexible hours change
+the training room priority rule. Person Gamma could not attend, but the
+written comments on the retention periods were read into the record and
+accepted. Person Delta brought the equipment inventory list, which shows
+twelve spare headsets in the north office store room.
+"""
+
+_PPL_PARA_4 = """Person Beta closed the session with the onboarding checklist review.
+New starters wait a few days for the annex door reader to accept the new
+access card, and the buddy scheme still lacks volunteers in two teams.
+The checklist owner verifies mailbox group membership on the first day,
+which fixed the routing gaps from the numbering scheme change.
+"""
+
+_PPL_XL_TRANSCRIPT = """## Transcript: planning call
+
+Speaker 1: Person Alpha opened the call and confirmed the rota spreadsheet
+is updated, with the swap check column flagging overlaps. the printed
+rota still lags a few days, so the team channel announcement matters.
+
+Speaker 2: Person Delta joined late and reported the access card queue
+for the annex door. two readers still use the old format, and lost cards
+are cancelled through the facilities desk with a daily sync.
+
+Speaker 3: the shared calendar tool export still fails for recurring
+events, and the training slots are not published. room capacities live in
+a separate column of the old booking spreadsheet, which slows the mapping.
+
+Speaker 4: Person Beta confirmed the training schedule covers the tool,
+the invoice numbering scheme, and the retention basics. forty staff still
+need the invoice session, and sessions run in the north office training
+room.
+
+Speaker 1: Person Gamma sent written comments on the retention schedule
+for old reports, even though Person Gamma could not attend this call. the
+group adopted the comments with one amendment about archive labels.
+
+Speaker 2: the lease renewal for the north office is due before the end
+of the quarter. the annex rooms hold the training room and the storage
+cage, and their labels are incomplete. the budget owner has not confirmed
+the rent figure yet.
+
+Speaker 3: supplier invoices from Organisation C use the new numbering
+scheme now. two invoices arrived with the old prefix and went back for
+correction. the approval chain clears weekly, with a named deputy.
+
+Speaker 4: Person Delta asked for a second facilities contact, because
+the cancellation sync lag caused one false alarm. reader failures now go
+into the team channel instead of by phone, so the queue stays visible.
+
+Speaker 1: the onboarding checklist review is the last item. new starters
+get a laptop, an access card, and the team channel lists. mailbox group
+membership is verified on the first day now.
+
+Speaker 2: the buddy scheme still lacks volunteers in two teams, so their
+starters rely on the checklist alone. equipment return goes through the
+inventory, and missing items are logged against the cost centre.
+
+Speaker 3: the staff survey results go to the management round next week.
+the strongest requests were predictable core hours and a clearer rule
+for training room booking priority. raw answers follow the paper survey
+retention period.
+
+Speaker 4: Person Beta will announce the on-call phone number change in
+the team channel after this call. the printed rota update follows the
+same day, to close the lag that caused the missed handover note.
+"""
+
+CODED_PEOPLE = [
+    ("coded-ppl-short-two", """## Quick sync
+
+Person Alpha joined the call to confirm the training room booking, and
+Person Beta agreed to send the updated participant list afterwards. The
+booking export still needs the room capacity column mapped before the
+schedule can be published.
+""", ["Person Alpha", "Person Beta"]),
+    ("coded-ppl-referenced-absent", """## Notes from the weekly check-in
+
+Person Alpha presented the rota spreadsheet changes. Person Gamma could
+not attend the session but had sent written comments on the swap rules,
+which the group adopted with one amendment. The on-call phone number
+change still needs announcing in the team channel.
+""", ["Person Alpha", "Person Gamma"]),
+    ("coded-ppl-parenthetical", """## Arrival and introductions
+
+Person Beta (coordinator) opened the session and welcomed the north office
+team. Person Delta brought the printed access card queue and asked for a
+second facilities contact. The shared calendar tool export was checked
+against the room list before the agenda was agreed.
+""", ["Person Beta", "Person Delta"]),
+    ("coded-ppl-no-people", """## Facilities notice
+
+The north office annex door reader is being replaced, and the old access
+cards will stop working at that door from the changeover day. Replacement
+cards are issued by team order, and the cancellation list for lost cards
+syncs once a day through the facilities desk.
+""", []),
+    ("coded-ppl-medium-agenda", """## Agenda and actions
+
+Person Alpha owns the rota spreadsheet updates, including the swap check
+column that flags overlapping swaps. Person Beta owns the training room
+booking and the calendar export mapping, and will publish the schedule
+once the capacity column is merged. Person Gamma owns the retention
+schedule for old reports and the archive labelling in the north office
+store room.
+
+Actions from the session: Person Alpha announces the on-call number
+change, Person Beta confirms trainer availability for the invoice
+session, and Person Gamma labels the two unlabelled archive boxes. The
+access card queue was noted as a facilities item without an owner from
+this group.
+""", ["Person Alpha", "Person Beta", "Person Gamma"]),
+    ("coded-ppl-medium-firstlabel-full", """## Introductions for the record
+
+Only Alpha was named on the invitation list, so the minutes record the
+first mention in short form. Person Alpha then introduced herself properly
+at the start of the session and presented the retention schedule for old
+reports. Person Beta, who had sent apologies for the late start, joined
+for the rota spreadsheet item and confirmed the swap rules.
+
+The group agreed the printed rota lag needs a weekly print right after
+the edit round. The retention schedule itself was adopted unchanged.
+""", ["Person Alpha", "Person Beta"]),
+    ("coded-ppl-medium-possessive", """## Spreadsheet handover
+
+Person Delta's rota spreadsheet became the shared version after the
+handover, because the comments column now carries the swap flags. Person Beta
+took over the printed rota duty and will announce edits in the team channel. The old private copies were archived in the shared drive next
+to the invoice register, with a note that they are stale.
+
+The on-call phone number changed twice this quarter, and both changes are
+recorded in the spreadsheet history tab. Public holiday coverage stays
+decided locally.
+""", ["Person Delta", "Person Beta"]),
+    ("coded-ppl-medium-case-duplicates", """## Duplicate mentions check
+
+PERSON ALPHA confirmed the training room capacity after the annex change,
+and person alpha sent the updated participant list afterwards. Person Beta
+agreed to chase the calendar export mapping with the supplier. The
+same people appear under several capitalisations in the notes, because
+the minutes were merged from two note takers.
+
+The group agreed to keep one merged record and to discard the duplicates.
+The access card queue remains a facilities item.
+""", ["Person Alpha", "Person Beta"]),
+    ("coded-ppl-medium-speaker-labels", """## Call notes
+
+Speaker 1: the roster spreadsheet is updated and the swap column now flags overlaps.
+Speaker 2: Person Alpha confirmed the training room capacity after the annex change.
+Speaker 3: the export still fails for recurring bookings.
+Speaker 1: the next check-in covers the access card queue only.
+""", ["Person Alpha"]),
+    ("coded-ppl-long-sync", _PPL_PARA_1 + "\n" + _PPL_PARA_2 + "\n" + _PPL_PARA_3 + "\n" + _PPL_PARA_4,
+     ["Person Alpha", "Person Beta", "Person Gamma", "Person Delta"]),
+    ("coded-ppl-long-handover", _PPL_PARA_2 + "\n" + _PPL_PARA_3,
+     ["Person Alpha", "Person Gamma", "Person Delta"]),
+    ("coded-ppl-long-training", _PPL_PARA_1 + "\n" + _PPL_PARA_4,
+     ["Person Alpha", "Person Beta"]),
+    ("coded-ppl-long-review", _PPL_PARA_3 + "\n" + _PPL_PARA_4,
+     ["Person Alpha", "Person Beta", "Person Gamma", "Person Delta"]),
+    ("coded-ppl-xl-transcript", _PPL_XL_TRANSCRIPT,
+     ["Person Alpha", "Person Beta", "Person Gamma", "Person Delta"]),
+]
+
+
 def build_cases(prompts: dict, long_people: bool = True) -> dict:
     clients_json = "[" + ", ".join(
         json.dumps({"client": c["client"], "contexts": c["contexts"]}, ensure_ascii=False)
         for c in CLIENTS) + "]"
 
-    def scope_case(case_id, item, tags="", expect=None):
-        prompt = f"KNOWN CLIENTS:\n{clients_json}\n\nITEM:\n{item}"
+    def scope_case(case_id, item, tags="", expect=None, clients=None):
+        chosen = clients or CLIENTS
+        chosen_json = "[" + ", ".join(
+            json.dumps({"client": c["client"], "contexts": c["contexts"]},
+                       ensure_ascii=False)
+            for c in chosen) + "]"
+        prompt = f"KNOWN CLIENTS:\n{chosen_json}\n\nITEM:\n{item}"
         if tags:
-            prompt = f"KNOWN CLIENTS:\n{clients_json}\n\n{tags}\n\nITEM:\n{item}"
+            prompt = f"KNOWN CLIENTS:\n{chosen_json}\n\n{tags}\n\nITEM:\n{item}"
         return {
             "id": case_id, "system": prompts["scope"], "prompt": prompt,
-            "num_predict": 80, "expect": expect or {},
+            "num_predict": 80, "expect": expect or {}, "clients": chosen,
         }
 
     people_text = long_people_case() if long_people else PEOPLE_HEADING
@@ -892,6 +1552,9 @@ def build_cases(prompts: dict, long_people: bool = True) -> dict:
             scope_case("mbag-rfi", SCOPE_MBAG,
                        expect={"client": "Daimler AG (MBAG)", "context": None,
                                "related": [], "why": "header names the end customer"}),
+        ] + [
+            scope_case(case_id, item, expect=expect, clients=CODED_CLIENTS)
+            for case_id, item, expect in CODED_SCOPE_CASES
         ],
         "keywords": [
             {"id": "platform-sync", "system": prompts["keywords"],
@@ -902,6 +1565,11 @@ def build_cases(prompts: dict, long_people: bool = True) -> dict:
              "prompt": (f"ENTRY: Licence renewal\n\n{KEYWORD_SHORT}"
                         f"\n\n{prompts['keywords_task']}"),
              "num_predict": 200, "expect": {"source": KEYWORD_SHORT}},
+        ] + [
+            {"id": case_id, "system": prompts["keywords"],
+             "prompt": f"ENTRY: {title}\n\n{text}\n\n{prompts['keywords_task']}",
+             "num_predict": 200, "expect": {"source": text}}
+            for case_id, title, text in CODED_KEYWORDS
         ],
         "people": [
             {"id": "participants-long", "system": prompts["people"],
@@ -909,6 +1577,11 @@ def build_cases(prompts: dict, long_people: bool = True) -> dict:
              "num_predict": 400,
              "expect": {"names": ["Alice Smith", "Bob Jones", "Carol Meyer",
                                   "David Okonkwo", "Eva Lindqvist", "Frank Moreau"]}},
+        ] + [
+            {"id": case_id, "system": prompts["people"],
+             "prompt": f"{text}\n\n{prompts['people_task']}",
+             "num_predict": 400, "expect": {"names": names}}
+            for case_id, text, names in CODED_PEOPLE
         ],
         "people_bind": [
             {"id": "two-johns", "system": prompts["people_bind"],
@@ -963,9 +1636,10 @@ def score(role: str, case: dict, answer: str) -> dict:
             out["json"] = err
             return out
         out["json"] = "ok"
-        stored = [c["client"] for c in CLIENTS]
+        clients = case.get("clients") or CLIENTS
+        stored = [c["client"] for c in clients]
         got_client = resolve_name(data.get("client"), stored)
-        contexts = {c["client"]: c["contexts"] for c in CLIENTS}
+        contexts = {c["client"]: c["contexts"] for c in clients}
         got_context = ""
         if got_client:
             got_context = resolve_name(data.get("context"), contexts.get(got_client, []))
@@ -982,6 +1656,18 @@ def score(role: str, case: dict, answer: str) -> dict:
         else:
             out["client_ok"] = None
             out["context_ok"] = None
+        raw_related = data.get("related")
+        resolved_related = []
+        if isinstance(raw_related, list):
+            for item in raw_related:
+                resolved = resolve_name(item, stored) if isinstance(item, str) else ""
+                if resolved and resolved not in resolved_related:
+                    resolved_related.append(resolved)
+        out["related_raw"] = raw_related
+        out["related_resolved"] = resolved_related
+        if "related" in expect:
+            out["related_ok"] = (sorted(resolved_related)
+                                 == sorted(expect.get("related") or []))
         return out
 
     if role == "keywords":

@@ -12,6 +12,7 @@ under, except this one does not need `ast.get_source_segment` lifting.
 
 import json
 import os
+import re
 import sys
 import tempfile
 import unittest
@@ -552,6 +553,119 @@ class PeopleBindScoringTests(unittest.TestCase):
         for needle in ("EXTRACTED NAMES:", "DIARY CONTEXT:", "CANDIDATES:"):
             self.assertIn(needle, case["prompt"])
         self.assertIn("c-lochas", case["prompt"])
+
+
+class CodedCasesTests(unittest.TestCase):
+    """The bigger coded-entity sample: >=15 cases per expanded role using
+    only generic labels (Organisation A/B/…, Initiative One…, Person Alpha…),
+    so more shapes can be measured without any real or previously invented
+    proper name entering the bench."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.prompts = mb.shipping_prompts()
+        cls.cases = mb.build_cases(cls.prompts)
+
+    def _coded(self, role):
+        return [c for c in self.cases[role] if c["id"].startswith("coded-")]
+
+    def _coded_text(self, role, case):
+        if role == "scope":
+            return case["prompt"].split("ITEM:\n", 1)[1]
+        if role == "keywords":
+            return case["expect"]["source"]
+        if role == "people":
+            return case["prompt"].rsplit("\n\n" + self.prompts["people_task"], 1)[0]
+        raise AssertionError(role)
+
+    def test_at_least_15_cases_per_expanded_role(self):
+        for role in ("scope", "keywords", "people"):
+            self.assertGreaterEqual(len(self.cases[role]), 15, role)
+
+    def test_coded_scope_cases_carry_their_own_client_list(self):
+        coded = self._coded("scope")
+        self.assertGreaterEqual(len(coded), 11)
+        names = [c["client"] for c in mb.CODED_CLIENTS]
+        for case in coded:
+            self.assertEqual([c["client"] for c in case["clients"]], names, case["id"])
+
+    def test_coded_scope_gold_is_valid_against_the_coded_list(self):
+        by_name = {c["client"]: c["contexts"] for c in mb.CODED_CLIENTS}
+        for case in self._coded("scope"):
+            expect = case["expect"]
+            client = expect.get("client")
+            if client is not None:
+                self.assertIn(client, by_name, case["id"])
+                context = expect.get("context")
+                if context is not None:
+                    self.assertIn(context, by_name[client], case["id"])
+            for rel in expect.get("related") or []:
+                self.assertIn(rel, by_name, case["id"])
+                self.assertNotEqual(rel, client, case["id"])
+
+    def test_coded_texts_use_no_real_or_prior_fictional_names(self):
+        banned = ["EPAM", "SAP", "Daimler", "Deutsche", "Kestrel", "Harbour",
+                  "Orchard", "Bramblewick", "Tidewater", "Solstice", "Rosa",
+                  "Delacroix", "Watanabe", "Alice Smith", "Bob Jones",
+                  "Carol Meyer", "Frank Moreau", "PPC", "MBAG"]
+        for role in ("scope", "keywords", "people"):
+            for case in self._coded(role):
+                text = self._coded_text(role, case)
+                for name in banned:
+                    self.assertNotIn(name, text, f"{case['id']}: {name}")
+
+    def test_coded_capitalised_tokens_are_only_the_coded_vocabulary(self):
+        allowed = {"Organisation", "Initiative", "Person", "Speaker", "ORG-D",
+                   "A", "B", "C", "D", "One", "Two", "Three", "Four", "Alpha",
+                   "Beta", "Gamma", "Delta", "Client:", "Project:", "I"}
+        for role in ("scope", "keywords", "people"):
+            for case in self._coded(role):
+                text = self._coded_text(role, case)
+                for sentence in re.split(r"(?<=[.!?])\s+|\n", text):
+                    tokens = re.findall(r"[A-Za-z][A-Za-z0-9-]*:?", sentence)
+                    for tok in tokens[1:]:  # first token is the sentence start
+                        if (tok[0].isupper() and tok not in allowed
+                                and tok.rstrip(":") not in allowed and not tok.isupper()):
+                            self.fail(f"{case['id']}: capitalised {tok!r} in {sentence[:80]!r}")
+
+    def test_coded_people_gold_names_appear_in_their_text(self):
+        for case in self._coded("people"):
+            text = self._coded_text("people", case).lower()
+            for name in case["expect"].get("names") or []:
+                self.assertIn(name.lower(), text, case["id"])
+
+    def test_coded_keywords_include_short_and_long_tiers(self):
+        sources = [c["expect"]["source"] for c in self._coded("keywords")]
+        self.assertTrue(all(s.strip() for s in sources))
+        self.assertTrue(any(len(s) < 400 for s in sources), "a short tier")
+        self.assertTrue(any(len(s) > 3000 for s in sources), "a long tier")
+
+    def test_score_resolves_against_the_cases_own_clients(self):
+        case = {"id": "x", "clients": mb.CODED_CLIENTS,
+                "expect": {"client": "Organisation B", "context": "Initiative Three",
+                           "related": []}}
+        answer = '{"client": "Organisation B", "context": "Initiative Three", "related": []}'
+        scored = mb.score("scope", case, answer)
+        self.assertTrue(scored["client_ok"])
+        self.assertTrue(scored["context_ok"])
+        self.assertTrue(scored["related_ok"])
+
+    def test_score_flags_projects_and_invented_names_in_related(self):
+        case = {"id": "x", "clients": mb.CODED_CLIENTS,
+                "expect": {"client": "Organisation A", "context": None, "related": []}}
+        answer = ('{"client": "Organisation A", "context": null, '
+                  '"related": ["Organisation C", "Initiative One"]}')
+        scored = mb.score("scope", case, answer)
+        self.assertEqual(scored["related_resolved"], ["Organisation C"])
+        self.assertFalse(scored["related_ok"])
+
+    def test_score_flags_a_missing_genuine_second_subject(self):
+        case = {"id": "x", "clients": mb.CODED_CLIENTS,
+                "expect": {"client": "Organisation A", "context": "Initiative One",
+                           "related": ["Organisation B"]}}
+        answer = '{"client": "Organisation A", "context": "Initiative One", "related": []}'
+        scored = mb.score("scope", case, answer)
+        self.assertFalse(scored["related_ok"])
 
 
 class FixedPipelineTests(unittest.TestCase):
