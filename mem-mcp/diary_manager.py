@@ -207,6 +207,46 @@ _KEYWORD_EXTRACT_TASK = (
     "Exclude generic words like 'meeting', 'today', 'discussed', 'update'."
 )
 
+# Ollama native JSON-schema mode for the three structured diary answers.
+# Shapes match what the prompts ask for and the parsers below accept (the
+# keyword parser wants the {"keywords": [...]} object, not the bare array
+# the bench harness uses — the schema must not change the contract the
+# parser was written against). get_llm_response retries once without the
+# schema if a model's sampler cannot initialise it.
+KEYWORD_JSON_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "keywords": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["keywords"],
+    "additionalProperties": False,
+}
+
+PEOPLE_JSON_SCHEMA = {
+    "type": "array",
+    "items": {"type": "string"},
+}
+
+PEOPLE_BIND_JSON_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "matches": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "fact_id": {"type": "string"},
+                    "confidence": {"type": "number"},
+                },
+                "required": ["fact_id", "confidence"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "required": ["matches"],
+    "additionalProperties": False,
+}
+
 # The old implementation sent text[:1500], so a 40k transcription got keywords
 # from its opening only and a query about anything in the last thirty pages
 # scored as though the entry had never mentioned it. The window is a budget, not
@@ -265,7 +305,7 @@ async def _extract_keywords_for_window(text: str, label: str) -> list:
     raw = await get_llm_response(
         f"{text}\n\n{_KEYWORD_EXTRACT_TASK}",
         system=_EXTRACT_PREAMBLE,
-        model=EXTRACT_MODEL, label=label)
+        model=EXTRACT_MODEL, label=label, format=KEYWORD_JSON_SCHEMA)
     raw = re.sub(r"```[a-z]*\n?", "", raw).strip()
     json_match = re.search(r'\{[^{}]*"keywords"[^{}]*\}', raw, re.DOTALL)
     if not json_match:
@@ -371,6 +411,7 @@ async def _extract_names_for_window(text: str, label: str) -> list:
         num_predict=PEOPLE_EXTRACT_MAX_TOKENS,
         label=label,
         is_good=lambda answer: parse_people_name_array(answer) is not None,
+        format=PEOPLE_JSON_SCHEMA,
     )
     names = parse_people_name_array(raw)
     if names is None:
@@ -525,6 +566,7 @@ async def _bind_people_llm(prompt: str, system: str = "", num_predict: int = 0) 
         num_predict=num_predict,
         label="resolve_people_candidates",
         is_good=lambda text: "{" in str(text or ""),
+        format=PEOPLE_BIND_JSON_SCHEMA,
     )
 
 

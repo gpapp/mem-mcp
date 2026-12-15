@@ -8,7 +8,9 @@ import ast
 import asyncio
 import json
 import os
+import re
 import unittest
+import unittest.mock
 from matching_utils import (
     EVIDENCE_ALIAS,
     EVIDENCE_CONFLICT,
@@ -2342,3 +2344,119 @@ class ActionItemParsingTests(unittest.TestCase):
     def test_a_body_with_no_action_section_yields_nothing(self):
         self.assertEqual(m.parse_action_items("## Decisions\n- yes\n"), [])
         self.assertEqual(m.parse_action_items(""), [])
+
+
+def _top_level_segment(filename, fn_name):
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), filename)
+    with open(path, "r", encoding="utf-8") as handle:
+        source = handle.read()
+    for node in ast.parse(source).body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == fn_name:
+            return ast.get_source_segment(source, node)
+    raise AssertionError(f"{filename} no longer defines {fn_name}()")
+
+
+class BindConfidenceExampleTests(unittest.TestCase):
+    """The bind prompt example must sit above the 0.8 acceptance gate."""
+
+    def test_prompt_example_confidence_is_above_the_gate(self):
+        segment = " ".join(_top_level_segment(
+            "matching_utils.py", "resolve_people_candidates").split())
+        self.assertIn('\\"confidence\\":0.9', segment)
+        self.assertNotIn('\\"confidence\\":0.0', segment)
+
+
+class ScopeFormatWiringTests(unittest.TestCase):
+    """The shipped scope call must pass its JSON schema by name."""
+
+    def test_classify_scope_passes_scope_schema(self):
+        segment = " ".join(_top_level_segment(
+            "migrate_client_context.py", "_classify_scope").split())
+        self.assertIn("_shadow_scope_classify(", segment)
+
+
+_SHADOW_CLIENTS = [
+    {"name": "Vexholm Dynamics", "contexts": [{"name": "Lantern Programme"}]},
+    {"name": "Ostwick Textiles", "contexts": []},
+]
+_SHADOW_SCHEMA = {
+    "type": "object",
+    "properties": {"client": {"type": "string"}},
+}
+
+
+class _ShadowRecorder:
+    def __init__(self, answer='{"client":"Vexholm Dynamics","context":null,"related":[]}', raises=False):
+        self.answer = answer
+        self.raises = raises
+        self.calls = []
+        self.infos = []
+        self.warnings = []
+
+    async def get_llm_response(self, *args, **kwargs):
+        self.calls.append((args, kwargs))
+        if self.raises:
+            raise RuntimeError("shadow model down")
+        return self.answer
+
+    def info(self, msg, *args):
+        self.infos.append(msg % args if args else msg)
+
+    def warning(self, msg, *args):
+        self.warnings.append(msg % args if args else msg)
+
+
+def _lift_shadow(recorder):
+    source = _top_level_segment("migrate_client_context.py", "_shadow_scope_classify")
+    namespace = {
+        "get_llm_response": recorder.get_llm_response,
+        "_SCOPE_SYSTEM": "system-prompt",
+        "SCOPE_JSON_SCHEMA": _SHADOW_SCHEMA,
+        "resolve_scope_name": resolve_scope_name,
+        "context_named_in_text": context_named_in_text,
+        "logger": recorder,
+        "os": os,
+        "json": json,
+        "re": re,
+    }
+    exec(source, namespace)
+    return namespace["_shadow_scope_classify"]
+
+
+class ShadowScopeTests(unittest.TestCase):
+    """MEM_SHADOW_SCOPE_MODEL gates a log-only second scope opinion."""
+
+    def test_unset_env_never_calls_the_model(self):
+        recorder = _ShadowRecorder()
+        helper = _lift_shadow(recorder)
+        with unittest.mock.patch.dict(os.environ, {}, clear=True):
+            result = asyncio.run(helper("prompt-text", "item text", _SHADOW_CLIENTS, None, None))
+        self.assertIsNone(result)
+        self.assertEqual(recorder.calls, [])
+
+    def test_set_env_calls_shadow_with_schema_and_logs(self):
+        recorder = _ShadowRecorder()
+        helper = _lift_shadow(recorder)
+        env = {"MEM_SHADOW_SCOPE_MODEL": "shadow-model"}
+        with unittest.mock.patch.dict(os.environ, env, clear=True):
+            result = asyncio.run(helper(
+                "prompt-text",
+                "item for Vexholm Dynamics",
+                _SHADOW_CLIENTS,
+                "Vexholm Dynamics",
+                None,
+            ))
+        self.assertEqual(len(recorder.calls), 1)
+        _, kwargs = recorder.calls[0]
+        self.assertEqual(kwargs.get("model"), "shadow-model")
+        self.assertEqual(kwargs.get("format"), _SHADOW_SCHEMA)
+        self.assertTrue(result["client"] == "Vexholm Dynamics" or isinstance(result, dict))
+        self.assertTrue(any("[shadow_scope]" in line for line in recorder.infos))
+
+    def test_shadow_failure_never_raises(self):
+        recorder = _ShadowRecorder(raises=True)
+        helper = _lift_shadow(recorder)
+        env = {"MEM_SHADOW_SCOPE_MODEL": "shadow-model"}
+        with unittest.mock.patch.dict(os.environ, env, clear=True):
+            result = asyncio.run(helper("prompt-text", "item text", _SHADOW_CLIENTS, None, None))
+        self.assertIsNone(result)

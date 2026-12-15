@@ -377,6 +377,25 @@ _SCOPE_SYSTEM = (
 )
 
 
+# Ollama native JSON-schema mode for the scope answer. The grammar pins the
+# shape (three required keys, related always an array, client/context string
+# or null); it cannot pin membership — an invented name is still a string —
+# which is why the resolve-and-guard path below stays. Measured live on
+# Ollama 0.40.22: this schema is accepted by every probed model except
+# Nanbeige's GGUF, whose sampler init fails on any `format`; get_llm_response
+# retries once without the schema in that case.
+SCOPE_JSON_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "client": {"type": ["string", "null"]},
+        "context": {"type": ["string", "null"]},
+        "related": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["client", "context", "related"],
+    "additionalProperties": False,
+}
+
+
 # ---------------------------------------------------------------------------
 # Fast (no-LLM) scope resolution for diary entries.
 # Returns (client_name, context_name) or (None, None) if no hard signal found.
@@ -543,6 +562,67 @@ def _fast_diary_scope(item: dict, clients: list, neo4j_driver, user_id: str) -> 
     return None, None
 
 
+async def _shadow_scope_classify(prompt: str, item_text: str, clients: list,
+                                 primary_client, primary_context):
+    """Log-only second scope opinion on the identical prompt (step 3 of the
+    2026-12-15 recommendations). A challenger judgement model earns promotion
+    on shadow traffic — its verdicts compared against the primary's on real
+    items — not on bench scores alone.
+
+    Gated on ``MEM_SHADOW_SCOPE_MODEL`` read at call time: unset/empty is a
+    no-op, so the default deployment pays nothing and the trial is one env
+    change. The primary verdict is returned untouched either way, and every
+    failure here is swallowed after a WARNING: a shadow that can fail a save
+    is worse than no shadow. Names are resolved and context-guarded exactly
+    as the primary's, so the log lines are comparable.
+    """
+    shadow_model = os.getenv("MEM_SHADOW_SCOPE_MODEL", "").strip()
+    if not shadow_model:
+        return None
+    try:
+        raw = await get_llm_response(
+            prompt, system=_SCOPE_SYSTEM, model=shadow_model,
+            num_predict=80, format=SCOPE_JSON_SCHEMA)
+        raw = re.sub(r"```[a-z]*[^\n]*\n?", "", raw or "").strip()
+        match = re.search(r"\{.*\}", raw, re.DOTALL)
+        if not match:
+            logger.warning(
+                f"[shadow_scope] {shadow_model!r} returned no JSON object "
+                f"(primary={primary_client!r}/{primary_context!r})"
+            )
+            return None
+        data = json.loads(match.group())
+        client_name = (str(data.get("client") or "").strip() or None)
+        context_name = (str(data.get("context") or "").strip() or None)
+        raw_related = data.get("related")
+        related = ([str(x).strip() for x in raw_related if str(x).strip()]
+                   if isinstance(raw_related, list) else [])
+        matched_client = None
+        resolved_context = None
+        if client_name:
+            matched_client, _ = resolve_scope_name(
+                client_name, [c["name"] for c in clients])
+        if matched_client and context_name:
+            client = next(
+                (c for c in clients if c["name"] == matched_client), None)
+            if client and client.get("contexts"):
+                resolved, _ = resolve_scope_name(
+                    context_name, [x["name"] for x in client.get("contexts", [])])
+                if resolved and context_named_in_text(resolved, item_text):
+                    resolved_context = resolved
+        logger.info(
+            f"[shadow_scope] model={shadow_model} "
+            f"primary={primary_client!r}/{primary_context!r} "
+            f"shadow={matched_client!r}/{resolved_context!r} related={related!r} "
+            f"raw_client={client_name!r} raw_context={context_name!r}"
+        )
+        return {"client": matched_client, "context": resolved_context,
+                "related": related}
+    except Exception as exc:
+        logger.warning(f"[shadow_scope] {type(exc).__name__}: {exc}")
+        return None
+
+
 async def _classify_scope(item_text: str, clients: list) -> tuple:
     """Ask Ollama which existing client/context an item belongs to.
 
@@ -591,7 +671,7 @@ async def _classify_scope(item_text: str, clients: list) -> tuple:
     prompt = f"KNOWN CLIENTS:\n{scope_block}\n\nITEM:\n{item_text}"
 
     try:
-        raw = await get_llm_response(prompt, system=_SCOPE_SYSTEM, model=SCOPE_MODEL, num_predict=80)
+        raw = await get_llm_response(prompt, system=_SCOPE_SYSTEM, model=SCOPE_MODEL, num_predict=80, format=SCOPE_JSON_SCHEMA)
         raw = re.sub(r"```[a-z]*[^\n]*\n?", "", raw).strip()
         m = re.search(r"\{.*\}", raw, re.DOTALL)
         if not m:
@@ -613,6 +693,7 @@ async def _classify_scope(item_text: str, clients: list) -> tuple:
         if not client_name:
             # No primary client, but the item may still be about a client that
             # is not the one it is filed under. Keep the second opinion.
+            await _shadow_scope_classify(prompt, item_text, clients, client_name, context_name)
             return None, None, related, True
 
         # Resolve against known names; reject inventions.
@@ -624,6 +705,7 @@ async def _classify_scope(item_text: str, clients: list) -> tuple:
                 f"[scope_backfill] classifier answered {client_name!r}, which matches no known "
                 f"client — treating the item as generic"
             )
+            await _shadow_scope_classify(prompt, item_text, clients, client_name, context_name)
             return None, None, related, True
         if client_evidence != SCOPE_EVIDENCE_EXACT:
             logger.info(
@@ -675,6 +757,7 @@ async def _classify_scope(item_text: str, clients: list) -> tuple:
                             f"[scope_backfill] {context_name!r} is not a project of "
                             f"{matched_client!r} — dropped as a cross-client match"
                         )
+        await _shadow_scope_classify(prompt, item_text, clients, matched_client, resolved_context)
         return matched_client, resolved_context, related, True
     except Exception as exc:
         logger.warning(f"[scope_backfill] classification failed: {type(exc).__name__}: {exc}")

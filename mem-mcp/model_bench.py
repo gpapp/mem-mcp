@@ -172,12 +172,13 @@ FIXED_SAMPLING = {"temperature": 0.0, "top_p": 1.0, "repeat_penalty": 1.0}
 # `format`, Ollama compiles the schema into a GBNF grammar at the sampler, so
 # markdown fences, omitted required keys and wrong-typed containers (the
 # key-keyed objects and comma-separated strings the free-form fictional runs
-# produced) are impossible rather than unlikely. Only the three shape-stable
-# extraction roles are forced: scope's object is pinned by
-# migrate_client_context's parser, keywords/people are string arrays in
-# diary_manager. The remaining roles return None -- their shapes are
-# model-judged (binds, merges, rewrites) and forcing one here would measure
-# the schema, not the model.
+# produced) are impossible rather than unlikely. The shape-stable roles are
+# forced: scope's object is pinned by migrate_client_context's parser,
+# keywords/people are string arrays in diary_manager, and people_bind's
+# {matches:[{fact_id,confidence}]} shape is now production's too
+# (PEOPLE_BIND_JSON_SCHEMA). The remaining roles (search_rewrite, merge, live)
+# return None -- their shapes are model-judged and forcing one here would
+# measure the schema, not the model.
 _SCHEMAS = {
     "scope": {
         "type": "object",
@@ -191,6 +192,29 @@ _SCHEMAS = {
     },
     "keywords": {"type": "array", "items": {"type": "string"}},
     "people": {"type": "array", "items": {"type": "string"}},
+    # Production shipped this shape too (diary_manager.PEOPLE_BIND_JSON_SCHEMA)
+    # after the 2026-12-15 bind probe showed the confidence example value,
+    # not the model, was discarding correct bindings. Kept in step here so
+    # the harness measures the production contract.
+    "people_bind": {
+        "type": "object",
+        "properties": {
+            "matches": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "fact_id": {"type": "string"},
+                        "confidence": {"type": "number"},
+                    },
+                    "required": ["fact_id", "confidence"],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        "required": ["matches"],
+        "additionalProperties": False,
+    },
 }
 
 

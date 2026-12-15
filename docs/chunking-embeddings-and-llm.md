@@ -84,3 +84,44 @@ A reclassify returned `503 Service Unavailable` and was read as "out of memory l
 **Both hops are guarded, and the second one is easy to miss.** `_extract_people_names` calls the guard per window; the *binding* pass (`resolve_people_candidates`) takes the LLM as a callable seam, and `diary_manager` now hands it `_bind_people_llm` rather than `get_llm_response`. Leaving the second hop bare would have kept the greedy decode on the judgement model for one call per window — the same failure, one layer down, and invisible because it produces "no names bound" rather than an error. `_bind_people_llm` also names `LLM_QUERY_MODEL` explicitly, which is the model that hop was silently inheriting anyway.
 
 Tests live in `mem-mcp/test_llm_reliability.py`, using the same `ast.get_source_segment` lift as the embedding suite. They are behavioural rather than source-shape checks **on purpose**: the defect was the *absence* of a log line, and only a fake client that actually raises can assert that. Reinjecting the old body makes 17 of the 23 fail and drops the recorded ERROR lines from 1 to 0. `ExtractionDecodeGuardTests` extends the same harness to `get_extraction_response`, and its `_load(..., extra=...)` parameter exists because the guard's sampling dicts and threshold constants are module **assignments**, not functions — they have to be lifted alongside it or the exec'd copy raises `NameError`. Note that a helper this well covered is still not a guard on its call site: `PeopleExtractionCallSiteTests` in `test_people_extraction.py` pins that `_extract_people_names` calls the guard, because reverting that one line restores the looping decode and leaves every `ExtractionDecodeGuardTests` green.
+
+
+**Structured answers now send an Ollama JSON schema, with a no-format fallback.**
+`get_llm_response(..., format=<schema>)` puts the schema in the request body
+(Ollama compiles it into a GBNF grammar at the sampler: fences, omitted keys
+and wrong-typed containers become unrepresentable), and
+`get_extraction_response(..., format=...)` threads it through both attempts.
+Four production call sites use it, each with a schema matching the shape its
+parser already accepts: scope (`SCOPE_JSON_SCHEMA` in
+`migrate_client_context.py` — `client`/`context` string-or-null, `related`
+string array, all required), keywords (`KEYWORD_JSON_SCHEMA` — the
+`{"keywords": [...]}` object the parser expects, *not* the bench harness's
+bare array), people (`PEOPLE_JSON_SCHEMA` — bare string array) and the people
+binder (`PEOPLE_BIND_JSON_SCHEMA` — `matches[{fact_id, confidence}]`).
+
+The fallback is load-bearing, not decorative: measured live on Ollama
+0.40.22, Nanbeige's GGUF answers *any* `format` request with HTTP 400
+"Failed to initialize samplers" while the identical request without it
+works (isolated by variable — schema alone breaks it, temperature/top_p do
+not). So on an HTTP error with a schema present, `get_llm_response` logs a
+WARNING and retries exactly once without `format`; callers' defensive
+parsers (fence-stripping, regex extraction) still handle the answer. Only
+an HTTP status retries — timeouts and transport errors raise as before, so
+a slow call is never doubled. The schema constrains type, not membership:
+an invented client name is a perfectly valid string, which is why
+`context_named_in_text` and name resolution stay exactly as they are.
+
+**The people binder's prompt example used to teach confidence 0.0.**
+`resolve_people_candidates`' system prompt illustrated the answer with
+`"confidence":0.0` while the acceptance gate is 0.8 — and models politely
+echoed the example (or exceeded 1), so correct bindings were discarded by
+the gate. Bench scoring read this as granite/nemotron scoring 1/12 and
+4-6/12 on bind while usually returning the *right* candidate id; the
+production binder is the judgement model (nemotron), so granite's bench
+bind score was never a production signal. The example now reads 0.9 with
+an instruction to use it only for a same-person match, and the bind call
+sends `PEOPLE_BIND_JSON_SCHEMA`. Live probe on the 11 coded bind cases
+(nemotron, production extraction sampling): current prompt 8/11 accepted
+correctly, fixed example 9/11, fixed + schema 10/11 (the schema also
+repairs the no-candidate bare-array answer). Bounds (`minimum`/`maximum`)
+were accepted by Ollama but added nothing, so the schema stays plain.

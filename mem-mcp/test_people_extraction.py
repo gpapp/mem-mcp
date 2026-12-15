@@ -122,6 +122,7 @@ def _lift_keyword_extractor(llm, recorder=None, **overrides):
             get_llm_response=llm,
             _EXTRACT_PREAMBLE="stub system prompt",
             _KEYWORD_EXTRACT_TASK="stub task instruction",
+            KEYWORD_JSON_SCHEMA={"type": "object"},
             _clean_keywords=clean,
             EXTRACT_MODEL="stub-extract-model",
             logger=recorder,
@@ -386,6 +387,7 @@ class PeopleExtractionCallSiteTests(unittest.TestCase):
                 get_extraction_response=llm,
                 _EXTRACT_PREAMBLE="stub system prompt",
                 _PEOPLE_EXTRACT_TASK="stub task instruction",
+                PEOPLE_JSON_SCHEMA={"type": "array"},
                 EXTRACT_MODEL="stub-extract-model",
                 PEOPLE_EXTRACT_MAX_TOKENS=800,
                 parse_people_name_array=parse_people_name_array,
@@ -556,7 +558,7 @@ class KeywordWindowTests(unittest.TestCase):
 
     def _extractor(self, responder, **overrides):
         async def llm(prompt, system=None, num_predict=None, model=None, timeout=None,
-                      label=None):
+                      label=None, format=None, **kwargs):
             # The call site now names the extraction model explicitly, so the
             # stub must accept it. It also asserts below that the model it is
             # handed is the extraction one and not a leftover default.
@@ -733,6 +735,7 @@ class DiarySignalDriverTests(unittest.TestCase):
                 get_llm_response=kw_llm,
                 _EXTRACT_PREAMBLE="shared preamble",
                 _KEYWORD_EXTRACT_TASK="kw task instruction",
+                KEYWORD_JSON_SCHEMA={"type": "object"},
                 _clean_keywords=_lift("_clean_keywords"),
                 EXTRACT_MODEL="stub-extract-model",
                 logger=recorder,
@@ -742,6 +745,7 @@ class DiarySignalDriverTests(unittest.TestCase):
                 get_extraction_response=ppl_llm,
                 _EXTRACT_PREAMBLE="shared preamble",
                 _PEOPLE_EXTRACT_TASK="people task instruction",
+                PEOPLE_JSON_SCHEMA={"type": "array"},
                 EXTRACT_MODEL="stub-extract-model",
                 PEOPLE_EXTRACT_MAX_TOKENS=800,
                 parse_people_name_array=parse_people_name_array,
@@ -2485,6 +2489,94 @@ class DiaryCreateScopeClassificationTests(unittest.TestCase):
         self.assertLess(fanout, guard,
                         msg="classification runs after people linking so the "
                             "fast MENTIONS path can see the edges")
+
+
+# ---------------------------------------------------------------------------
+# Structured output: each extraction call site sends its JSON schema
+# ---------------------------------------------------------------------------
+_EXPECTED_KEYWORDS_SCHEMA = {
+    "type": "object",
+    "properties": {"keywords": {"type": "array", "items": {"type": "string"}}},
+    "required": ["keywords"],
+    "additionalProperties": False,
+}
+_EXPECTED_PEOPLE_SCHEMA = {"type": "array", "items": {"type": "string"}}
+_EXPECTED_BIND_SCHEMA = {
+    "type": "object",
+    "properties": {"matches": {"type": "array", "items": {
+        "type": "object",
+        "properties": {"fact_id": {"type": "string"},
+                       "confidence": {"type": "number"}},
+        "required": ["fact_id", "confidence"],
+        "additionalProperties": False}}},
+    "required": ["matches"],
+    "additionalProperties": False,
+}
+
+
+class FormatWiringTests(unittest.TestCase):
+    """Pin the call sites, not just the helper: a schema constant that exists
+    but is never passed changes nothing in production. Each lifted helper is
+    driven with a capturing fake so the assertion is on what was sent."""
+
+    def test_keywords_window_sends_the_keywords_schema(self):
+        calls = []
+
+        async def llm(prompt, **kw):
+            calls.append(kw)
+            return '{"keywords": ["Alpha"]}'
+
+        fn = _lift(
+            "_extract_keywords_for_window",
+            get_llm_response=llm,
+            _KEYWORD_EXTRACT_TASK="task",
+            _EXTRACT_PREAMBLE="system",
+            EXTRACT_MODEL="extract-model",
+            KEYWORD_JSON_SCHEMA=_EXPECTED_KEYWORDS_SCHEMA,
+            _clean_keywords=_lift("_clean_keywords"),
+            logger=_Recorder(),
+        )
+        self.assertEqual(asyncio.run(fn("window text", "lbl")), ["alpha"])
+        self.assertEqual(calls[0].get("format"), _EXPECTED_KEYWORDS_SCHEMA)
+
+    def test_people_window_sends_the_people_schema(self):
+        calls = []
+
+        async def llm(prompt, **kw):
+            calls.append(kw)
+            return '["Anna Weber"]'
+
+        fn = _lift(
+            "_extract_names_for_window",
+            get_extraction_response=llm,
+            _PEOPLE_EXTRACT_TASK="task",
+            _EXTRACT_PREAMBLE="system",
+            EXTRACT_MODEL="extract-model",
+            PEOPLE_EXTRACT_MAX_TOKENS=800,
+            PEOPLE_JSON_SCHEMA=_EXPECTED_PEOPLE_SCHEMA,
+            parse_people_name_array=parse_people_name_array,
+            clean_extracted_people_names=lambda names: list(dict.fromkeys(names)),
+            logger=_Recorder(),
+        )
+        self.assertEqual(asyncio.run(fn("window text", "lbl")), ["Anna Weber"])
+        self.assertEqual(calls[0].get("format"), _EXPECTED_PEOPLE_SCHEMA)
+
+    def test_bind_sends_the_bind_schema_on_the_judgement_model(self):
+        calls = []
+
+        async def llm(prompt, **kw):
+            calls.append(kw)
+            return '{"matches": []}'
+
+        fn = _lift(
+            "_bind_people_llm",
+            get_extraction_response=llm,
+            PEOPLE_BIND_JSON_SCHEMA=_EXPECTED_BIND_SCHEMA,
+            LLM_QUERY_MODEL="judgement-model",
+        )
+        asyncio.run(fn("prompt", system="system", num_predict=300))
+        self.assertEqual(calls[0].get("format"), _EXPECTED_BIND_SCHEMA)
+        self.assertEqual(calls[0].get("model"), "judgement-model")
 
 
 if __name__ == "__main__":

@@ -862,9 +862,19 @@ class FixedPipelineTests(unittest.TestCase):
                 self.assertEqual(schema["type"], "array")
                 self.assertEqual(schema["items"], {"type": "string"})
 
+    def test_people_bind_schema_matches_production_shape(self):
+        schema = mb.schema_for_role("people_bind")
+        self.assertEqual(schema["type"], "object")
+        self.assertEqual(schema["required"], ["matches"])
+        self.assertFalse(schema["additionalProperties"])
+        item = schema["properties"]["matches"]["items"]
+        self.assertEqual(item["required"], ["fact_id", "confidence"])
+        self.assertEqual(item["properties"]["fact_id"], {"type": "string"})
+        self.assertEqual(item["properties"]["confidence"], {"type": "number"})
+
     def test_unstructured_roles_have_no_schema(self):
-        """Only the three shape-stable extraction roles are forced."""
-        for role in ("people_bind", "search_rewrite", "merge", "live"):
+        """Only the shape-stable extraction roles are forced."""
+        for role in ("search_rewrite", "merge", "live"):
             with self.subTest(role=role):
                 self.assertIsNone(mb.schema_for_role(role))
 

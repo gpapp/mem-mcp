@@ -1129,5 +1129,92 @@ class McpToolLogLevelTests(unittest.TestCase):
                          msg="an operator-set ERROR must still silence the file")
 
 
+# ---------------------------------------------------------------------------
+# Structured output: the `format` schema and its no-format fallback
+# ---------------------------------------------------------------------------
+_FORMAT_SCHEMA = {
+    "type": "object",
+    "properties": {"keywords": {"type": "array", "items": {"type": "string"}}},
+    "required": ["keywords"],
+    "additionalProperties": False,
+}
+
+
+class FormatSchemaTests(unittest.TestCase):
+    """A schema that the model's sampler cannot initialise must not turn a
+    working call into a failed one. Measured live on Ollama 0.40.22: the
+    Nanbeige GGUF answers a schema-constrained request with HTTP 400
+    'Failed to initialize samplers' while the identical request without
+    `format` works. The fallback retry is what makes adopting schemas in
+    production safe against that class of model."""
+
+    def setUp(self):
+        self.rec = Recorder()
+
+    def test_format_reaches_the_request_body(self):
+        ns = _load(self.rec, _ok('{"keywords": []}'))
+        asyncio.run(ns["get_llm_response"]("t", model="m", format=_FORMAT_SCHEMA))
+        self.assertEqual(self.rec.posts[0][1].get("format"), _FORMAT_SCHEMA)
+
+    def test_no_format_key_by_default(self):
+        ns = _load(self.rec, _ok("ok"))
+        asyncio.run(ns["get_llm_response"]("t", model="m"))
+        self.assertNotIn("format", self.rec.posts[0][1],
+                         msg="callers that did not ask for a schema must send the old body")
+
+    def test_an_http_error_with_format_retries_once_without_it(self):
+        def responder(url, body, n):
+            if n == 1:
+                return FakeResponse(400, {"error": "Failed to initialize samplers"},
+                                    text='{"error":"Failed to initialize samplers"}',
+                                    is_error=True)
+            return FakeResponse(200, {"message": {"content": '{"keywords": []}'}})
+
+        ns = _load(self.rec, responder)
+        answer = asyncio.run(ns["get_llm_response"]("t", model="m", format=_FORMAT_SCHEMA))
+        self.assertEqual(answer, '{"keywords": []}')
+        self.assertEqual(len(self.rec.posts), 2)
+        self.assertIn("format", self.rec.posts[0][1])
+        self.assertNotIn("format", self.rec.posts[1][1],
+                         msg="the fallback must drop the schema, not resend it")
+        self.assertTrue(any("format" in w for w in self.rec.warnings),
+                        msg="the fallback must be logged where an operator can see it")
+
+    def test_a_failed_fallback_still_raises(self):
+        def responder(url, body, n):
+            return FakeResponse(400, {"error": "nope"}, text='{"error":"nope"}',
+                                is_error=True)
+
+        ns = _load(self.rec, responder)
+        with self.assertRaises(RuntimeError):
+            asyncio.run(ns["get_llm_response"]("t", model="m", format=_FORMAT_SCHEMA))
+        self.assertEqual(len(self.rec.posts), 2,
+                         msg="one fallback attempt, not an unbounded retry")
+
+    def test_an_http_error_without_format_is_not_retried(self):
+        def responder(url, body, n):
+            return FakeResponse(400, {"error": "nope"}, text='{"error":"nope"}',
+                                is_error=True)
+
+        ns = _load(self.rec, responder)
+        with self.assertRaises(RuntimeError):
+            asyncio.run(ns["get_llm_response"]("t", model="m"))
+        self.assertEqual(len(self.rec.posts), 1)
+
+    def test_extraction_threads_format_on_both_attempts(self):
+        def responder(url, body, n):
+            content = " A" * 40 if n == 1 else '["Anna Weber"]'
+            return FakeResponse(200, {"message": {"content": content}})
+
+        ns = _guard_ns(self.rec, responder)
+        schema = {"type": "array", "items": {"type": "string"}}
+        answer = asyncio.run(ns["get_extraction_response"]("t", model="m", format=schema))
+        self.assertEqual(answer, '["Anna Weber"]')
+        self.assertEqual(len(self.rec.posts), 2)
+        for _url, body in self.rec.posts:
+            self.assertEqual(body.get("format"), schema,
+                             msg="the degenerate-retry sampling must keep the schema")
+
+
 if __name__ == "__main__":
     unittest.main()

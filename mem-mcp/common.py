@@ -916,7 +916,8 @@ async def get_llm_response(prompt: str, system: str = "", model: str = "",
                            tools: Optional[list] = None,
                            history: Optional[list] = None,
                            return_message: bool = False,
-                           label: str = ""):
+                           label: str = "",
+                           format: Optional[dict] = None):
     """Call Ollama /api/chat and return the assistant's text response.
 
     Uses LLM_QUERY_MODEL (default: qwen3.5:0.8b) unless overridden by `model`.
@@ -969,6 +970,13 @@ async def get_llm_response(prompt: str, system: str = "", model: str = "",
         # makes the capability possible at all, and the loop that answers a call
         # lives in the caller that supplied the executors.
         request_body["tools"] = list(tools)
+    if format is not None:
+        # Ollama's native JSON-schema mode: the grammar makes structural
+        # drift (fences, key-keyed objects, a comma string where an array
+        # belongs) unrepresentable. It constrains type, not membership — a
+        # hallucinated client name is still a perfectly valid string — so
+        # callers keep their name resolution and guards.
+        request_body["format"] = format
     budget = timeout or LLM_TIMEOUT
     url = f"{OLLAMA_URL}/api/chat"
     # Routine chat traffic at INFO, not WARNING: every call logged a
@@ -981,41 +989,67 @@ async def get_llm_response(prompt: str, system: str = "", model: str = "",
         f"system={_llm_excerpt(system)} prompt={_llm_excerpt(prompt)}"
     )
     started = time.monotonic()
-    try:
-        async with httpx.AsyncClient(
-            timeout=httpx.Timeout(budget, connect=LLM_CONNECT_TIMEOUT)
-        ) as client:
-            resp = await client.post(url, json=request_body)
-    except httpx.TimeoutException as exc:
-        elapsed = time.monotonic() - started
-        logger.error(
-            f"LLM timeout after {elapsed:.1f}s: model={resolved_model}, "
-            f"url={url}, prompt_chars={len(prompt)}, budget_s={budget:g} ({type(exc).__name__}). "
-            f"Ollama answered nothing. Raise MEM_LLM_TIMEOUT if the prompt is simply "
-            f"long for this host; a prompt this slow usually means the model is running "
-            f"on CPU with no GPU available."
-        )
-        raise RuntimeError(
-            f"LLM call to {resolved_model!r} timed out after {elapsed:.1f}s "
-            f"(prompt {len(prompt)} chars, budget {budget:g}s). Ollama is reachable but "
-            f"did not finish generating — raise MEM_LLM_TIMEOUT, or lower "
-            f"MEM_SCOPE_TEXT_WINDOW / MEM_PEOPLE_WINDOW if the model is too slow for them."
-        ) from exc
-    except httpx.HTTPError as exc:
-        logger.error(
-            f"LLM transport error: model={resolved_model}, url={url}, "
-            f"prompt_chars={len(prompt)}: {type(exc).__name__}: {exc}"
-        )
-        raise RuntimeError(
-            f"Could not reach Ollama for model {resolved_model!r} at {url}: {exc}. "
-            f"Check the ollama container is healthy and the model is present "
-            f"(docker exec ollama ollama pull {resolved_model})."
-        ) from exc
+    async def _post_chat(body):
+        # One POST with the shipping transport/timeout diagnostics. Both
+        # the schema attempt and its no-format fallback go through here
+        # so a fallback failure reads exactly like a plain failure.
+        try:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(budget, connect=LLM_CONNECT_TIMEOUT)
+            ) as client:
+                resp = await client.post(url, json=body)
+        except httpx.TimeoutException as exc:
+            elapsed = time.monotonic() - started
+            logger.error(
+                f"LLM timeout after {elapsed:.1f}s: model={resolved_model}, "
+                f"url={url}, prompt_chars={len(prompt)}, budget_s={budget:g} ({type(exc).__name__}). "
+                f"Ollama answered nothing. Raise MEM_LLM_TIMEOUT if the prompt is simply "
+                f"long for this host; a prompt this slow usually means the model is running "
+                f"on CPU with no GPU available."
+            )
+            raise RuntimeError(
+                f"LLM call to {resolved_model!r} timed out after {elapsed:.1f}s "
+                f"(prompt {len(prompt)} chars, budget {budget:g}s). Ollama is reachable but "
+                f"did not finish generating — raise MEM_LLM_TIMEOUT, or lower "
+                f"MEM_SCOPE_TEXT_WINDOW / MEM_PEOPLE_WINDOW if the model is too slow for them."
+            ) from exc
+        except httpx.HTTPError as exc:
+            logger.error(
+                f"LLM transport error: model={resolved_model}, url={url}, "
+                f"prompt_chars={len(prompt)}: {type(exc).__name__}: {exc}"
+            )
+            raise RuntimeError(
+                f"Could not reach Ollama for model {resolved_model!r} at {url}: {exc}. "
+                f"Check the ollama container is healthy and the model is present "
+                f"(docker exec ollama ollama pull {resolved_model})."
+            ) from exc
+        return resp
+
+    resp = await _post_chat(request_body)
 
     (logger.warning if resp.is_error else logger.info)(
         f"Ollama response: POST /api/chat status={resp.status_code} "
         f"response_chars={len(resp.text)} body={_llm_excerpt(resp.text)}"
     )
+    if resp.is_error and format is not None:
+        # A schema some model cannot initialise (measured live: Nanbeige's
+        # GGUF answers a `format` request with HTTP 400 'Failed to initialize
+        # samplers' while the same request without it works) must not turn a
+        # working call into a failed one. Retry exactly once without the
+        # schema; the caller's defensive parser still handles the answer.
+        # Only an HTTP status retries — a timeout or transport error above
+        # has already raised, so this cannot double a slow call.
+        logger.warning(
+            f"LLM format schema rejected: status={resp.status_code}, "
+            f"model={resolved_model}, retrying once without format: "
+            f"{resp.text.strip()[:200]}"
+        )
+        fallback_body = {k: v for k, v in request_body.items() if k != "format"}
+        resp = await _post_chat(fallback_body)
+        (logger.warning if resp.is_error else logger.info)(
+            f"Ollama response: POST /api/chat status={resp.status_code} "
+            f"response_chars={len(resp.text)} body={_llm_excerpt(resp.text)}"
+        )
     if resp.is_error:
         detail = resp.text.strip()
         logger.error(
@@ -1163,7 +1197,8 @@ def is_degenerate_answer(text) -> bool:
 
 async def get_extraction_response(prompt: str, system: str = "", model: str = "",
                                  num_predict: int = 0, label: str = "",
-                                 is_good=None, timeout: float = 0.0) -> str:
+                                 is_good=None, timeout: float = 0.0,
+                                 format: Optional[dict] = None) -> str:
     """One extraction call, retried once when the answer is degenerate.
 
     `is_good` is the caller's own predicate over the raw answer -- the people
@@ -1196,7 +1231,7 @@ async def get_extraction_response(prompt: str, system: str = "", model: str = ""
         try:
             answer = await get_llm_response(
                 prompt, system=system, model=model, num_predict=num_predict,
-                timeout=timeout, options=options, label=tag,
+                timeout=timeout, options=options, label=tag, format=format,
             )
         except Exception as exc:
             if not is_repeat_abort(exc) or attempt:

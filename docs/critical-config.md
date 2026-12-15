@@ -114,3 +114,11 @@
 - Sharing: `MEM_SHARING_ENABLED` (default 0), `MEM_SHARE_LINK_TTL_DAYS` (30, blank/0 = never expires), `MEM_SHARE_MAX_RECIPIENTS` (50), `MEM_AUDIT_KEEP_DAYS` (90), `MEM_AUDIT_DB` (default `<dirname MEM_SESSION_DIR>/audit.db`) and `MEM_AUDIT_LOG_OWN` (default 0 — logging an owner's own reads is chatty and adds nothing an owner cannot see in the feed). See "Project / Context Sharing" above.
 - Google sign-in (OAuth 2.0 redirect): `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, plus the callback `{BASE_URL}/api/auth/google/callback` registered in Google Cloud. **Both are required** — the secret is what makes the code redemption confidential. Note `test_env_wiring._DECL` had to grow a `GOOGLE_[A-Z0-9_]+` branch: without it a documented `GOOGLE_*` variable silently escapes the "every documented variable reaches the container" test, which is the same class of quiet as an unwired knob.
 - `BASE_URL` must include `/mcp` prefix when behind nginx
+
+- `MEM_SHADOW_SCOPE_MODEL` (default empty = off): set it and every scope
+  classification also asks that model the identical prompt/schema and logs
+  `[shadow_scope] model=... primary=... shadow=...` with both verdicts
+  name-resolved and context-guarded the same way. Log-only: it never
+  changes the verdict and never raises. It is the trial mechanism for a
+  challenger judgement model (see `docs/tiny-model-tests.md` "Shadow
+  trial") — promote on shadow traffic, not on bench scores alone.

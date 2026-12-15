@@ -183,13 +183,17 @@ Raw tables: `bench.json` per model-condition under
 
 ## Still open / cautions
 
-- **Production schema adoption is an open decision.** `common.py` still
-  sends no `format`. Caution from the simplified parity run (isolated by
-  variable): the schema GBNF grammar itself makes `nanbeige4.2-3b` fail
-  sampler initialization on Ollama 0.40.22 (same request without schema
-  works), so any production adoption needs a no-format fallback/retry.
-  Schema constrains type, not membership — invented strings remain
-  type-valid, so the guard above stays load-bearing either way.
+- **Production schema adoption: done, with the fallback the caution
+  demanded.** `common.py` now sends `format` for scope, keywords, people
+  and people_bind (schemas in `migrate_client_context.py` /
+  `diary_manager.py`), and `get_llm_response` retries exactly once without
+  the schema on an HTTP error after logging a WARNING — the measured
+  Nanbeige sampler-init failure (schema GBNF alone, Ollama 0.40.22) is
+  exactly what the fallback absorbs. Schema constrains type, not
+  membership — invented strings remain type-valid, so
+  `context_named_in_text` stays load-bearing either way. The bench
+  harness's `--fixed` mode mirrors this (its `people_bind` schema now
+  matches production's).
 - **Retired candidates** (conclusions only; numbers from the current table
   when their rows complete): Nanbeige4.2-3B — 6.2 GB resident at ~6 tok/s
   plus think leakage, and broken by schema sampling. Tiny Aya Global —
@@ -198,3 +202,32 @@ Raw tables: `bench.json` per model-condition under
 - No incumbent changes from this run. Any future role discussion for
   any model still requires its `model_bench.py` numbers per role — now
   this table — plus the guard contract.
+
+## Shadow trial (step 3, wired 2026-12-15)
+
+The most complete challenger from the full rerun is Gemma-4 QAT
+(`hf.co/google/gemma-4-E2B-it-qat-q4_0-gguf`): scope 14/15g/12, keywords
+0.007-0.013 invented, people 0.93 with 0 missed, bind 11/12, merge
+worst-case 0.70 — but the post-guard context gap over nemotron is 1 case
+in 16, which does not justify a swap on bench evidence alone. So the
+trial runs on real traffic instead: set `MEM_SHADOW_SCOPE_MODEL` to the
+challenger in the deployment env and restart `mem-mcp`; every scope
+classification then also asks the shadow the identical prompt with
+`SCOPE_JSON_SCHEMA` and logs `[shadow_scope]` with primary and shadow
+verdicts (both name-resolved, context-guarded). The shadow never affects
+the verdict and never raises; unset the knob to stop. Promotion requires
+the shadow to beat the primary on that traffic, role by role — the
+50+-case scope expansion considered instead was dropped in favour of
+this. Note the trial only starts once the code is deployed (ops rebuild)
+*and* the knob is set; until then it is inert by construction.
+
+Bind diagnosis behind step 2 (same date): the production people binder
+is the judgement model, not granite (granite's 1/12 bench bind was never
+a production signal). Nemotron's bench bind failures were mostly the
+*right* candidate id with confidence 0.0 or >1, discarded by the 0.8
+gate — the system prompt's example literally showed `"confidence":0.0`.
+Fixed example (0.9 + same-person instruction) plus
+`PEOPLE_BIND_JSON_SCHEMA`: live probe on 11 coded cases went 8/11 ->
+9/11 -> 10/11 accepted-correct. Its one remaining-style failure is a
+no-match case confidently bound at exactly 0.9 under the fixed prompt;
+the 0.8 gate and candidate-membership check stay as the defence.

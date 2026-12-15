@@ -5,6 +5,34 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Recommendations 1-3 shipped: prod schemas, bind fix, shadow trial knob
+
+**Why.** The full all-roles rerun (68a6c01) justified no incumbent swap,
+but left three actionable findings: schema `format` universally fixes
+structure, the people binder's prompt example taught confidence 0.0
+against a 0.8 gate, and the closest challenger (Gemma-4 QAT) needed
+real-traffic evidence rather than more bench cases.
+
+**What shipped.** (1) `format` schemas in production behind
+`get_llm_response`/`get_extraction_response`: `SCOPE_JSON_SCHEMA`,
+`KEYWORD_JSON_SCHEMA`, `PEOPLE_JSON_SCHEMA`, `PEOPLE_BIND_JSON_SCHEMA`,
+each matching its parser's existing contract, with a WARNING-logged
+single retry without the schema on HTTP error (the measured Nanbeige
+sampler-init failure is what it absorbs). (2) Bind prompt example
+0.0 -> 0.9 with a same-person instruction, live probe 8/11 -> 10/11 on
+coded cases; the 0.8 gate stays. (3) `MEM_SHADOW_SCOPE_MODEL`: log-only
+`[shadow_scope]` second opinion on the identical scope prompt, wired in
+`.env.example` + compose, inert until set. Bench `--fixed` gained the
+production bind schema. Full suite 1953 tests OK.
+
+**The one thing to rediscover later.** The shadow trial does nothing
+until ops deploys this build *and* sets the knob — an unset knob and a
+failed trial look identical in the logs (silence). Promotion of any
+challenger needs shadow wins on real traffic; bench deltas of 1 case in
+16 are not evidence.
+
+---
+
 # Full all-roles coded-sample rerun completed; no incumbent change
 
 18 chat models x vendor-card sampling and `--fixed` (temperature 0.0 /
