@@ -5,6 +5,29 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Bench harness extended to all roles with corner cases; full rerun relaunched
+
+**Shipped:** the commit containing this entry.
+**What:** `model_bench.py` sample extended from scope/keywords/people to
+all seven roles with realistic corner cases on the renamed coded sample:
+people_bind 12 (no-match and low-information abstention golds, so a
+confident wrong bind scores as wrong), search_rewrite 15 (filter-only,
+acronym, first-name-only and German queries), merge 10 (incl.
+conflicting team counts/dates across source records), live 7 (incl.
+smalltalk-only must-not-change and garbled-ASR segments). `score()`
+for people_bind now reads candidates from the case, not the legacy
+global. Counts: 90 cases per model-condition. `AllRolesCornerCaseTests`
+(9) pin counts, corner ids, gold validity and the scoring pins.
+Full focused suite green (1938), the two relaunched partial runs
+having been stopped by instruction and discarded both times (the
+second at 12/18 models, scope/keywords/people only; preliminary
+chat-recorded analysis found no switch justified post-guard).
+**Lesson:** a partial rerun on a sample you are about to change is
+spent GPU with no record value — discard it loudly in the doc rather
+than letting stale partials harden into findings.
+
+---
+
 # Task history compacted; stray learnings moved to docs/
 
 **Shipped:** the commit containing this entry, on top of `557a634`.

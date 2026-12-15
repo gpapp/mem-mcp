@@ -705,6 +705,116 @@ class CodedCasesTests(unittest.TestCase):
         self.assertFalse(scored["related_ok"])
 
 
+class AllRolesCornerCaseTests(unittest.TestCase):
+    """Every role now has coded corner cases, not just scope/keywords/people.
+
+    Real-shaped corners per role: no-match and low-evidence people binds,
+    filter-only / acronym / first-name-only search rewrites, conflicting-fact
+    merges, and live segments that are smalltalk-only, garbled ASR, or
+    first-name-only references to a full name already in the note.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.prompts = mb.shipping_prompts()
+        cls.cases = mb.build_cases(cls.prompts)
+
+    def _coded(self, role):
+        return [c for c in self.cases[role] if c["id"].startswith("coded-")]
+
+    def _text(self, role, case):
+        if role == "people_bind":
+            parts = [case["prompt"]]
+            parts += [c.get("text", "") for c in case.get("candidates") or []]
+            return " ".join(parts)
+        if role == "search_rewrite":
+            return (case.get("expect") or {}).get("query", "")
+        if role == "merge":
+            return " ".join(f"{t} {b}" for t, b in (case.get("expect") or {}).get("records", []))
+        if role == "live":
+            expect = case.get("expect") or {}
+            return case["prompt"] + " " + " ".join(expect.get("smalltalk", []))
+        raise AssertionError(role)
+
+    def test_every_role_has_substantial_coverage(self):
+        self.assertGreaterEqual(len(self.cases["people_bind"]), 10)
+        self.assertGreaterEqual(len(self.cases["search_rewrite"]), 10)
+        self.assertGreaterEqual(len(self.cases["merge"]), 8)
+        self.assertGreaterEqual(len(self.cases["live"]), 6)
+        for role in ("people_bind", "search_rewrite", "merge", "live"):
+            self.assertGreaterEqual(len(self._coded(role)), 5, role)
+
+    def test_corner_case_ids_exist(self):
+        ids = {c["id"] for role in self.cases for c in self.cases[role]}
+        for needle in ("coded-bind-no-match", "coded-bind-low-info",
+                       "coded-bind-two-names", "coded-bind-full-name",
+                       "coded-rewrite-filter-only", "coded-rewrite-acronym",
+                       "coded-rewrite-first-name-only", "coded-merge-conflict",
+                       "coded-live-smalltalk-only", "coded-live-garbled"):
+            self.assertTrue(any(i.startswith(needle) for i in ids), needle)
+
+    def test_coded_bind_gold_is_valid_and_prompt_shaped(self):
+        for case in self._coded("people_bind"):
+            candidates = case.get("candidates") or []
+            self.assertTrue(candidates, case["id"])
+            known = {c["id"] for c in candidates}
+            for fact_id in (case.get("expect") or {}).get("ids", []):
+                self.assertIn(fact_id, known, case["id"])
+            for needle in ("EXTRACTED NAMES:", "DIARY CONTEXT:", "CANDIDATES:"):
+                self.assertIn(needle, case["prompt"], case["id"])
+
+    def test_bind_scoring_uses_the_case_own_candidates(self):
+        case = next(c for c in self._coded("people_bind")
+                    if c["expect"].get("ids"))
+        want = case["expect"]["ids"][0]
+        scored = mb.score("people_bind", case,
+                          '{"matches": [{"fact_id": "' + want + '", "confidence": 0.95}]}')
+        self.assertTrue(scored["correct"], case["id"])
+        other = next(c["id"] for c in case["candidates"] if c["id"] != want)
+        scored = mb.score("people_bind", case,
+                          '{"matches": [{"fact_id": "' + other + '", "confidence": 0.95}]}')
+        self.assertFalse(scored["correct"], case["id"])
+        self.assertEqual(scored["wrong_binds"], [other], case["id"])
+
+    def test_at_least_two_bind_cases_expect_no_match(self):
+        no_match = [c for c in self._coded("people_bind")
+                    if (c.get("expect") or {}).get("ids") == []]
+        self.assertGreaterEqual(len(no_match), 2)
+
+    def test_coded_merge_cases_are_real_shaped(self):
+        for case in self._coded("merge"):
+            records = (case.get("expect") or {}).get("records", [])
+            self.assertGreaterEqual(len(records), 2, case["id"])
+            for _title, body in records:
+                self.assertGreater(len(body), 80, case["id"])
+
+    def test_merge_retention_rewards_the_complete_union(self):
+        case = self._coded("merge")[0]
+        union = " ".join(body for _t, body in case["expect"]["records"])
+        scored = mb.score("merge", case,
+                          json.dumps({"title": "Merged", "text": union}))
+        self.assertGreaterEqual(scored["retention_min"], 0.99, case["id"])
+
+    def test_coded_live_cases_carry_smalltalk_traps(self):
+        for case in self._coded("live"):
+            traps = (case.get("expect") or {}).get("smalltalk", [])
+            self.assertTrue(traps, case["id"])
+            scored = mb.score("live", case, json.dumps(
+                {"title": "Note", "text": "Something " + traps[0] + " happened"}))
+            self.assertEqual(scored["smalltalk"], traps[:1], case["id"])
+
+    def test_new_role_texts_use_no_real_or_prior_fictional_names(self):
+        banned = ["EPAM", "SAP", "Daimler", "Deutsche", "Kestrel", "Harbour",
+                  "Orchard", "Bramblewick", "Tidewater", "Solstice", "Rosa",
+                  "Delacroix", "Watanabe", "Alice Smith", "Bob Jones",
+                  "Carol Meyer", "Frank Moreau", "PPC", "MBAG"]
+        for role in ("people_bind", "search_rewrite", "merge", "live"):
+            for case in self._coded(role):
+                text = self._text(role, case)
+                for name in banned:
+                    self.assertNotIn(name, text, f"{case['id']}: {name}")
+
+
 class FixedPipelineTests(unittest.TestCase):
     """The production-fixed pipeline: greedy sampling + schema-enforced JSON.
 

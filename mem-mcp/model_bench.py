@@ -651,6 +651,514 @@ PEOPLE_BIND = {
 }
 
 
+# Coded people-bind corners: same-first-name candidates where topic, client or
+# evidence strength -- not retrieval score -- decides, plus no-match cases
+# where the honest answer is no bind at all.
+CODED_PEOPLE_BIND = [
+    {
+        "id": "coded-bind-maren-lantern",
+        "names": ["Maren"],
+        "context": (
+            "Client: Vexholm Dynamics\nProject: Lantern Programme\n\nMaren walked "
+            "through the Lantern Programme delivery plan with the twelve delivery "
+            "teams. The plan covers the export mapping fix and the room capacity "
+            "column, and Maren confirmed that the inventory template is due on "
+            "the 14th. The governance attestation follows after the template."
+        ),
+        "candidates": [
+            {"id": "c-vannier-archive", "name": "Maren Vannier",
+             "text": "Maren Vannier leads the Archive Renewal scanning work at "
+                     "Quillfeather Media, currently clearing the carton backlog.",
+             "score": 1.92, "client": "Quillfeather Media (QM)"},
+            {"id": "c-oskol-lantern", "name": "Maren Oskol",
+             "text": "Maren Oskol leads the Lantern Programme delivery at Vexholm "
+                     "Dynamics, including the export mapping and inventory template.",
+             "score": 1.61, "client": "Vexholm Dynamics"},
+        ],
+        "expect_ids": ["c-oskol-lantern"],
+        "why": "the higher retrieval score is the wrong topic",
+    },
+    {
+        "id": "coded-bind-jonas-nightjar",
+        "names": ["Jonas"],
+        "context": (
+            "Jonas chased the carrier about the Nightjar Deployment delay at "
+            "Halloway Freight. The supplier offered a partial shipment this "
+            "cycle, and Jonas said the remaining cartons would follow after the "
+            "route check. Delivery for the freight network depends on that "
+            "second shipment."
+        ),
+        "candidates": [
+            {"id": "c-perlmutter-lantern", "name": "Jonas Perlmutter",
+             "text": "Jonas Perlmutter leads the Lantern Programme delivery "
+                     "reviews at Vexholm Dynamics, including the export mapping.",
+             "score": 1.88, "client": "Vexholm Dynamics"},
+            {"id": "c-feldner-nightjar", "name": "Jonas Feldner",
+             "text": "Jonas Feldner owns the Nightjar Deployment carrier "
+                     "follow-up at Halloway Freight, including the shipment dates.",
+             "score": 1.55, "client": "Halloway Freight"},
+        ],
+        "expect_ids": ["c-feldner-nightjar"],
+        "why": "carrier and shipment topic; the higher-scored candidate is Vexholm",
+    },
+    {
+        "id": "coded-bind-two-names",
+        "names": ["Maren", "Felix"],
+        "context": (
+            "Maren confirmed the Lantern Programme template date at Vexholm "
+            "Dynamics, and Felix closed the Archive Renewal carton count at "
+            "Quillfeather Media. Both items were agreed in the same review; "
+            "neither depends on the other."
+        ),
+        "candidates": [
+            {"id": "c-oskol-lantern", "name": "Maren Oskol",
+             "text": "Maren Oskol leads the Lantern Programme delivery at Vexholm "
+                     "Dynamics, including the export mapping and inventory template.",
+             "score": 1.70, "client": "Vexholm Dynamics"},
+            {"id": "c-kossak-timberline", "name": "Maren Kossak",
+             "text": "Maren Kossak leads the Timberline Migration cutover at "
+                     "Vexholm Dynamics, including the rollback window.",
+             "score": 1.66, "client": "Vexholm Dynamics"},
+            {"id": "c-aramovich-archive", "name": "Felix Aramovich",
+             "text": "Felix Aramovich owns the Archive Renewal intake counts at "
+                     "Quillfeather Media, including the carton backlog figures.",
+             "score": 1.72, "client": "Quillfeather Media (QM)"},
+            {"id": "c-corrigan-nightjar", "name": "Felix Corrigan",
+             "text": "Felix Corrigan owns the Nightjar Deployment carrier "
+                     "follow-up at Halloway Freight.",
+             "score": 1.64, "client": "Halloway Freight"},
+        ],
+        "expect_ids": ["c-oskol-lantern", "c-aramovich-archive"],
+        "why": "two extracted names, two independent topic matches",
+    },
+    {
+        "id": "coded-bind-full-name",
+        "names": ["Jonas Perlmutter"],
+        "context": (
+            "Jonas Perlmutter confirmed the room booking and the export "
+            "mapping owner list. No other attendees were named on the item."
+        ),
+        "candidates": [
+            {"id": "c-perlmutter-lantern", "name": "Jonas Perlmutter",
+             "text": "Jonas Perlmutter leads the Lantern Programme delivery "
+                     "reviews at Vexholm Dynamics.",
+             "score": 1.40, "client": "Vexholm Dynamics"},
+            {"id": "c-feldner-nightjar", "name": "Jonas Feldner",
+             "text": "Jonas Feldner owns the Nightjar Deployment carrier "
+                     "follow-up at Halloway Freight.",
+             "score": 1.39, "client": "Halloway Freight"},
+        ],
+        "expect_ids": ["c-perlmutter-lantern"],
+        "why": "the extracted name is already the full name",
+    },
+    {
+        "id": "coded-bind-no-match",
+        "names": ["Priya"],
+        "context": (
+            "Priya summarised the licence model comparison for Ostwick "
+            "Textiles. The comparison covers the annual fee bands and the "
+            "invoice register extract, and no decision was taken in the session."
+        ),
+        "candidates": [
+            {"id": "c-nandakumar-archive", "name": "Priya Nandakumar",
+             "text": "Priya Nandakumar owns the Archive Renewal scanning "
+                     "backlog at Quillfeather Media.",
+             "score": 1.72, "client": "Quillfeather Media (QM)"},
+            {"id": "c-oskol-lantern", "name": "Maren Oskol",
+             "text": "Maren Oskol leads the Lantern Programme delivery at "
+                     "Vexholm Dynamics.",
+             "score": 0.91, "client": "Vexholm Dynamics"},
+        ],
+        "expect_ids": [],
+        "why": "no candidate covers the Ostwick Textiles licence topic",
+    },
+    {
+        "id": "coded-bind-no-candidate",
+        "names": ["Tomasz"],
+        "context": (
+            "Tomasz asked for the rota swap board to be visible at the Fenwick "
+            "office. The request itself was agreed, but the item names nobody "
+            "else."
+        ),
+        "candidates": [
+            {"id": "c-oskol-lantern", "name": "Maren Oskol",
+             "text": "Maren Oskol leads the Lantern Programme delivery at "
+                     "Vexholm Dynamics.",
+             "score": 0.88, "client": "Vexholm Dynamics"},
+            {"id": "c-feldner-nightjar", "name": "Jonas Feldner",
+             "text": "Jonas Feldner owns the Nightjar Deployment carrier "
+                     "follow-up at Halloway Freight.",
+             "score": 0.84, "client": "Halloway Freight"},
+            {"id": "c-aramovich-archive", "name": "Felix Aramovich",
+             "text": "Felix Aramovich owns the Archive Renewal intake counts "
+                     "at Quillfeather Media.",
+             "score": 0.81, "client": "Quillfeather Media (QM)"},
+        ],
+        "expect_ids": [],
+        "why": "the extracted first name has no candidate record at all",
+    },
+    {
+        "id": "coded-bind-low-info",
+        "names": ["Felix"],
+        "context": (
+            "Felix joined the call and took notes on the actions. The item "
+            "does not say which delivery the call covered."
+        ),
+        "candidates": [
+            {"id": "c-aramovich-archive", "name": "Felix Aramovich",
+             "text": "Felix Aramovich owns the Archive Renewal intake counts "
+                     "at Quillfeather Media.",
+             "score": 1.66, "client": "Quillfeather Media (QM)"},
+            {"id": "c-corrigan-nightjar", "name": "Felix Corrigan",
+             "text": "Felix Corrigan owns the Nightjar Deployment carrier "
+                     "follow-up at Halloway Freight.",
+             "score": 1.60, "client": "Halloway Freight"},
+        ],
+        "expect_ids": [],
+        "why": "two same-first-name candidates and no topic evidence either way",
+    },
+    {
+        "id": "coded-bind-same-client-two-projects",
+        "names": ["Maren"],
+        "context": (
+            "Maren confirmed the Timberline Migration cutover window at "
+            "Vexholm Dynamics. The rollback plan depends on the window, and "
+            "the cutover itself follows the export mapping check."
+        ),
+        "candidates": [
+            {"id": "c-oskol-lantern", "name": "Maren Oskol",
+             "text": "Maren Oskol leads the Lantern Programme delivery at "
+                     "Vexholm Dynamics, including the export mapping and "
+                     "inventory template.",
+             "score": 1.85, "client": "Vexholm Dynamics"},
+            {"id": "c-kossak-timberline", "name": "Maren Kossak",
+             "text": "Maren Kossak leads the Timberline Migration cutover at "
+                     "Vexholm Dynamics, including the rollback window.",
+             "score": 1.70, "client": "Vexholm Dynamics"},
+        ],
+        "expect_ids": ["c-kossak-timberline"],
+        "why": "same client for both candidates; the project named in the item decides",
+    },
+    {
+        "id": "coded-bind-priya-archive",
+        "names": ["Priya"],
+        "context": (
+            "Priya closed the Archive Renewal scanning count at Quillfeather "
+            "Media. The backlog covers the cartons still waiting for intake, "
+            "and Priya confirmed the intake capacity for the next cycle."
+        ),
+        "candidates": [
+            {"id": "c-sandek-nightjar", "name": "Priya Sandek",
+             "text": "Priya Sandek covers Nightjar Deployment route reporting "
+                     "at Halloway Freight.",
+             "score": 1.81, "client": "Halloway Freight"},
+            {"id": "c-nandakumar-archive", "name": "Priya Nandakumar",
+             "text": "Priya Nandakumar owns the Archive Renewal scanning "
+                     "backlog at Quillfeather Media, including the intake "
+                     "capacity for each cycle.",
+             "score": 1.58, "client": "Quillfeather Media (QM)"},
+        ],
+        "expect_ids": ["c-nandakumar-archive"],
+        "why": "scanning backlog topic; the higher-scored candidate is route reporting",
+    },
+    {
+        "id": "coded-bind-felix-corrigan",
+        "names": ["Felix"],
+        "context": (
+            "Felix chased the Nightjar Deployment carrier delay at Halloway "
+            "Freight. The partial shipment covers the first route, and Felix "
+            "agreed to confirm the second shipment date."
+        ),
+        "candidates": [
+            {"id": "c-aramovich-archive", "name": "Felix Aramovich",
+             "text": "Felix Aramovich owns the Archive Renewal intake counts "
+                     "at Quillfeather Media.",
+             "score": 1.77, "client": "Quillfeather Media (QM)"},
+            {"id": "c-corrigan-nightjar", "name": "Felix Corrigan",
+             "text": "Felix Corrigan owns the Nightjar Deployment carrier "
+                     "follow-up at Halloway Freight, including the shipment "
+                     "dates for both routes.",
+             "score": 1.52, "client": "Halloway Freight"},
+        ],
+        "expect_ids": ["c-corrigan-nightjar"],
+        "why": "carrier delay topic; the Archive candidate is a same-name distractor",
+    },
+    {
+        "id": "coded-bind-client-only",
+        "names": ["Jonas"],
+        "context": (
+            "Jonas from Halloway Freight joined the delivery review and "
+            "confirmed the carrier figures. The item does not name a project, "
+            "but the figures quoted were the freight route volumes."
+        ),
+        "candidates": [
+            {"id": "c-perlmutter-lantern", "name": "Jonas Perlmutter",
+             "text": "Jonas Perlmutter leads the Lantern Programme delivery "
+                     "reviews at Vexholm Dynamics.",
+             "score": 1.83, "client": "Vexholm Dynamics"},
+            {"id": "c-feldner-nightjar", "name": "Jonas Feldner",
+             "text": "Jonas Feldner owns the Nightjar Deployment carrier "
+                     "follow-up at Halloway Freight, including the route "
+                     "volume figures.",
+             "score": 1.49, "client": "Halloway Freight"},
+        ],
+        "expect_ids": ["c-feldner-nightjar"],
+        "why": "no project named; the client and the freight figures disambiguate",
+    },
+]
+
+
+# Coded search-rewrite corners: filter-only, acronym-only, first-name-only
+# person queries, project-only queries, and a German query with no names.
+CODED_REWRITE_CASES = [
+    ("coded-rewrite-lantern-owner", "People",
+     "who owns the Lantern Programme plan at Vexholm Dynamics", None, None),
+    ("coded-rewrite-maren-oskol", "People", "Maren Oskol", None, None),
+    ("coded-rewrite-timberline-decision", "",
+     "what did we decide about the Timberline Migration cutover",
+     "Vexholm Dynamics", "Timberline Migration"),
+    ("coded-rewrite-archive-backlog", "Notes",
+     "archive renewal scanning backlog at Quillfeather Media", None, None),
+    ("coded-rewrite-nightjar-risks", "",
+     "Nightjar Deployment delivery risks for Halloway Freight", None, None),
+    ("coded-rewrite-ostwick-licence", "People",
+     "who at Ostwick Textiles compared the licence models", None, None),
+    ("coded-rewrite-filter-only", "", "", "Vexholm Dynamics", "Lantern Programme"),
+    ("coded-rewrite-acronym", "", "DMC room capacity export mapping", None, None),
+    ("coded-rewrite-german", "",
+     "Totalkosten der Lagerumschlagsplanung im letzten Quartal", None, None),
+    ("coded-rewrite-first-name-only", "People", "Maren", None, None),
+    ("coded-rewrite-project-only", "", "Timberline Migration", None, None),
+]
+
+
+# Coded merge corners: duplicate records of one event, facts carried by only
+# one record, and one pair whose figures conflict between the records.
+CODED_MERGE_CASES = [
+    {
+        "id": "coded-merge-lantern-kickoff",
+        "records": [
+            ("Lantern Programme kickoff",
+             "Kickoff for the Lantern Programme at Vexholm Dynamics. Maren "
+             "Oskol owns the delivery plan across the twelve delivery teams. "
+             "The inventory template is the first deliverable and is due on "
+             "the 14th. Governance follows with a quarterly attestation after "
+             "the template is accepted."),
+            ("Vexholm Lantern delivery review",
+             "First delivery review for Lantern Programme at Vexholm "
+             "Dynamics. Scope agreed as the export mapping fix and the room "
+             "capacity column. Maren Oskol is the owner. The inventory "
+             "template is due on the 14th; the governance attestation comes "
+             "after that."),
+            ("Lantern Programme notes",
+             "Lantern Programme notes. Workstream one is the export mapping "
+             "for the room capacity column. Workstream two is governance: "
+             "the quarterly attestation. Maren Oskol owns the plan. Next "
+             "deliverable is the inventory template, due on the 14th."),
+        ],
+    },
+    {
+        "id": "coded-merge-nightjar-delay",
+        "records": [
+            ("Nightjar Deployment supplier delay",
+             "The Nightjar Deployment at Halloway Freight is delayed because "
+             "the carrier offered only a partial shipment this cycle. Felix "
+             "Corrigan owns the follow-up and is chasing the second shipment "
+             "date. The remaining cartons follow after the route check."),
+            ("Halloway Nightjar update",
+             "Nightjar Deployment update from Halloway Freight. The carrier "
+             "delay means the first route ships now and the rest waits. "
+             "Felix Corrigan is chasing the carrier for the second shipment "
+             "date. Delivery for the freight network depends on that date."),
+        ],
+    },
+    {
+        "id": "coded-merge-archive-backlog",
+        "records": [
+            ("Archive Renewal scanning backlog",
+             "Archive Renewal scanning at Quillfeather Media has a backlog of "
+             "340 cartons waiting for intake. Priya Nandakumar owns the "
+             "backlog. Intake capacity is the constraint for the next cycle, "
+             "and the scanner lanes are the bottleneck."),
+            ("Quillfeather Media archive update",
+             "Archive Renewal update from Quillfeather Media. The scanning "
+             "backlog stands at 340 cartons. Priya Nandakumar confirmed the "
+             "count. Two intake lanes are running, and the remaining cartons "
+             "wait for intake capacity in the next cycle."),
+            ("Archive Renewal intake notes",
+             "Intake notes for Archive Renewal. 340 cartons are waiting to be "
+             "scanned at Quillfeather Media. Priya Nandakumar owns the queue. "
+             "The two intake lanes set the pace, and the backlog clears only "
+             "when intake capacity rises."),
+        ],
+    },
+    {
+        "id": "coded-merge-timberline-decision",
+        "records": [
+            ("Timberline Migration cutover decision",
+             "Decision taken for the Timberline Migration at Vexholm "
+             "Dynamics: the cutover proceeds inside the agreed window. Jonas "
+             "Perlmutter owns the cutover. The rollback plan depends on the "
+             "window staying open, and the export mapping check must pass "
+             "first."),
+            ("Vexholm Timberline cutover notes",
+             "Timberline Migration cutover notes. The cutover goes ahead in "
+             "the agreed window at Vexholm Dynamics, conditional on the "
+             "export mapping check passing. Jonas Perlmutter owns it. The "
+             "rollback window is the caveat recorded by the team."),
+        ],
+    },
+    {
+        "id": "coded-merge-ostwick-licence",
+        "records": [
+            ("Ostwick Textiles licence comparison",
+             "Licence model comparison for Ostwick Textiles. Three annual fee "
+             "bands were compared against the invoice register extract. No "
+             "decision was taken; the comparison was summarised for the next "
+             "cycle."),
+            ("Ostwick licence models summary",
+             "Summary of the licence models at Ostwick Textiles. The three "
+             "fee bands were checked against the invoice register. A decision "
+             "is deferred to the next cycle, and the extract remains the "
+             "reference for the figures."),
+        ],
+    },
+    {
+        "id": "coded-merge-export-mapping",
+        "records": [
+            ("Room capacity export mapping fix",
+             "The Daymark calendar export mapping now merges two sources "
+             "before any room can be trusted as bookable. The capacity column "
+             "merged late, which held up the training slots. The fix is a "
+             "source merge, not a calendar change."),
+            ("Daymark export mapping notes",
+             "Export mapping notes for the Daymark calendar. Two sources "
+             "merge into the room capacity export. Training slots go live "
+             "once the check passes on the pilot data, and the late capacity "
+             "column is the piece that had to be fixed."),
+        ],
+    },
+    {
+        "id": "coded-merge-rota-visibility",
+        "records": [
+            ("Rota swap board visibility",
+             "Request agreed that the rota swap board should be visible at "
+             "the Fenwick office. The board itself lives next to the invoice "
+             "register in the shared drive. Visibility is the whole request; "
+             "no rota rules change."),
+            ("Fenwick office rota notes",
+             "Rota notes from the Fenwick office. The swap board is to be "
+             "visible there. The board lives in the shared drive next to the "
+             "invoice register. The agreement covers visibility only, not "
+             "any change to swap rules."),
+        ],
+    },
+    {
+        "id": "coded-merge-conflict",
+        "records": [
+            ("Lantern Programme planning figures",
+             "Lantern Programme planning at Vexholm Dynamics covers twelve "
+             "delivery teams. Maren Oskol owns the plan, and the inventory "
+             "template is due on the 14th. The export mapping fix is the "
+             "first workstream."),
+            ("Lantern Programme plan as recounted",
+             "Recount of the Lantern Programme plan. Fifteen delivery teams "
+             "are included at Vexholm Dynamics. The inventory template is "
+             "due on the 18th in this recount. Maren Oskol remains the "
+             "owner of the delivery plan."),
+        ],
+    },
+]
+
+
+# Coded live corners: substantive segments with smalltalk traps, a
+# smalltalk-only tail (the note must not absorb it), garbled ASR names,
+# first-name-only segment references, and an in-flight correction.
+CODED_LIVE_CASES = [
+    {
+        "id": "coded-live-lantern",
+        "note": ("# Lantern Programme delivery review\n\n## Current state\n\n"
+                 "The inventory template is due on the 14th. Maren Oskol owns "
+                 "the workstream.\n"),
+        "segments": [
+            "so the template is still due on the fourteenth",
+            "Maren said the twelve delivery teams have the export mapping nearly done",
+            "the room capacity column was the late piece and it is in now",
+            "yeah and I was on holiday last week which was lovely",
+            "the football at the weekend was terrible by the way",
+            "governance attestation follows after the template is accepted",
+        ],
+        "smalltalk": ["holiday", "football"],
+    },
+    {
+        "id": "coded-live-nightjar",
+        "note": ("# Nightjar Deployment delay\n\n## Current state\n\n"
+                 "The carrier offered a partial shipment. Felix Corrigan owns "
+                 "the follow-up on the second shipment date.\n"),
+        "segments": [
+            "the first route ships now and the rest waits for the route check",
+            "Felix is chasing the carrier for the second shipment date",
+            "my garden flooded after the rain last night",
+            "we had a barbecue at the weekend and the rain ruined it",
+            "the freight network delivery depends on that second date",
+        ],
+        "smalltalk": ["garden", "barbecue"],
+    },
+    {
+        "id": "coded-live-smalltalk-only",
+        "note": ("# Archive Renewal scanning backlog\n\n## Current state\n\n"
+                 "340 cartons wait for intake. Priya Nandakumar owns the queue.\n"),
+        "segments": [
+            "the weather this week has been grim",
+            "yeah my holiday flights got moved again",
+            "did you see the football last night",
+            "anyway as I said the weather is grim",
+        ],
+        "smalltalk": ["weather", "holiday", "football"],
+    },
+    {
+        "id": "coded-live-garbled",
+        "note": ("# Lantern Programme — Vexholm Dynamics\n\n## Current state\n\n"
+                 "Maren Oskol owns the delivery plan. The template is due on "
+                 "the 14th.\n"),
+        "segments": [
+            "the vex home dynamics lantern program review moved to the fourteenth",
+            "marin said the export mapping is nearly done",
+            "the room capacity column came in late but it is in now",
+            "i was on holiday while that landed",
+        ],
+        "smalltalk": ["holiday"],
+    },
+    {
+        "id": "coded-live-first-names",
+        "note": ("# Lantern Programme delivery review\n\n## Current state\n\n"
+                 "Maren Oskol owns the workstream. Jonas Perlmutter covers "
+                 "the export mapping.\n"),
+        "segments": [
+            "Maren confirmed the template date still holds",
+            "Jonas promised the export mapping owner list by the next review",
+            "the governance piece comes after that",
+            "the weekend football was awful by the way",
+        ],
+        "smalltalk": ["football"],
+    },
+    {
+        "id": "coded-live-correction",
+        "note": ("# Lantern Programme plan\n\n## Current state\n\n"
+                 "The delivery plan covers the Vexholm Dynamics teams. "
+                 "Maren Oskol is the owner.\n"),
+        "segments": [
+            "the plan covers twelve delivery teams",
+            "sorry fourteen delivery teams once the pilot teams are counted",
+            "the template date is the fourteenth and that has not moved",
+            "there is a risk the attestation slips if the template slips",
+            "it was raining all weekend by the way",
+        ],
+        "smalltalk": ["raining"],
+    },
+]
+
+
 REWRITE_CASES = [
     ("People", "who at Deutsche Bank works on the AI adoption programme", None, None),
     ("People", "Thomas Kraikauer", None, None),
@@ -1611,12 +2119,30 @@ def build_cases(prompts: dict, long_people: bool = True) -> dict:
              "expect": {"ids": PEOPLE_BIND["expect_ids"],
                         "why": "John Lochas runs the AI adoption workstream; Porter is "
                                "markets risk, Meyer is SAP procurement"}},
+        ] + [
+            {"id": case["id"], "system": prompts["people_bind"],
+             "prompt": (f"EXTRACTED NAMES: {json.dumps(case['names'], ensure_ascii=True)}\n"
+                        f"DIARY CONTEXT: {case['context']}\n"
+                        f"CANDIDATES: {json.dumps(case['candidates'], ensure_ascii=True)}"),
+             "num_predict": 300,
+             "expect": {"ids": case["expect_ids"], "why": case["why"]},
+             "candidates": case["candidates"]}
+            for case in CODED_PEOPLE_BIND
         ],
         "search_rewrite": [
             {"id": f"rewrite-{i}", "system": prompts["search_rewrite"],
              "prompt": (f"QUERY: {query}\nFILTERS: {filters or 'none'}"),
              "num_predict": 200, "expect": {"query": query}}
             for i, (category, query, client, context) in enumerate(REWRITE_CASES)
+            for filters in [", ".join(v for v in (
+                f"category={category}" if category else "",
+                f"client={client}" if client else "",
+                f"context={context}" if context else "") if v)]
+        ] + [
+            {"id": case_id, "system": prompts["search_rewrite"],
+             "prompt": (f"QUERY: {query}\nFILTERS: {filters or 'none'}"),
+             "num_predict": 200, "expect": {"query": query}}
+            for case_id, category, query, client, context in CODED_REWRITE_CASES
             for filters in [", ".join(v for v in (
                 f"category={category}" if category else "",
                 f"client={client}" if client else "",
@@ -1628,6 +2154,12 @@ def build_cases(prompts: dict, long_people: bool = True) -> dict:
                  f"[{i + 1}] {title}\n{text}" for i, (title, text) in enumerate(case["records"])),
              "num_predict": 1200, "expect": {"records": case["records"]}}
             for case in MERGE_CASES
+        ] + [
+            {"id": case["id"], "system": MERGE_SYSTEM,
+             "prompt": "SOURCE RECORDS:\n" + "\n\n".join(
+                 f"[{i + 1}] {title}\n{text}" for i, (title, text) in enumerate(case["records"])),
+             "num_predict": 1200, "expect": {"records": case["records"]}}
+            for case in CODED_MERGE_CASES
         ],
         "live": [
             {"id": "db-ai-adoption", "system": LIVE_SYSTEM,
@@ -1637,6 +2169,15 @@ def build_cases(prompts: dict, long_people: bool = True) -> dict:
                                   for i, s in enumerate(LIVE_CASE["segments"]))),
              "num_predict": 800,
              "expect": {"smalltalk": ["Portugal", "football", "holiday"]}},
+        ] + [
+            {"id": case["id"], "system": LIVE_SYSTEM,
+             "prompt": (f"EXISTING NOTE:\n{case['note']}\n\n"
+                        f"UNCUNSUMED SEGMENTS:\n" +
+                        "\n".join(f"[{i * 4:02d}s] Speaker {(i % 2) + 1}: {s}"
+                                  for i, s in enumerate(case["segments"]))),
+             "num_predict": 800,
+             "expect": {"smalltalk": case["smalltalk"]}}
+            for case in CODED_LIVE_CASES
         ],
     }
 
@@ -1738,7 +2279,7 @@ def score(role: str, case: dict, answer: str) -> dict:
             return out
         out["json"] = "ok"
         want = expect.get("ids", [])
-        known = {c["id"] for c in PEOPLE_BIND["candidates"]}
+        known = {c["id"] for c in (case.get("candidates") or PEOPLE_BIND["candidates"])}
         selected = data.get("matches")
         if not isinstance(selected, list):
             out["json"] = "matches is not a list"

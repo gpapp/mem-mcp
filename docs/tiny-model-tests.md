@@ -75,16 +75,30 @@ matter are kept below, and the history remains in `task_history.md` and git.
 ## Current run status
 
 The full rerun (all 18 pulled chat models × vendor/`--fixed` ×
-scope/keywords/people) was **stopped before completion on 2026-12-15 by
-instruction**, after 8 models had finished both conditions on the previous
-labelled sample (`Organisation A`, `Person Alpha`, …). Those partial
-results were discarded rather than recorded: the sample was then renamed
-to the unique invented names above, so partial numbers for the old labels
-describe a sample that no longer exists. Partial raw files remain under
-`/tmp/opencode/bench_big/` (unpublished). Relaunching the rerun on the
-renamed sample is pending instruction; when it runs, results go in a
-single table here (scope client/context/related, keyword invented share,
-people recall/hallucinated, vendor → fixed), updated in place.
+scope/keywords/people) was **stopped twice before completion on
+2026-12-15 by instruction**. First after 8 models on the previous
+labelled sample (`Organisation A`, `Person Alpha`, …); those partials
+were discarded when the sample was renamed to the unique invented
+names above. The relaunched run on the renamed sample was stopped
+again at the Ministral-fixed boundary (12 of 18 models finished both
+conditions, scope/keywords/people only), and those partials were
+discarded too: the harness was then extended to **all seven roles**
+with realistic corner cases — people_bind 12 (incl. no-match and
+low-information abstention cases), search_rewrite 15 (incl.
+filter-only, acronym and first-name-only queries), merge 10 (incl. a
+conflicting-records case), live 7 (incl. a smalltalk-only case that
+must leave the note unchanged and a garbled-ASR case). The sample now
+carries renamed coded + legacy: scope 16, keywords 15, people 15,
+people_bind 12, search_rewrite 15, merge 10, live 7 = 90 cases per
+model-condition. A full rerun on this harness (18 models × vendor/
+`--fixed` × all roles, think off) follows; results go in a single
+table here (scope client/context/related, keyword invented share,
+people recall/hallucinated, bind correct, rewrite echoes, merge
+retention, live smalltalk leaks, vendor → fixed), updated in place.
+Preliminary analysis of the discarded partials (chat record only, no
+numbers kept) suggested no incumbent switch was justified: after the
+`context_named_in_text` guard, the context gap to the best
+challengers was ~1 case in 16.
 
 Findings that remain valid independent of the stopped run are kept under
 "Still open / cautions" below.
