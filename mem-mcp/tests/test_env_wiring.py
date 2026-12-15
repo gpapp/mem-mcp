@@ -191,8 +191,8 @@ class ModelRoleRoutingTests(unittest.TestCase):
         with 0 invented terms against nemotron's 79.7% with 5, and people-name
         F1 0.938 against 0.920, at 2.3-4.2x the speed.
         """
-        for module, label in (("diary_manager.py", "diary extractors"),
-                              ("fact_manager.py", "search rewrite")):
+        for module, label in (("src/mem_mcp/domain/diary_manager.py", "diary extractors"),
+                              ("src/mem_mcp/domain/fact_manager.py", "search rewrite")):
             calls = self._call_sites(module, "EXTRACT_MODEL")
             self.assertTrue(calls, msg=f"{label}: no get_llm_response calls found")
             self.assertTrue(
@@ -211,7 +211,7 @@ class ModelRoleRoutingTests(unittest.TestCase):
         evaluated prefix — so the pin is: every `system=_EXTRACT_PREAMBLE` call
         passes model=EXTRACT_MODEL, and there are exactly two of them.
         """
-        calls = [c for c in self._call_sites("diary_manager.py", "_EXTRACT_PREAMBLE")
+        calls = [c for c in self._call_sites("src/mem_mcp/domain/diary_manager.py", "_EXTRACT_PREAMBLE")
                  if "system=_EXTRACT_PREAMBLE" in c]
         self.assertTrue(calls, msg="no call passes _EXTRACT_PREAMBLE")
         self.assertEqual(
@@ -232,7 +232,7 @@ class ModelRoleRoutingTests(unittest.TestCase):
         merging is the recoverable one, so this role does not get the faster
         model just because it is faster.
         """
-        calls = self._call_sites("mcp_tools.py", "SCOPE_MODEL")
+        calls = self._call_sites("src/mem_mcp/api/mcp_tools.py", "SCOPE_MODEL")
         self.assertTrue(
             any("model=mem.SCOPE_MODEL" in c for c in calls),
             msg=("the merge-review call does not pass a judgement model; "
@@ -244,7 +244,7 @@ class ModelRoleRoutingTests(unittest.TestCase):
         If this read `EXTRACT_MODEL = LLM_QUERY_MODEL` with no env override,
         every call-site test above would still pass while the split did nothing.
         """
-        with open(os.path.join(_HERE, "common.py"), encoding="utf-8") as handle:
+        with open(os.path.join(_HERE, "src/mem_mcp/core/common.py"), encoding="utf-8") as handle:
             common = handle.read()
         self.assertTrue('os.getenv("MEM_EXTRACT_MODEL")' in common,
                         msg="MEM_EXTRACT_MODEL is not read from the environment")
@@ -317,9 +317,9 @@ class EnvWiringTests(unittest.TestCase):
         (`BASE_URL` is that case: it defaults to "", meaning "no path prefix".)
         """
         unsafe = set()
-        for module in ("common.py", "chunking.py", "diary_manager.py",
-                       "fact_manager.py", "migrate_client_context.py",
-                       "client_manager.py"):
+        for module in ("src/mem_mcp/core/common.py", "src/mem_mcp/core/chunking.py", "src/mem_mcp/domain/diary_manager.py",
+                       "src/mem_mcp/domain/fact_manager.py", "src/mem_mcp/domain/migrate_client_context.py",
+                       "src/mem_mcp/domain/client_manager.py"):
             path = os.path.join(_HERE, module)
             with open(path, "r", encoding="utf-8") as handle:
                 source = handle.read()

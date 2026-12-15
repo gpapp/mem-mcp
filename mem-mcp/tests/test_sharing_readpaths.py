@@ -44,9 +44,9 @@ import builtins
 import sharing
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FACT_MANAGER = os.path.join(HERE, "fact_manager.py")
-DIARY_MANAGER = os.path.join(HERE, "diary_manager.py")
-CLIENT_MANAGER = os.path.join(HERE, "client_manager.py")
+FACT_MANAGER = os.path.join(HERE, "src/mem_mcp/domain/fact_manager.py")
+DIARY_MANAGER = os.path.join(HERE, "src/mem_mcp/domain/diary_manager.py")
+CLIENT_MANAGER = os.path.join(HERE, "src/mem_mcp/domain/client_manager.py")
 
 TRUTHY = {"1", "true", "yes", "on"}
 
@@ -914,7 +914,7 @@ class SharedClientListTests(ReadPathStoreCase):
 
     def _entries(self, owners, *, client_rows=None, context_rows=None,
                  parent_rows=None):
-        source = _source(os.path.join(HERE, "client_manager.py"))
+        source = _source(os.path.join(HERE, "src/mem_mcp/domain/client_manager.py"))
         fn = _lift(source, "_shared_client_entries",
                    _shared_stamp=lambda owner, perm: {"shared": True,
                                                       "owner": owner,
@@ -1107,7 +1107,7 @@ class ScopeItemsAccessTests(ReadPathStoreCase):
         self.grant("alice", "bob", "context", "x1", "read")
 
     def _fn(self):
-        source = _source(os.path.join(HERE, "client_manager.py"))
+        source = _source(os.path.join(HERE, "src/mem_mcp/domain/client_manager.py"))
         return _lift(source, "_scope_items",
                      get_neo4j=lambda: self._driver,
                      sharing=sharing,

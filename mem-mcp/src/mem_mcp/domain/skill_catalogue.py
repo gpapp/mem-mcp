@@ -30,7 +30,7 @@ def default_skills_dir() -> str:
     Resolved from this file's own location, so a call site never builds the
     path itself and the two call sites cannot drift.
     """
-    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "skills")
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "skills")
 
 
 def parse_front_matter(text: str) -> dict:

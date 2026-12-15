@@ -1316,7 +1316,7 @@ Every diary save/update triggers automatic keyword extraction via the query LLM 
 
 - Keywords are extracted **per window over the whole entry** and the union is capped at `KEYWORD_LIMIT` (20, `MEM_KEYWORD_LIMIT`), stored in both Qdrant payload and Neo4j node
 - Keywords boost vector search relevance in `diary_search_entries`
-- Backfill existing entries: `python mem-mcp/reindex_diary_keywords.py -u <user_id>`
+- Backfill existing entries: `python mem-mcp/scripts/reindex_diary_keywords.py -u <user_id>`
 - CLI options: `-f/--force` (re-extract even if keywords exist), `-d/--dry-run`, `-c/--concurrency` (default 3)
 
 **The save path runs both extraction passes interleaved, per window.**

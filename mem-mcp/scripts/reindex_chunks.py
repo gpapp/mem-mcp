@@ -32,6 +32,8 @@ import asyncio
 import os
 import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+for _sub in ("core", "domain", "api"):
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src", "mem_mcp", _sub))
 import time
 from pathlib import Path
 

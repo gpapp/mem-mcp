@@ -4,15 +4,15 @@ Moved verbatim from AGENTS.md. The hard rules stay in AGENTS.md; the full accoun
 
 ## Moving a Vault Between Users
 
-`mem-mcp/migrate_vault_user.py` hands everything belonging to one vault user to
+`mem-mcp/scripts/migrate_vault_user.py` hands everything belonging to one vault user to
 another. Both usernames are arguments, so neither is ever written into the
 repository, and the run **is a dry run unless `--apply` is passed** — the
 opposite of `reindex_chunks.py`, because this moves the only copy of somebody's
 data and there is no undo.
 
 ```bash
-python mem-mcp/migrate_vault_user.py --from OLD_USER --to NEW_USER            # report only
-python mem-mcp/migrate_vault_user.py --from OLD_USER --to NEW_USER --apply
+python mem-mcp/scripts/migrate_vault_user.py --from OLD_USER --to NEW_USER            # report only
+python mem-mcp/scripts/migrate_vault_user.py --from OLD_USER --to NEW_USER --apply
 ```
 
 **Take a savepoint first** (Service → Backup, or `POST /api/backup/run`). The two

@@ -32,8 +32,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from chunking import normalize_text
 from matching_utils import parse_people_name_array, plan_search_scope, text_windows
 
-MCP_TOOLS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "mcp_tools.py")
-DIARY_MANAGER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "diary_manager.py")
+MCP_TOOLS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/mem_mcp/api/mcp_tools.py")
+DIARY_MANAGER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/mem_mcp/domain/diary_manager.py")
 
 
 def _segment(name):
@@ -966,7 +966,7 @@ class ReclassifyIsScopeOnlyTests(unittest.TestCase):
     """
 
     MODULE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                          "migrate_client_context.py")
+                          "src/mem_mcp/domain/migrate_client_context.py")
 
     def _lift(self, **overrides):
         with open(self.MODULE, "r", encoding="utf-8") as handle:
@@ -1906,7 +1906,7 @@ def _lift_scope_resolver(**stubs):
     version would keep passing after the shipping function was broken, which is
     the whole reason for lifting rather than transcribing.
     """
-    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "client_manager.py")
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/mem_mcp/domain/client_manager.py")
     with open(path, "r", encoding="utf-8") as handle:
         source = handle.read()
     tree = ast.parse(source)
@@ -2093,7 +2093,7 @@ class WriteScopeResolutionTests(unittest.TestCase):
         # The property that matters is not "the happy path works" but "there is
         # no path at all to a new node". Asserted on the lifted source, because
         # a call to db_create_client would be invisible in the return value.
-        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "client_manager.py")
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/mem_mcp/domain/client_manager.py")
         with open(path, "r", encoding="utf-8") as handle:
             source = handle.read()
         tree = ast.parse(source)

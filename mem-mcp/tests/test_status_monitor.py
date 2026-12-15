@@ -86,6 +86,7 @@ class ImportDisciplineTests(unittest.TestCase):
             "        return None\n"
             "sys.meta_path.insert(0, Block())\n"
             f"sys.path.insert(0, {HERE!r})\n"
+            f"sys.path.insert(0, {os.path.join(HERE, 'src', 'mem_mcp', 'core')!r})\n"
             "import status_monitor\n"
             "snap = status_monitor.build_status(version={'version': '0.34.4'})\n"
             "assert snap['ok'], snap\n"
@@ -584,7 +585,7 @@ class UnloadEndpointTests(unittest.TestCase):
         module-level function the lifted body calls by name -- stubbing it away
         wholesale would skip the very branch (no snapshot yet) worth seeing.
         """
-        with open(os.path.join(HERE, "gui.py"), encoding="utf-8") as handle:
+        with open(os.path.join(HERE, "src/mem_mcp/api/gui.py"), encoding="utf-8") as handle:
             source = handle.read()
         tree = ast.parse(source)
         func = next(
@@ -630,7 +631,7 @@ class UnloadEndpointTests(unittest.TestCase):
             "_service_unavailable": lambda exc: self._HTTPException(503, str(exc)),
         }
         func.decorator_list = []
-        exec(compile(ast.Module(body=[func], type_ignores=[]), "gui.py", "exec"), namespace)
+        exec(compile(ast.Module(body=[func], type_ignores=[]), "src/mem_mcp/api/gui.py", "exec"), namespace)
         sm.reset()
         return namespace["api_unload_model"], unloaded
 
@@ -726,7 +727,7 @@ class StatusEndpointTests(unittest.TestCase):
     """
 
     def _runner(self):
-        with open(os.path.join(HERE, "gui.py"), encoding="utf-8") as handle:
+        with open(os.path.join(HERE, "src/mem_mcp/api/gui.py"), encoding="utf-8") as handle:
             source = handle.read()
         tree = ast.parse(source)
         wanted = {"_status_snapshot", "api_status"}
@@ -746,7 +747,7 @@ class StatusEndpointTests(unittest.TestCase):
         }
         for func in funcs:
             func.decorator_list = []
-        exec(compile(ast.Module(body=funcs, type_ignores=[]), "gui.py", "exec"), namespace)
+        exec(compile(ast.Module(body=funcs, type_ignores=[]), "src/mem_mcp/api/gui.py", "exec"), namespace)
         sm.reset()
         return namespace["_status_snapshot"], namespace["api_status"], probes
 
@@ -798,7 +799,7 @@ class StatusProbeTests(unittest.TestCase):
 
     def _runner(self, responses, raise_on=(), gpu_expected=True):
         """Lift both functions; `responses` maps endpoint -> _Response/Exception."""
-        with open(os.path.join(HERE, "common.py"), encoding="utf-8") as handle:
+        with open(os.path.join(HERE, "src/mem_mcp/core/common.py"), encoding="utf-8") as handle:
             source = handle.read()
         tree = ast.parse(source)
         wanted = {"fetch_ollama_status", "unload_ollama_model"}
@@ -849,7 +850,7 @@ class StatusProbeTests(unittest.TestCase):
             "GPU_EXPECTED": gpu_expected,
             "_ollama_detail": lambda resp: resp.text or "no detail",
         }
-        exec(compile(ast.Module(body=funcs, type_ignores=[]), "common.py", "exec"), namespace)
+        exec(compile(ast.Module(body=funcs, type_ignores=[]), "src/mem_mcp/core/common.py", "exec"), namespace)
         return namespace["fetch_ollama_status"], namespace["unload_ollama_model"], posted, logs
 
     def _healthy(self):
@@ -963,7 +964,7 @@ class RouteWiringTests(unittest.TestCase):
     """
 
     def setUp(self):
-        with open(os.path.join(HERE, "gui.py"), encoding="utf-8") as handle:
+        with open(os.path.join(HERE, "src/mem_mcp/api/gui.py"), encoding="utf-8") as handle:
             self.gui = handle.read()
         with open(os.path.join(HERE, "server.py"), encoding="utf-8") as handle:
             self.server = handle.read()

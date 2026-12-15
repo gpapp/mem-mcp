@@ -86,6 +86,10 @@ from qdrant_client.models import (
 PATCH_KEYS = ("clientId", "contextId")
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+for _pkgdir in (Path(__file__).resolve().parent.parent / "src").iterdir():
+    for _subp in _pkgdir.iterdir():
+        if _subp.is_dir():
+            sys.path.insert(0, str(_subp))
 
 from common import COLLECTION_NAME, DIARY_COLLECTION
 

@@ -117,11 +117,11 @@ def _load_manager(script=None, scope=None, decisions=None, driver=True):
         sys.modules[name] = module
 
     namespace = {"__name__": "timeline_manager_under_test"}
-    path = os.path.join(HERE, "timeline_manager.py")
+    path = os.path.join(HERE, "src/mem_mcp/domain/timeline_manager.py")
     with io.open(path, encoding="utf-8") as handle:
         source = handle.read()
     try:
-        exec(compile(source, "timeline_manager.py", "exec"), namespace)
+        exec(compile(source, "src/mem_mcp/domain/timeline_manager.py", "exec"), namespace)
     finally:
         for name, previous in saved.items():
             if previous is None:

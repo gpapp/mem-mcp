@@ -7,6 +7,10 @@ import os
 import sys
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-for _p in (_HERE, os.path.dirname(_HERE), os.path.join(os.path.dirname(_HERE), "scripts")):
+_ROOT = os.path.dirname(_HERE)
+for _p in (_HERE, _ROOT, os.path.join(_ROOT, "scripts"),
+           os.path.join(_ROOT, "src", "mem_mcp", "core"),
+           os.path.join(_ROOT, "src", "mem_mcp", "domain"),
+           os.path.join(_ROOT, "src", "mem_mcp", "api")):
     if _p not in sys.path:
         sys.path.insert(0, _p)

@@ -28,8 +28,8 @@ import os
 import re
 import unittest
 
-COMMON_PY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "common.py")
-GUI_PY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "gui.py")
+COMMON_PY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/mem_mcp/core/common.py")
+GUI_PY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/mem_mcp/api/gui.py")
 
 _FUNCTION = "get_llm_response"
 _HELPERS = ("_llm_excerpt", "_ollama_timing", "_ollama_failure_hint")
@@ -1063,7 +1063,7 @@ class McpToolLogLevelTests(unittest.TestCase):
     def _ns(self):
         import logging as _logging
         path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                            "mcp_logging.py")
+                            "src/mem_mcp/core/mcp_logging.py")
         with open(path, encoding="utf-8") as fh:
             source = fh.read()
         tree = ast.parse(source)

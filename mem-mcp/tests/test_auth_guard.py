@@ -80,7 +80,7 @@ class HeaderPrecedenceTests(unittest.TestCase):
         }
         # staticmethod, or `self.extract` binds it as a method and every call
         # arrives with an extra `self`.
-        cls.extract = staticmethod(_lift("common.py", "extract_user_from_headers", namespace))
+        cls.extract = staticmethod(_lift("src/mem_mcp/core/common.py", "extract_user_from_headers", namespace))
 
     @staticmethod
     def basic(user, password="secret"):
@@ -217,8 +217,8 @@ class GuardCase(unittest.TestCase):
         # here would mean these tests said nothing about which credentials the
         # guard accepts, which is the only thing they exist to pin.
         cls.ladder_fn = staticmethod(
-            _lift("gui.py", "resolve_bearer_token", namespace))
-        cls.Guard = _lift("gui.py", "McpAuthGuard", namespace)
+            _lift("src/mem_mcp/api/gui.py", "resolve_bearer_token", namespace))
+        cls.Guard = _lift("src/mem_mcp/api/gui.py", "McpAuthGuard", namespace)
         # Still needed, to build the header a refusal test has to send. Nothing
         # in the guard verifies it any more, and that is the point.
         cls.basic = staticmethod(lambda user, pw: base64.b64encode(
@@ -441,7 +441,7 @@ class BearerLadderTests(unittest.TestCase):
         cls.state, ns = _build_bearer_ladder(cls.KEYS)
         # staticmethod, or `self.ladder(token)` binds it and the call arrives
         # with an extra self -- the same trap as HeaderPrecedenceTests.extract.
-        cls.ladder = staticmethod(_lift("gui.py", "resolve_bearer_token", dict(ns)))
+        cls.ladder = staticmethod(_lift("src/mem_mcp/api/gui.py", "resolve_bearer_token", dict(ns)))
 
     def _resolve(self, token):
         return self.ladder(token)
@@ -517,7 +517,7 @@ class BearerCallSiteTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.gui = _read("gui.py")
+        cls.gui = _read("src/mem_mcp/api/gui.py")
 
     def _function(self, name):
         tree = ast.parse(self.gui)
@@ -579,7 +579,7 @@ class WiringTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.server = _read("server.py")
-        cls.gui = _read("gui.py")
+        cls.gui = _read("src/mem_mcp/api/gui.py")
         cls.nginx = _read("..", "nginx_snippet.conf")
         cls.dashboard = _read("templates", "dashboard.html")
 
@@ -632,7 +632,7 @@ class WiringTests(unittest.TestCase):
     def test_login_clears_the_session_before_writing_the_user(self):
         # clear() first is what makes the middleware mint a *new* id rather
         # than upgrading the one the browser already had.
-        body = _function_source("gui.py", "api_login")
+        body = _function_source("src/mem_mcp/api/gui.py", "api_login")
         self.assertLess(body.index("session.clear()"), body.index('session["user"]'))
 
     def test_no_page_can_still_print_a_password(self):
@@ -1025,7 +1025,7 @@ class AdminGuardTests(unittest.TestCase):
             "mem": types.SimpleNamespace(is_admin_user=lambda u: bool(admin_user) and u == admin_user),
             "_require_user": lambda request: request.session.get("user"),
         }
-        return _lift("gui.py", "_require_admin", namespace)
+        return _lift("src/mem_mcp/api/gui.py", "_require_admin", namespace)
 
     def test_a_non_admin_is_refused_with_a_reason(self):
         guard = self._guard("root")
@@ -1053,7 +1053,7 @@ class AdminGuardTests(unittest.TestCase):
         whole feature, and a handler that quietly reverts to _require_user
         would leave the tab visible to every account with no error anywhere.
         """
-        with open(os.path.join(HERE, "gui.py"), encoding="utf-8") as handle:
+        with open(os.path.join(HERE, "src/mem_mcp/api/gui.py"), encoding="utf-8") as handle:
             source = handle.read()
         tree = ast.parse(source)
         for node in ast.walk(tree):
@@ -1116,7 +1116,7 @@ class UserTableTests(unittest.TestCase):
             "list_htpasswd_users": lambda: list(htpasswd),
             "seen": seen,
         }
-        _lift("gui.py", "_user_table", namespace)
+        _lift("src/mem_mcp/api/gui.py", "_user_table", namespace)
         seen.append(namespace["_user_table"]())
         return seen[-1]
 
@@ -1263,7 +1263,7 @@ class AdminUserEndpointTests(unittest.TestCase):
             "delete_sessions_for_user": _store("sessions"),
             "revoke_all_psks": _store("psks"),
         }
-        fn = _lift_undecorated("gui.py", handler, namespace)
+        fn = _lift_undecorated("src/mem_mcp/api/gui.py", handler, namespace)
 
         def run(**kwargs):
             # The handlers are `async def`, so an un-awaited coroutine would
@@ -1423,7 +1423,7 @@ class ApiAuthTests(unittest.TestCase):
         # and the failure reads as "resolve_bearer_token is not defined" rather
         # than as the harness mistake it is.
         cls.ladder_fn = staticmethod(
-            _lift("gui.py", "resolve_bearer_token", namespace))
+            _lift("src/mem_mcp/api/gui.py", "resolve_bearer_token", namespace))
         cls.verifications = []
         cls.registered_checks = []
         ns = dict(namespace)
@@ -1431,7 +1431,7 @@ class ApiAuthTests(unittest.TestCase):
         # The prefix helper the gate compares prefixes with. Lifted into the
         # same namespace rather than stubbed: a stub here would decide the
         # answer, and the root_path deployment is the case it exists for.
-        _lift("gui.py", "_request_path", ns)
+        _lift("src/mem_mcp/api/gui.py", "_request_path", ns)
         # _check_session_auth now calls _verify_account (gui.py), the two-store
         # check that consults the registered-account table before falling back to
         # htpasswd. The stub has to mirror that order rather than just call
@@ -1447,14 +1447,14 @@ class ApiAuthTests(unittest.TestCase):
         ns["_verify_account"] = lambda u, p: (
             (u, "") if ApiAuthTests._registered(u, p) else
             ((u, "") if ApiAuthTests._verify(u, p) else (None, "")))
-        cls.check = staticmethod(_lift("gui.py", "_check_session_auth", ns))
+        cls.check = staticmethod(_lift("src/mem_mcp/api/gui.py", "_check_session_auth", ns))
         # staticmethod, or `self.user` binds it and every call arrives with
         # an extra self -- the same trap as HeaderPrecedenceTests.extract.
-        cls.user = staticmethod(_lift("gui.py", "_user", ns))
+        cls.user = staticmethod(_lift("src/mem_mcp/api/gui.py", "_user", ns))
         ns2 = dict(ns)
         ns2["_check_session_auth"] = cls.check
         cls.auth_guard = staticmethod(
-            _lift_undecorated("gui.py", "auth_guard", ns2))
+            _lift_undecorated("src/mem_mcp/api/gui.py", "auth_guard", ns2))
 
     @classmethod
     def _registered(cls, username, password):
@@ -1634,7 +1634,7 @@ class ApiAuthTests(unittest.TestCase):
         # satisfy or break the assertion. A substring search over the function
         # source would match that comment and report green on the bug it was
         # written to catch.
-        node = _module_node("gui.py", "auth_guard")
+        node = _module_node("src/mem_mcp/api/gui.py", "auth_guard")
         literals = {
             child.value for child in ast.walk(node)
             if isinstance(child, ast.Constant)
@@ -1667,7 +1667,7 @@ class ApiAuthTests(unittest.TestCase):
         comment directly above that allow-list names `/api/events` on purpose,
         and a substring search would read it as an allow-list entry.
         """
-        node = _module_node("gui.py", "auth_guard")
+        node = _module_node("src/mem_mcp/api/gui.py", "auth_guard")
         literals = {
             child.value for child in ast.walk(node)
             if isinstance(child, ast.Constant)
@@ -1767,7 +1767,7 @@ class CorsAndDocsTests(unittest.TestCase):
         # before every route here and before the / mount, so auth_guard — which
         # only matches /gui* and /api* — never saw them. They enumerate every
         # route, parameter and schema.
-        tree = ast.parse(_read("gui.py"))
+        tree = ast.parse(_read("src/mem_mcp/api/gui.py"))
         ctors = [
             node for node in ast.walk(tree)
             if isinstance(node, ast.Call)
@@ -1808,7 +1808,7 @@ class MiddlewareOrderTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.source = _read("gui.py")
+        cls.source = _read("src/mem_mcp/api/gui.py")
         cls.tree = ast.parse(cls.source)
 
     def _session_registration_line(self):
@@ -1869,7 +1869,7 @@ class MiddlewareOrderGuardTests(unittest.TestCase):
         }
         # `staticmethod`, or the lifted function binds as a method and every
         # call gains an unexpected `self`.
-        cls.check = staticmethod(_lift("gui.py", "assert_middleware_order", namespace))
+        cls.check = staticmethod(_lift("src/mem_mcp/api/gui.py", "assert_middleware_order", namespace))
 
     def _app(self, *classes):
         return types.SimpleNamespace(

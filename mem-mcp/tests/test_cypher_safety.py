@@ -78,9 +78,14 @@ def _cypher_strings(path):
 
 
 def _python_sources():
-    for name in sorted(os.listdir(HERE)):
-        if name.endswith(".py") and not name.startswith("test_"):
-            yield os.path.join(HERE, name)
+    paths = [os.path.join(HERE, name) for name in sorted(os.listdir(HERE))
+             if name.endswith(".py") and not name.startswith("test_")]
+    for sub in ("src", "scripts"):
+        for dirpath, _dirs, files in os.walk(os.path.join(HERE, sub)):
+            for name in sorted(files):
+                if name.endswith(".py"):
+                    paths.append(os.path.join(dirpath, name))
+    return sorted(set(paths))
 
 
 class ForeachScopeTests(unittest.TestCase):
@@ -318,7 +323,7 @@ class DanglingConjunctionTests(unittest.TestCase):
 
     def test_conditional_fragments_render_a_complete_clause(self):
         """Pin the two _backfill_qdrant filters to a full WHERE, not a bare AND."""
-        path = os.path.join(HERE, "migrate_client_context.py")
+        path = os.path.join(HERE, "src/mem_mcp/domain/migrate_client_context.py")
         with open(path, "r", encoding="utf-8") as handle:
             source = handle.read()
         found = 0
@@ -344,7 +349,7 @@ class ClearScopeQueryTests(unittest.TestCase):
         self.queries = {}
         for path in _python_sources():
             for lineno, query in _cypher_strings(path):
-                self.queries.setdefault(os.path.basename(path), []).append((lineno, query))
+                self.queries.setdefault(os.path.relpath(path, HERE), []).append((lineno, query))
 
     def find(self, filename, needle):
         for lineno, query in self.queries.get(filename, []):
@@ -353,7 +358,7 @@ class ClearScopeQueryTests(unittest.TestCase):
         self.fail(f"no Cypher containing {needle!r} in {filename}")
 
     def test_batch_clear_deletes_the_matched_relationship(self):
-        _, query = self.find("migrate_client_context.py", "count(DISTINCT n) AS cleared")
+        _, query = self.find("src/mem_mcp/domain/migrate_client_context.py", "count(DISTINCT n) AS cleared")
         # The list must be built from `r`, the OPTIONAL MATCH relationship.
         self.assertRegex(query, r"OPTIONAL MATCH \(n\)-\[r:FOR_CLIENT\|IN_CONTEXT\]->\(\)")
         self.assertRegex(query, r"ELSE \[r\] END")
@@ -369,7 +374,7 @@ class ClearScopeQueryTests(unittest.TestCase):
         silent in production for the same reason the id test was: the query
         returned `cleared = 0`, indistinguishable from nothing to clear.
         """
-        _, query = self.find("migrate_client_context.py", "count(DISTINCT n) AS cleared")
+        _, query = self.find("src/mem_mcp/domain/migrate_client_context.py", "count(DISTINCT n) AS cleared")
         self.assertIn("REMOVE n.scopeCheckedSig", query,
                       "the batch clear must retire the stamp, or the next "
                       "boot treats a re-decided item as already decided")
@@ -380,12 +385,12 @@ class ClearScopeQueryTests(unittest.TestCase):
         ``count(n)`` would report two for one node, so the "cleared" tally in the
         log — and any future decision made from it — would overcount.
         """
-        _, query = self.find("migrate_client_context.py", "count(DISTINCT n) AS cleared")
+        _, query = self.find("src/mem_mcp/domain/migrate_client_context.py", "count(DISTINCT n) AS cleared")
         self.assertNotRegex(query, r"RETURN count\(n\) AS cleared")
 
     def test_batch_clear_is_batched_not_per_item(self):
         """The whole point of the batch is one round trip for the whole vault."""
-        _, query = self.find("migrate_client_context.py", "count(DISTINCT n) AS cleared")
+        _, query = self.find("src/mem_mcp/domain/migrate_client_context.py", "count(DISTINCT n) AS cleared")
         self.assertIn("$ids", query)
         self.assertNotIn("$id,", query)
 
@@ -395,7 +400,7 @@ class ClearScopeQueryTests(unittest.TestCase):
         They diverged once: the single-item path had its own copy, and only the
         batch one was updated. Two copies of a query means one of them rots.
         """
-        with open(os.path.join(HERE, "migrate_client_context.py"), encoding="utf-8") as handle:
+        with open(os.path.join(HERE, "src/mem_mcp/domain/migrate_client_context.py"), encoding="utf-8") as handle:
             source = handle.read()
         tree = ast.parse(source)
         functions = {n.name: n for n in ast.walk(tree)
@@ -426,17 +431,17 @@ class ManualScopeGuardTests(unittest.TestCase):
         self.queries = {}
         for path in _python_sources():
             for lineno, query in _cypher_strings(path):
-                self.queries.setdefault(os.path.basename(path), []).append((lineno, query))
-        with open(os.path.join(HERE, "migrate_client_context.py"), encoding="utf-8") as handle:
+                self.queries.setdefault(os.path.relpath(path, HERE), []).append((lineno, query))
+        with open(os.path.join(HERE, "src/mem_mcp/domain/migrate_client_context.py"), encoding="utf-8") as handle:
             self.mcc_source = handle.read()
-        with open(os.path.join(HERE, "client_manager.py"), encoding="utf-8") as handle:
+        with open(os.path.join(HERE, "src/mem_mcp/domain/client_manager.py"), encoding="utf-8") as handle:
             self.cm_source = handle.read()
-        with open(os.path.join(HERE, "diary_manager.py"), encoding="utf-8") as handle:
+        with open(os.path.join(HERE, "src/mem_mcp/domain/diary_manager.py"), encoding="utf-8") as handle:
             self.dm_source = handle.read()
         self.functions = {}
-        for name, source in (("migrate_client_context.py", self.mcc_source),
-                             ("client_manager.py", self.cm_source),
-                             ("diary_manager.py", self.dm_source)):
+        for name, source in (("src/mem_mcp/domain/migrate_client_context.py", self.mcc_source),
+                             ("src/mem_mcp/domain/client_manager.py", self.cm_source),
+                             ("src/mem_mcp/domain/diary_manager.py", self.dm_source)):
             tree = ast.parse(source)
             for node in ast.walk(tree):
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -464,7 +469,7 @@ class ManualScopeGuardTests(unittest.TestCase):
         assertion passed or failed for the wrong reason.
         """
         seen = 0
-        for query in self.queries.get("migrate_client_context.py", []):
+        for query in self.queries.get("src/mem_mcp/domain/migrate_client_context.py", []):
             _lineno, text = query
             selects_everything = (
                 "MATCH (f:Fact {userId: $userId})" in text
@@ -496,7 +501,7 @@ class ManualScopeGuardTests(unittest.TestCase):
         entries are manual reads as "half your diary vanished" with nothing in
         the status to explain it.
         """
-        counted = [text for _lineno, text in self.queries.get("migrate_client_context.py", [])
+        counted = [text for _lineno, text in self.queries.get("src/mem_mcp/domain/migrate_client_context.py", [])
                    if "scopeManual" in text and "count(" in text]
         self.assertTrue(counted, "the manual-scope skip is filtered but never counted")
         self.assertTrue('job["manual_skipped"]' in self.mcc_source)
@@ -540,7 +545,7 @@ class ManualScopeGuardTests(unittest.TestCase):
                 f"{name} still refuses instead of clearing the marker")
         self.assertNotIn("ManualScopeError", self.mcc_source,
                          "the exception has no raiser left")
-        with open(os.path.join(HERE, "gui.py"), encoding="utf-8") as handle:
+        with open(os.path.join(HERE, "src/mem_mcp/api/gui.py"), encoding="utf-8") as handle:
             gui = handle.read()
         self.assertNotIn("ManualScopeError", gui,
                          "gui.py still imports and catches an exception nothing raises")
@@ -673,7 +678,7 @@ class ManualScopeGuardTests(unittest.TestCase):
         )
         # ...and the values have to come off the links, not off a stale payload.
         queries = "\n".join(
-            _function_queries(os.path.join(HERE, "diary_manager.py"), "db_update_diary")
+            _function_queries(os.path.join(HERE, "src/mem_mcp/domain/diary_manager.py"), "db_update_diary")
         )
         for rel, keys in (("FOR_CLIENT", ("clientId", "clientName")),
                           ("IN_CONTEXT", ("contextId", "contextName"))):
@@ -697,7 +702,7 @@ class ManualScopeGuardTests(unittest.TestCase):
         pydantic, and discarded — so editing an entry unlinked it from the
         client it was filed under, with no error on either side.
         """
-        with open(os.path.join(HERE, "gui.py"), encoding="utf-8") as handle:
+        with open(os.path.join(HERE, "src/mem_mcp/api/gui.py"), encoding="utf-8") as handle:
             gui = ast.parse(handle.read())
         endpoint = next(
             n for n in ast.walk(gui)
@@ -727,7 +732,7 @@ class MergeDraftBudgetTests(unittest.TestCase):
     """
 
     def setUp(self):
-        with open(os.path.join(HERE, "gui.py"), encoding="utf-8") as handle:
+        with open(os.path.join(HERE, "src/mem_mcp/api/gui.py"), encoding="utf-8") as handle:
             self.src = handle.read()
         self.tree = ast.parse(self.src)
         self.draft = next(
@@ -952,7 +957,7 @@ class MergeDraftEndpointTests(unittest.TestCase):
 
     def _runner(self, text_chars, category="Notes"):
         """Exec the lifted endpoint; returns (run, calls)."""
-        with open(os.path.join(HERE, "gui.py"), encoding="utf-8") as handle:
+        with open(os.path.join(HERE, "src/mem_mcp/api/gui.py"), encoding="utf-8") as handle:
             source = handle.read()
         tree = ast.parse(source)
         func = next(
@@ -1005,7 +1010,7 @@ class MergeDraftEndpointTests(unittest.TestCase):
         # The route decorator comes with the lifted source and refers to the
         # FastAPI app; it has no bearing on what the function does.
         func.decorator_list = []
-        exec(compile(ast.Module(body=[func], type_ignores=[]), "gui.py", "exec"),
+        exec(compile(ast.Module(body=[func], type_ignores=[]), "src/mem_mcp/api/gui.py", "exec"),
              namespace)
         endpoint = namespace["api_generate_duplicate_draft"]
         return endpoint, calls
@@ -1177,9 +1182,9 @@ class DedupUnderServiceTests(unittest.TestCase):
 # is the cost of scoping this to two functions on the first attempt -- the
 # analyzer had already flagged the query and the scope was narrowed anyway.
 _RENDERED_LIST_QUERIES = (
-    ("diary_manager.py", "db_list_diary"),
-    ("fact_manager.py", "db_list_memories"),
-    ("client_manager.py", "db_list_clients"),
+    ("src/mem_mcp/domain/diary_manager.py", "db_list_diary"),
+    ("src/mem_mcp/domain/fact_manager.py", "db_list_memories"),
+    ("src/mem_mcp/domain/client_manager.py", "db_list_clients"),
 )
 
 
@@ -1714,7 +1719,7 @@ class ScopeIsRankedNotFilteredTests(unittest.TestCase):
         the string `"$clientName"` — which is also what the broken query
         contained, and `assertIn("$clientName", query)` passed on it happily.
         """
-        with open(os.path.join(HERE, "fact_manager.py"), encoding="utf-8") as handle:
+        with open(os.path.join(HERE, "src/mem_mcp/domain/fact_manager.py"), encoding="utf-8") as handle:
             source = handle.read()
         tree = ast.parse(source)
         functions = {n.name: n for n in ast.walk(tree)
@@ -1958,7 +1963,7 @@ class SearchWindowCallSiteTests(unittest.TestCase):
         raise AssertionError(f"{name} not found in {module}")
 
     def test_the_fact_fetch_widens_before_a_window_is_applied(self):
-        body = self._function_body("fact_manager.py", "db_search_memories")
+        body = self._function_body("src/mem_mcp/domain/fact_manager.py", "db_search_memories")
         self.assertIn("windowed", body)
         self.assertIn("fetch_limit *= DATE_WINDOW_FETCH_MULTIPLIER", body,
                       msg="post-filtering a page sized for an unfiltered query "
@@ -1966,25 +1971,25 @@ class SearchWindowCallSiteTests(unittest.TestCase):
                           "comes back empty")
 
     def test_the_rewriter_is_told_there_is_an_explicit_window(self):
-        body = self._function_body("fact_manager.py", "db_search_memories")
+        body = self._function_body("src/mem_mcp/domain/fact_manager.py", "db_search_memories")
         self.assertIn("no_dates=bool(after or before)", body,
                       msg="the rewrite adds date phrases unless it is told not "
                           "to; an explicit range wins")
 
     def test_the_window_and_the_person_are_actually_applied(self):
-        body = self._function_body("fact_manager.py", "db_search_memories")
+        body = self._function_body("src/mem_mcp/domain/fact_manager.py", "db_search_memories")
         self.assertIn("timestamp_in_window(", body)
         self.assertIn("mention_in_text(", body)
         self.assertIn("resolve_person_name(", body)
 
     def test_the_diary_fetch_widens_before_a_window_is_applied(self):
-        body = self._function_body("diary_manager.py", "db_search_diary")
+        body = self._function_body("src/mem_mcp/domain/diary_manager.py", "db_search_diary")
         self.assertIn("fetch_limit *= DATE_WINDOW_FETCH_MULTIPLIER", body)
         self.assertIn("timestamp_in_window(", body)
         self.assertIn("mention_in_text(", body)
 
     def test_stripping_is_wired_into_the_rewriter(self):
-        body = self._function_body("fact_manager.py", "rewrite_search_query")
+        body = self._function_body("src/mem_mcp/domain/fact_manager.py", "rewrite_search_query")
         self.assertIn("strip_date_variants(", body,
                       msg="the prompt asks; this is the half that holds when "
                           "the model answers with a date anyway")

@@ -112,7 +112,7 @@ web_app = FastAPI(
 # `AssertionError: SessionMiddleware must be installed`. `assert_middleware_order`
 # at the bottom of that section turns the same mistake into a refusal to start.
 
-HTPASSWD_PATH = os.getenv("HTPASSWD_PATH", os.path.join(os.path.dirname(__file__), "htpasswd"))
+HTPASSWD_PATH = os.getenv("HTPASSWD_PATH", os.path.join(os.path.dirname(__file__), "..", "..", "..", "htpasswd"))
 
 # The draft is the ONE LLM call that json.dumps the full text of every selected
 # record with no cap, so its output budget cannot come from a window either. It
@@ -286,7 +286,7 @@ def registration_config() -> dict:
     }
 
 templates = Environment(
-    loader=FileSystemLoader(os.path.join(os.path.dirname(__file__), "templates")),
+    loader=FileSystemLoader(os.path.join(os.path.dirname(__file__), "..", "..", "..", "templates")),
     autoescape=select_autoescape(["html", "xml"])
 )
 
@@ -3148,7 +3148,7 @@ async def get_live_worklet(request: Request):
     handler honest when it is called directly.
     """
     _require_user(request)
-    path = os.path.join(os.path.dirname(__file__), "templates", "live-worklet.js")
+    path = os.path.join(os.path.dirname(__file__), "..", "..", "..", "templates", "live-worklet.js")
     with open(path, "rb") as handle:
         body = handle.read()
     return Response(
@@ -4635,7 +4635,7 @@ def _get_auth_context(request: Request):
 
 @web_app.get("/favicon.svg", response_class=Response)
 async def get_favicon():
-    path = os.path.join(os.path.dirname(__file__), "templates", "favicon.svg")
+    path = os.path.join(os.path.dirname(__file__), "..", "..", "..", "templates", "favicon.svg")
     with open(path, "rb") as f:
         return Response(content=f.read(), media_type="image/svg+xml")
 

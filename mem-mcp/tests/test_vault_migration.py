@@ -225,7 +225,7 @@ class ClientManagerCallSiteTests(unittest.TestCase):
     """
 
     def setUp(self):
-        self.source = _read("client_manager.py")
+        self.source = _read("src/mem_mcp/domain/client_manager.py")
 
     def test_every_set_payload_call_uses_the_id_list_form(self):
         """The production call site, not just the migration's.
@@ -305,7 +305,7 @@ class ScopedIdsImportTests(unittest.TestCase):
 
     def test_it_imports_only_the_uuid_module(self):
         imported = set()
-        for node in ast.walk(ast.parse(_read("scoped_ids.py"))):
+        for node in ast.walk(ast.parse(_read("src/mem_mcp/core/scoped_ids.py"))):
             if isinstance(node, ast.Import):
                 imported.update(a.name.split(".")[0] for a in node.names)
             elif isinstance(node, ast.ImportFrom):
@@ -1955,9 +1955,9 @@ class NoVaultNamesCommittedTests(unittest.TestCase):
     land in a *new* file, so that is where the check belongs.
     """
 
-    NEW_MODULES = ("scoped_ids.py", "scripts/migrate_vault_user.py")
-    ALL_MODULES = ("scoped_ids.py", "scripts/migrate_vault_user.py", "sessions.py",
-                   "client_manager.py")
+    NEW_MODULES = ("src/mem_mcp/core/scoped_ids.py", "scripts/migrate_vault_user.py")
+    ALL_MODULES = ("src/mem_mcp/core/scoped_ids.py", "scripts/migrate_vault_user.py", "src/mem_mcp/core/sessions.py",
+                   "src/mem_mcp/domain/client_manager.py")
 
     # Deliberate exceptions in the two new modules: short lowercase tokens that
     # match the shape but are not identities. Kept explicit so that adding one
@@ -1982,6 +1982,9 @@ class NoVaultNamesCommittedTests(unittest.TestCase):
         # The two halves of the known-scope-id lookup in verify(), which are kept
         # apart precisely so they can be told apart.
         "client", "context",
+        # Path segment of the src-layout bootstrap that puts the grouped
+        # module dirs on sys.path (the restructure phase-2 move).
+        "src",
     })
 
     # Two shapes, because the username is only lowercased in some paths:
@@ -2090,7 +2093,7 @@ class NoVaultNamesCommittedTests(unittest.TestCase):
         # and turns the test above red, which is the direction that matters.
         self.assertTrue(set(self.NEW_MODULES) <= set(self.ALL_MODULES))
         self.assertEqual(set(self.NEW_MODULES),
-                         {"scoped_ids.py", "scripts/migrate_vault_user.py"})
+                         {"src/mem_mcp/core/scoped_ids.py", "scripts/migrate_vault_user.py"})
 
 
 if __name__ == "__main__":

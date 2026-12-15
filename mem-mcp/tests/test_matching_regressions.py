@@ -585,7 +585,7 @@ class ScopeClassificationInputTests(unittest.TestCase):
     def setUpClass(cls):
         import ast
         import os
-        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "migrate_client_context.py")
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/mem_mcp/domain/migrate_client_context.py")
         with open(path, "r", encoding="utf-8", newline="") as handle:
             cls.source = handle.read()
         cls.tree = ast.parse(cls.source)
@@ -809,7 +809,7 @@ class ResolverInputTests(unittest.TestCase):
         import ast
         import os
 
-        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "matching_utils.py")
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/mem_mcp/core/matching_utils.py")
         with open(path, "r", encoding="utf-8", newline="") as handle:
             self.source = handle.read()
         self.slices = []
@@ -960,7 +960,7 @@ class RelatedClientSelectionTests(unittest.TestCase):
     def setUpClass(cls):
         import ast
         path = os.path.join(
-            os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "migrate_client_context.py"
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/mem_mcp/domain/migrate_client_context.py"
         )
         with open(path, "r", encoding="utf-8") as handle:
             source = handle.read()
@@ -1022,7 +1022,7 @@ class ScopePromptTests(unittest.TestCase):
     def setUpClass(cls):
         import ast
         path = os.path.join(
-            os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "migrate_client_context.py"
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/mem_mcp/domain/migrate_client_context.py"
         )
         with open(path, "r", encoding="utf-8") as handle:
             cls.source = handle.read()
@@ -1120,7 +1120,7 @@ class RelatedLinkWiringTests(unittest.TestCase):
     def setUpClass(cls):
         import ast
         path = os.path.join(
-            os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "migrate_client_context.py"
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/mem_mcp/domain/migrate_client_context.py"
         )
         with open(path, "r", encoding="utf-8") as handle:
             cls.source = handle.read()
@@ -1217,7 +1217,7 @@ class OwnClientTagTests(unittest.TestCase):
     def setUpClass(cls):
         import ast
         path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                            "migrate_client_context.py")
+                            "src/mem_mcp/domain/migrate_client_context.py")
         with open(path, "r", encoding="utf-8") as handle:
             source = handle.read()
         tree = ast.parse(source)
@@ -1278,7 +1278,7 @@ class NullableScopePromptTests(unittest.TestCase):
     def setUpClass(cls):
         import ast
         path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                            "migrate_client_context.py")
+                            "src/mem_mcp/domain/migrate_client_context.py")
         with open(path, "r", encoding="utf-8") as handle:
             source = handle.read()
         tree = ast.parse(source)
@@ -1546,7 +1546,7 @@ class QueryRewriteCacheTests(unittest.TestCase):
 
 
 FACT_MANAGER_PY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                               "fact_manager.py")
+                               "src/mem_mcp/domain/fact_manager.py")
 _REWRITE = "rewrite_search_query"
 # Module-level constants the lifted functions close over. Lifting only
 # functions leaves these as free names, and every failure path in the rewrite
@@ -2361,7 +2361,7 @@ class BindConfidenceExampleTests(unittest.TestCase):
 
     def test_prompt_example_confidence_is_above_the_gate(self):
         segment = " ".join(_top_level_segment(
-            "matching_utils.py", "resolve_people_candidates").split())
+            "src/mem_mcp/core/matching_utils.py", "resolve_people_candidates").split())
         self.assertIn('\\"confidence\\":0.9', segment)
         self.assertNotIn('\\"confidence\\":0.0', segment)
 
@@ -2371,13 +2371,13 @@ class ScopeFormatWiringTests(unittest.TestCase):
 
     def test_classify_scope_passes_scope_schema(self):
         segment = " ".join(_top_level_segment(
-            "migrate_client_context.py", "_classify_scope").split())
+            "src/mem_mcp/domain/migrate_client_context.py", "_classify_scope").split())
         self.assertIn("format=SCOPE_JSON_SCHEMA", segment)
 
     def test_no_shadow_scope_model_is_loaded_in_production(self):
         here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         for path in (
-            os.path.join(here, "migrate_client_context.py"),
+            os.path.join(here, "src/mem_mcp/domain/migrate_client_context.py"),
             os.path.join(here, "..", ".env.example"),
             os.path.join(here, "..", "docker-compose.yml"),
         ):

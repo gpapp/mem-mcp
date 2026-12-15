@@ -23,7 +23,7 @@ import os
 import re
 import unittest
 
-COMMON_PY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "common.py")
+COMMON_PY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/mem_mcp/core/common.py")
 
 _FUNCTIONS = (
     "_ollama_detail",
@@ -552,10 +552,10 @@ _HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # touches Neo4j, so a failed embed leaves the graph and the vector store
 # agreeing on the old text.
 WRITE_PATHS = (
-    ("fact_manager.py", "db_add_memory"),
-    ("fact_manager.py", "db_update_memory"),
-    ("diary_manager.py", "db_save_diary"),
-    ("diary_manager.py", "db_update_diary"),
+    ("src/mem_mcp/domain/fact_manager.py", "db_add_memory"),
+    ("src/mem_mcp/domain/fact_manager.py", "db_update_memory"),
+    ("src/mem_mcp/domain/diary_manager.py", "db_save_diary"),
+    ("src/mem_mcp/domain/diary_manager.py", "db_update_diary"),
 )
 
 # Reads, ownership checks and the initial ``MATCH ... RETURN`` are not writes.

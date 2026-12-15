@@ -92,10 +92,10 @@ def _load_manager(script=None, driver=True):
     previous = sys.modules.get("common")
     sys.modules["common"] = common
     namespace = {"__name__": "deliverable_manager_under_test"}
-    with io.open(os.path.join(HERE, "deliverable_manager.py"), encoding="utf-8") as fh:
+    with io.open(os.path.join(HERE, "src/mem_mcp/domain/deliverable_manager.py"), encoding="utf-8") as fh:
         source = fh.read()
     try:
-        exec(compile(source, "deliverable_manager.py", "exec"), namespace)
+        exec(compile(source, "src/mem_mcp/domain/deliverable_manager.py", "exec"), namespace)
     finally:
         if previous is None:
             sys.modules.pop("common", None)

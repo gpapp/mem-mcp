@@ -235,7 +235,7 @@ def _lift_manager(*names, **extra_globals):
 
     from asr_corrections import normalise_rule
 
-    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "live_manager.py")
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/mem_mcp/api/live_manager.py")
     with open(path, "r", encoding="utf-8") as handle:
         tree = ast.parse(handle.read())
     wanted = set(names)
@@ -472,7 +472,7 @@ class _RecordingLogger:
 
 
 def _diary_source():
-    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "diary_manager.py")
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/mem_mcp/domain/diary_manager.py")
     with open(path, "r", encoding="utf-8") as handle:
         source = handle.read()
     return path, source, ast.parse(source)
@@ -697,7 +697,7 @@ class FactInboundCorrectionCallSiteTests(unittest.TestCase):
 
     @staticmethod
     def _body(name):
-        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "fact_manager.py")
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/mem_mcp/domain/fact_manager.py")
         with open(path, "r", encoding="utf-8") as handle:
             source = handle.read()
         for node in ast.parse(source).body:
@@ -952,7 +952,7 @@ class CorrectionSurfaceTests(unittest.TestCase):
     HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
     def _gui_function(self, name):
-        path = os.path.join(self.HERE, "gui.py")
+        path = os.path.join(self.HERE, "src/mem_mcp/api/gui.py")
         with open(path, "r", encoding="utf-8") as handle:
             source = handle.read()
         for node in ast.parse(source).body:

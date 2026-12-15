@@ -471,19 +471,19 @@ def shipping_prompts() -> dict:
     # a window is a prompt-cache hit on the keyword call's evaluated prefix.
     # The bench measures the pair as the app sends it: the preamble as the
     # system, the instruction appended after the fixture text (build_cases).
-    preamble = _module_string("diary_manager.py", "_EXTRACT_PREAMBLE")
+    preamble = _module_string("src/mem_mcp/domain/diary_manager.py", "_EXTRACT_PREAMBLE")
     return {
-        "scope": _module_string("migrate_client_context.py", "_SCOPE_SYSTEM"),
+        "scope": _module_string("src/mem_mcp/domain/migrate_client_context.py", "_SCOPE_SYSTEM"),
         "keywords": preamble,
-        "keywords_task": _module_string("diary_manager.py", "_KEYWORD_EXTRACT_TASK"),
+        "keywords_task": _module_string("src/mem_mcp/domain/diary_manager.py", "_KEYWORD_EXTRACT_TASK"),
         "people": preamble,
-        "people_task": _module_string("diary_manager.py", "_PEOPLE_EXTRACT_TASK"),
+        "people_task": _module_string("src/mem_mcp/domain/diary_manager.py", "_PEOPLE_EXTRACT_TASK"),
         # The only role that runs on LLM_QUERY_MODEL: `_bind_people_llm` is the
         # single call site left that is not an explicit SCOPE/EXTRACT/MERGE
         # override, so a benchmark without this role never measures the query
         # model at all.
-        "people_bind": _local_string("matching_utils.py", "resolve_people_candidates", "system"),
-        "search_rewrite": _local_string("fact_manager.py", "rewrite_search_query", "system"),
+        "people_bind": _local_string("src/mem_mcp/core/matching_utils.py", "resolve_people_candidates", "system"),
+        "search_rewrite": _local_string("src/mem_mcp/domain/fact_manager.py", "rewrite_search_query", "system"),
     }
 
 

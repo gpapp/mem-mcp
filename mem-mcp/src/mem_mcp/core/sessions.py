@@ -210,7 +210,7 @@ def db_path() -> str:
         if log_dir:
             directory = os.path.join(os.path.dirname(os.path.abspath(log_dir)), "sessions")
         else:
-            directory = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sessions")
+            directory = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "sessions")
     os.makedirs(directory, exist_ok=True)
     return os.path.join(directory, "sessions.db")
 

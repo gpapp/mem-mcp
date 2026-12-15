@@ -14,6 +14,13 @@ import asyncio
 from contextlib import suppress
 from urllib.parse import urlsplit
 import uvicorn
+import sys as _sys
+from pathlib import Path as _Path
+_src = _Path(__file__).resolve().parent / "src" / "mem_mcp"
+for _sub in ("core", "domain", "api"):
+    _p = str(_src / _sub)
+    if _p not in _sys.path:
+        _sys.path.insert(0, _p)
 import memory as mem
 import status_monitor
 

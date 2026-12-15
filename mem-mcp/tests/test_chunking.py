@@ -392,8 +392,8 @@ class EmbedCeilingAgreementTests(unittest.TestCase):
 
     def test_common_and_chunking_declare_the_same_default(self):
         self.assertEqual(
-            self._default_in("common.py"),
-            self._default_in("chunking.py"),
+            self._default_in("src/mem_mcp/core/common.py"),
+            self._default_in("src/mem_mcp/core/chunking.py"),
             "the two copies of MEM_EMBED_MAX_CHARS must share a default, or "
             "chunks get sized for a ceiling the embedder refuses",
         )
@@ -402,7 +402,7 @@ class EmbedCeilingAgreementTests(unittest.TestCase):
         # 11189 chars was refused and 6000 accepted, so the real window sits
         # between them. 8000 is inside that range; a default at or above the
         # refused size reintroduces a wasted request per long record.
-        for filename in ("common.py", "chunking.py"):
+        for filename in ("src/mem_mcp/core/common.py", "src/mem_mcp/core/chunking.py"):
             self.assertLess(self._default_in(filename), 11189, filename)
 
 
@@ -427,7 +427,7 @@ class CallSiteGuardTests(unittest.TestCase):
         # sync_orphans would delete them on the next boot. Two legitimate forms
         # exist and both are fine: collapsing with parent_of(), and the family
         # lookup itself, which is already filtered on parentId.
-        for name in ("fact_manager.py", "diary_manager.py", "scripts/reindex_diary_keywords.py"):
+        for name in ("src/mem_mcp/domain/fact_manager.py", "src/mem_mcp/domain/diary_manager.py", "scripts/reindex_diary_keywords.py"):
             src = self._source(name)
             for match in re.finditer(r"\.add\(([^\n]*p\.id[^\n]*)\)", src):
                 collected = match.group(1)
@@ -450,14 +450,14 @@ class CallSiteGuardTests(unittest.TestCase):
         # remove chunk 0 and strand the rest of the family forever.
         # assertFalse, not assertNotIn: the container is a 2500-line file and
         # unittest would echo all of it on failure.
-        src = self._source("fact_manager.py")
+        src = self._source("src/mem_mcp/domain/fact_manager.py")
         for needle in ("PointIdsList(points=list(orphan_fact_qdrant))",
                        "PointIdsList(points=list(orphan_diary_qdrant))"):
             self.assertFalse(needle in src,
                              f"orphans must be deleted per record, found bulk delete: {needle}")
 
     def test_orphan_comparison_sets_are_built_from_the_parent_id(self):
-        src = self._source("fact_manager.py")
+        src = self._source("src/mem_mcp/domain/fact_manager.py")
         self.assertTrue("qdrant_fact_ids.add(parent_of(p.id, p.payload))" in src,
                         "the fact orphan set must collapse chunks to their record")
         self.assertTrue("qdrant_diary_ids.add(parent_of(p.id, p.payload))" in src,
@@ -466,7 +466,7 @@ class CallSiteGuardTests(unittest.TestCase):
     def test_update_paths_replace_the_whole_family(self):
         # Shortening a text produces fewer chunks; without replace=True the
         # leftover high-index points keep answering for text that is gone.
-        for name in ("fact_manager.py", "diary_manager.py"):
+        for name in ("src/mem_mcp/domain/fact_manager.py", "src/mem_mcp/domain/diary_manager.py"):
             src = self._source(name)
             self.assertTrue("replace=True" in src,
                             f"{name}: update path must replace the family")
@@ -478,7 +478,7 @@ class CallSiteGuardTests(unittest.TestCase):
         # passage, and unlinking a client would not remove the record from that
         # client's results — the exact failure AGENTS.md warns about under
         # "Scope is a property of the record, not the point".
-        src = self._source("client_manager.py")
+        src = self._source("src/mem_mcp/domain/client_manager.py")
         for needle in ("payload=patch, points=[fact_id]",
                        "keys=drop, points=[fact_id]",
                        "payload=patch, points=[entry_id]",
@@ -497,7 +497,7 @@ class CallSiteGuardTests(unittest.TestCase):
         # that clientId keep answering a client-filtered search for a client that
         # no longer exists. The boot diff-sync repairs it, but only on the next
         # restart, so the stale filter is live until then.
-        src = self._source("client_manager.py")
+        src = self._source("src/mem_mcp/domain/client_manager.py")
         body = src.split("async def _drop_scope_payload", 1)[1].split("\nasync def ", 1)[0]
         self.assertIn("_scope_targets(", body,
                       "_drop_scope_payload must expand record ids into chunk families")
@@ -510,7 +510,7 @@ class CallSiteGuardTests(unittest.TestCase):
     def test_client_manager_does_not_import_fact_manager_at_module_scope(self):
         # fact_manager imports client_manager, so the reverse at module scope
         # would be a cycle. The helper is imported inside the function instead.
-        src = self._source("client_manager.py")
+        src = self._source("src/mem_mcp/domain/client_manager.py")
         self.assertFalse("\nfrom fact_manager" in src,
                          "fact_manager must only be imported inside a function (cycle)")
         self.assertTrue("from fact_manager import find_chunk_family" in src,

@@ -151,7 +151,7 @@ Savepoints are vault-wide directories (`manifest.json`, `neo4j.jsonl.gz`, gzippe
 
 ## Moving a Vault Between Users
 
-`mem-mcp/migrate_vault_user.py` hands everything belonging to one vault user to another. It is a **dry run unless `--apply`** is passed. **Take a savepoint first.** Hard rules: client/context ids are derived in **`scoped_ids.py`** — do not re-inline the `uuid5`; Qdrant is written first and its scope retarget goes before the re-own; the run ends with a verification pass and **exits non-zero if it is not clean**; no vault names belong in this repository. The full account (four stores, refusal conditions, pagination, id remaps, the seven dirty conditions) is in [`docs/vault-migration.md`](docs/vault-migration.md).
+`mem-mcp/scripts/migrate_vault_user.py` hands everything belonging to one vault user to another. It is a **dry run unless `--apply`** is passed. **Take a savepoint first.** Hard rules: client/context ids are derived in **`scoped_ids.py`** — do not re-inline the `uuid5`; Qdrant is written first and its scope retarget goes before the re-own; the run ends with a verification pass and **exits non-zero if it is not clean**; no vault names belong in this repository. The full account (four stores, refusal conditions, pagination, id remaps, the seven dirty conditions) is in [`docs/vault-migration.md`](docs/vault-migration.md).
 
 ## Long Records & Chunking
 

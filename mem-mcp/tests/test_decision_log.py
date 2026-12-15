@@ -95,11 +95,11 @@ def _load_manager(script):
     previous = sys.modules.get("common")
     sys.modules["common"] = stub
     try:
-        with io.open(os.path.join(HERE, "decision_manager.py"),
+        with io.open(os.path.join(HERE, "src/mem_mcp/domain/decision_manager.py"),
                      encoding="utf-8") as handle:
             source = handle.read()
         namespace = {"__name__": "decision_manager_under_test"}
-        exec(compile(source, "decision_manager.py", "exec"), namespace)
+        exec(compile(source, "src/mem_mcp/domain/decision_manager.py", "exec"), namespace)
     finally:
         if previous is not None:
             sys.modules["common"] = previous

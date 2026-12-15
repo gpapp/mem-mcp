@@ -32,9 +32,9 @@ import matching_utils as m
 import skill_catalogue  # noqa: F401  (keeps the import-parity check honest)
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ACTION_MANAGER = os.path.join(HERE, "action_manager.py")
-DIARY_MANAGER = os.path.join(HERE, "diary_manager.py")
-MCP_TOOLS = os.path.join(HERE, "mcp_tools.py")
+ACTION_MANAGER = os.path.join(HERE, "src/mem_mcp/domain/action_manager.py")
+DIARY_MANAGER = os.path.join(HERE, "src/mem_mcp/domain/diary_manager.py")
+MCP_TOOLS = os.path.join(HERE, "src/mem_mcp/api/mcp_tools.py")
 
 
 class _FakeResult:
@@ -461,7 +461,7 @@ class DashboardWiringTests(unittest.TestCase):
                           "register, not this entry's items")
 
     def test_the_route_forwards_the_source_filter(self):
-        body = _source(os.path.join(HERE, "gui.py"), "api_list_action_items")
+        body = _source(os.path.join(HERE, "src/mem_mcp/api/gui.py"), "api_list_action_items")
         self.assertIn("source_id=", body,
                       msg="a sourceId the browser sends and the route drops is "
                           "a filter that does nothing")

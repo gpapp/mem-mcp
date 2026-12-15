@@ -55,7 +55,7 @@ def _read(relative: str) -> str:
         return handle.read()
 
 
-_GUI_SOURCE = _read("mem-mcp/gui.py")
+_GUI_SOURCE = _read("mem-mcp/src/mem_mcp/api/gui.py")
 
 # A <script> element that carries a src= attribute has its inline content
 # DISCARDED by the parser -- the element is a bare fetch of the external file,
@@ -135,7 +135,7 @@ def _lift(node_name: str, namespace: dict):
     its caller cannot reach, which made a whole class of these tests pass
     while testing nothing.
     """
-    exec(compile(_function_source(node_name), "mem-mcp/gui.py", "exec"), namespace)
+    exec(compile(_function_source(node_name), "mem-mcp/src/mem_mcp/api/gui.py", "exec"), namespace)
     return namespace[node_name]
 
 
@@ -922,7 +922,7 @@ class SharingAffordanceGatingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.src = _read("mem-mcp/templates/dashboard.html")
-        cls.gui = _read("mem-mcp/gui.py")
+        cls.gui = _read("mem-mcp/src/mem_mcp/api/gui.py")
 
     def _render(self, sharing_enabled):
         """Render the dashboard both ways and return the two results.
@@ -1771,7 +1771,7 @@ class MemReexportTests(unittest.TestCase):
 
     def _mem_attrs(self):
         used = set()
-        for name in ("mem-mcp/gui.py", "mem-mcp/mcp_tools.py"):
+        for name in ("mem-mcp/src/mem_mcp/api/gui.py", "mem-mcp/src/mem_mcp/api/mcp_tools.py"):
             tree = pyast.parse(_read(name))
             for node in pyast.walk(tree):
                 if (isinstance(node, pyast.Attribute)
@@ -1796,7 +1796,7 @@ class MemReexportTests(unittest.TestCase):
         return bound
 
     def test_every_mem_attribute_the_gui_reads_is_reexported(self):
-        missing = sorted(self._mem_attrs() - self._mem_bindings(_read("mem-mcp/memory.py")))
+        missing = sorted(self._mem_attrs() - self._mem_bindings(_read("mem-mcp/src/mem_mcp/domain/memory.py")))
         self.assertEqual(
             [], missing,
             msg=f"gui.py / mcp_tools.py read mem.{{{', '.join(missing)}}}, "
@@ -1807,7 +1807,7 @@ class MemReexportTests(unittest.TestCase):
         """The self-check. Without it the test above is an assertion about
         nothing, which is the failure mode this whole file exists to avoid.
         """
-        source = _read("mem-mcp/memory.py")
+        source = _read("mem-mcp/src/mem_mcp/domain/memory.py")
         self.assertIn("db_owner_of_target", source,
                       "memory.py no longer re-exports db_owner_of_target; "
                       "the self-check below has nothing to strip")

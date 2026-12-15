@@ -32,7 +32,7 @@ def gui_functions(names, namespace):
     """
     import ast
     import os
-    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "gui.py")
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/mem_mcp/api/gui.py")
     with open(path, "r", encoding="utf-8") as handle:
         source = handle.read()
     tree = ast.parse(source)
@@ -793,7 +793,7 @@ def _lift_manager_function(name, **extra_globals):
     import ast
     import os
     path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                        "live_manager.py")
+                        "src/mem_mcp/api/live_manager.py")
     with open(path, "r", encoding="utf-8") as handle:
         source = handle.read()
     tree = ast.parse(source)
@@ -996,7 +996,7 @@ class AsrProxyTests(unittest.TestCase):
 
     def _route_source(self):
         import os
-        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "gui.py")
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/mem_mcp/api/gui.py")
         with open(path, "r", encoding="utf-8") as handle:
             source = handle.read()
         start = source.index('@web_app.websocket("/api/live/stream')
@@ -1007,7 +1007,7 @@ class AsrProxyTests(unittest.TestCase):
         import ast
         import os
         import urllib.parse
-        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "gui.py")
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/mem_mcp/api/gui.py")
         with open(path, "r", encoding="utf-8") as handle:
             source = handle.read()
         tree = ast.parse(source)
@@ -1396,7 +1396,7 @@ class NoteStorageTests(unittest.TestCase):
     def test_a_fact_delete_hook_only_releases_live_note_segments(self):
         import os
         path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                            "fact_manager.py")
+                            "src/mem_mcp/domain/fact_manager.py")
         with open(path, "r", encoding="utf-8") as handle:
             source = handle.read()
         self.assertIn('note_source == "live_notes"', source)
@@ -1582,7 +1582,7 @@ class NoteStructureRepairTests(unittest.TestCase):
     this pass can detect.
     """
 
-    PATH = "mem-mcp/live_manager.py"
+    PATH = "mem-mcp/src/mem_mcp/api/live_manager.py"
 
     def _lift(self, reply):
         import ast
@@ -1677,7 +1677,7 @@ class JobContractTests(unittest.TestCase):
     def setUpClass(cls):
         import ast
         from pathlib import Path
-        source = (Path(__file__).resolve().parent.parent / "live_manager.py").read_text()
+        source = (Path(__file__).resolve().parent.parent / "src/mem_mcp/api/live_manager.py").read_text()
         cls.tree = ast.parse(source)
         cls.source = source
 
@@ -2047,7 +2047,7 @@ class LiveGateRaceTests(unittest.TestCase):
         for name in ("api_summarize_live_transcription",
                      "api_reprocess_live_transcription"):
             with self.subTest(route=name):
-                source = self._share._read("mem-mcp/gui.py")
+                source = self._share._read("mem-mcp/src/mem_mcp/api/gui.py")
                 tree = __import__("ast").parse(source)
                 node = [n for n in tree.body
                         if isinstance(n, (__import__("ast").FunctionDef,
@@ -2132,7 +2132,7 @@ class RepeatAbortTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         import test_share_endpoints
-        cls.source = test_share_endpoints._read("mem-mcp/live_manager.py")
+        cls.source = test_share_endpoints._read("mem-mcp/src/mem_mcp/api/live_manager.py")
 
     def test_the_predicate_matches_the_abort_and_nothing_else(self):
         abort = ('Ollama returned HTTP 500 for model \'granite3.3:2b\': '
@@ -2191,7 +2191,7 @@ class NoteCallRetryTests(unittest.TestCase):
     apart.
     """
 
-    PATH = "mem-mcp/live_manager.py"
+    PATH = "mem-mcp/src/mem_mcp/api/live_manager.py"
 
     def _lift(self, replies, warnings=None):
         """`_call_live_llm` with a scripted `get_llm_response`."""
@@ -2495,9 +2495,9 @@ class LiveJobEventTests(unittest.TestCase):
     def setUpClass(cls):
         import ast
         from pathlib import Path
-        cls.source = (Path(__file__).resolve().parent.parent / "live_manager.py").read_text()
+        cls.source = (Path(__file__).resolve().parent.parent / "src/mem_mcp/api/live_manager.py").read_text()
         cls.tree = ast.parse(cls.source)
-        cls.gui = (Path(__file__).resolve().parent.parent / "gui.py").read_text()
+        cls.gui = (Path(__file__).resolve().parent.parent / "src/mem_mcp/api/gui.py").read_text()
 
     def _segment(self, name):
         import ast
@@ -2528,7 +2528,7 @@ class LiveJobEventTests(unittest.TestCase):
             node = next(n for n in self.tree.body
                         if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
                         and n.name == name)
-            exec(compile(ast.get_source_segment(self.source, node), "live_manager.py", "exec"),
+            exec(compile(ast.get_source_segment(self.source, node), "src/mem_mcp/api/live_manager.py", "exec"),
                  namespace)
         return namespace, published
 

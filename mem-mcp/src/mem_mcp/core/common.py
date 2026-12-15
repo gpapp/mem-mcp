@@ -29,7 +29,7 @@ def _load_env_file() -> None:
     Explicit process environment variables win over values in the file, which
     keeps Docker Compose and production deployments authoritative.
     """
-    candidates = [Path.cwd() / ".env", Path(__file__).resolve().parent.parent / ".env"]
+    candidates = [Path.cwd() / ".env", Path(__file__).resolve().parents[4] / ".env"]
     env_path = next((path for path in candidates if path.is_file()), None)
     if env_path is None:
         return
@@ -49,7 +49,7 @@ _load_env_file()
 
 LOG_LEVEL_NAME = os.getenv("LOG_LEVEL") or "INFO"
 LOG_LEVEL = getattr(logging, LOG_LEVEL_NAME.upper(), logging.INFO)
-LOG_DIR = os.getenv("LOG_DIR") or str(Path(__file__).resolve().parent.parent / "logs")
+LOG_DIR = os.getenv("LOG_DIR") or str(Path(__file__).resolve().parents[4] / "logs")
 os.makedirs(LOG_DIR, exist_ok=True)
 
 # Savepoints live beside the logs so a single volume mount covers both. In the

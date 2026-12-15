@@ -351,7 +351,7 @@ class WiringTests(unittest.TestCase):
             return fh.read()
 
     def test_the_routes_read_the_roster_before_the_actions(self):
-        source = self._read("gui.py")
+        source = self._read("src/mem_mcp/api/gui.py")
         start = source.index("def _roster_with_actions(")
         block = source[start:start + 1200]
         self.assertLess(block.index("db_stakeholder_roster"),
@@ -360,13 +360,13 @@ class WiringTests(unittest.TestCase):
                             "action register being unavailable")
 
     def test_both_roster_routes_are_mounted(self):
-        source = self._read("gui.py")
+        source = self._read("src/mem_mcp/api/gui.py")
         self.assertIn('/api/clients/{client_id}/roster', source)
         self.assertIn('/api/contexts/{context_id}/roster', source)
 
     def test_the_tool_is_registered(self):
         self.assertIn('monitor_mcp_tool("stakeholder_roster"',
-                      self._read("mcp_tools.py"))
+                      self._read("src/mem_mcp/api/mcp_tools.py"))
 
     def test_the_panel_fetches_the_roster(self):
         # dashboard.html is JavaScript: an ast walk raises SyntaxError on it.

@@ -27,7 +27,7 @@ import os
 import tempfile
 import unittest
 
-BACKUP_PY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "backup.py")
+BACKUP_PY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/mem_mcp/api/backup.py")
 
 _FUNCTIONS = ("_open_snapshot", "_upload_name")
 

@@ -228,7 +228,7 @@ class PromptLiftTests(unittest.TestCase):
 
     def test_a_missing_prompt_raises_rather_than_returning_empty(self):
         with self.assertRaises(mb.PromptDrift):
-            mb._module_string("diary_manager.py", "_NO_SUCH_PROMPT")
+            mb._module_string("src/mem_mcp/domain/diary_manager.py", "_NO_SUCH_PROMPT")
 
 
 class PipelineTests(unittest.TestCase):

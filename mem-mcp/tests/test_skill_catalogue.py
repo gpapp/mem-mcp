@@ -160,30 +160,30 @@ class RegistrationSourceTests(unittest.TestCase):
     """`mcp_skills` cannot be imported here, so the wiring is read."""
 
     def test_resources_are_derived_from_the_directory(self):
-        body = _function_source(_skills_file("mcp_skills.py"), "register_skills")
+        body = _function_source(_skills_file("src/mem_mcp/api/mcp_skills.py"), "register_skills")
         self.assertIn("skill_catalogue.list_skills()", body,
                       msg="a new .md must need no registration code")
         self.assertIn('f"skill://{skill[\'name\']}"', body)
 
     def test_no_skill_is_hand_registered_by_uri(self):
-        body = _function_source(_skills_file("mcp_skills.py"), "register_skills")
+        body = _function_source(_skills_file("src/mem_mcp/api/mcp_skills.py"), "register_skills")
         self.assertNotIn('@mcp.resource("skill://', body,
                          msg="a hand-registered URI would be registered twice "
                              "by the loop, and the second one is the one that "
                              "wins or the one that raises")
 
     def test_every_shipped_skill_is_addressable(self):
-        body = _function_source(_skills_file("mcp_skills.py"), "register_skills")
+        body = _function_source(_skills_file("src/mem_mcp/api/mcp_skills.py"), "register_skills")
         self.assertIn("skill_catalogue.list_skills()", body,
                       msg="the loop is what makes every file addressable; "
                           "without it a skill has a name and no URI")
-        source = _skills_file("mcp_skills.py")
+        source = _skills_file("src/mem_mcp/api/mcp_skills.py")
         self.assertIn('@mcp.prompt("process-directory")', source,
                       msg="the process-transcription prompt points at this "
                           "skill, and it had neither a resource nor a prompt")
 
     def test_the_reader_factory_binds_its_path(self):
-        source = _skills_file("mcp_skills.py")
+        source = _skills_file("src/mem_mcp/api/mcp_skills.py")
         factory = _function_source(source, "_skill_reader")
         self.assertIn("read.__doc__ = description", factory)
         self.assertIn("read.__name__", factory,
@@ -322,7 +322,7 @@ class GuiSkillSurfaceTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        with open(os.path.join(HERE, "gui.py"), "r", encoding="utf-8") as handle:
+        with open(os.path.join(HERE, "src/mem_mcp/api/gui.py"), "r", encoding="utf-8") as handle:
             cls.gui = handle.read()
         with open(os.path.join(HERE, "templates", "dashboard.html"),
                   "r", encoding="utf-8") as handle:

@@ -5,6 +5,33 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Source restructure phase 2: app modules grouped under src/mem_mcp
+
+**Why.** Phase 1 (d6ceaca) separated tests and scripts; the 33
+application modules still sat flat in the package root.
+
+**What shipped.** Moved the app modules into
+`mem-mcp/src/mem_mcp/{core,domain,api}` (core: common, matching
+infrastructure; domain: managers and domain logic; api: gui, MCP,
+live notes, backup). `server.py` stays at the package root as a
+thin shim inserting the three subdirectories on sys.path before
+its bare imports, so the Docker CMD (`uv run server.py`) is
+unchanged. `__file__`-relative resource paths repointed to the
+package root (templates, skills, session db, .env/LOG_DIR
+candidates). Test lifts and script paths repointed to
+`src/mem_mcp/<sub>/` literals; `test_docs_trees` globs the package
+recursively; the vault-name guard allows the `src` literal in the
+migrate bootstrap. Doc command/path examples updated to
+`scripts/` and `src/mem_mcp/<sub>/` locations. Full suite 1951 OK.
+
+**The one thing to rediscover later.** Bare module imports work
+only because server.py and tests/__init__.py put the three
+subdirectories on sys.path -- a new consumer must do the same, or
+imports must become package-relative throughout.
+
+---
+
+
 # Source restructure phase 1: tests/ and scripts/ separated
 
 **Why.** mem-mcp/ held 71 flat .py files (app modules, dev scripts

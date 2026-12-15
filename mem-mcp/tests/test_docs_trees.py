@@ -32,6 +32,8 @@ def _tree_names(doc):
 def _package_modules():
     names = [p.name[:-3] for p in HERE.glob("*.py") if not p.name.startswith("test_")]
     names += [p.name[:-3] for p in (HERE / "scripts").glob("*.py")]
+    names += [p.name[:-3] for p in (HERE / "src" / "mem_mcp").rglob("*.py")
+              if p.name != "__init__.py"]
     return sorted(names)
 
 

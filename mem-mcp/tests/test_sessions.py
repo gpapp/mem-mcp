@@ -175,7 +175,7 @@ class Python311AnnotationTests(unittest.TestCase):
         3.11 container. Pinning it directly means removing that one line is
         caught here by name, not merely implied by the check above.
         """
-        source = open(os.path.join(HERE, "sessions.py"), encoding="utf-8").read()
+        source = open(os.path.join(HERE, "src/mem_mcp/core/sessions.py"), encoding="utf-8").read()
         self.assertIn("from __future__ import annotations", source,
                       "sessions.py must defer annotations: the container is 3.11 "
                       "and the class order below requires it")
@@ -189,8 +189,8 @@ class Python311AnnotationTests(unittest.TestCase):
         pins the reason the import is there, so removing either the class order
         or the import is a deliberate, visible choice.
         """
-        with open(os.path.join(HERE, "sessions.py"), encoding="utf-8") as handle:
-            tree = ast.parse(handle.read(), "sessions.py")
+        with open(os.path.join(HERE, "src/mem_mcp/core/sessions.py"), encoding="utf-8") as handle:
+            tree = ast.parse(handle.read(), "src/mem_mcp/core/sessions.py")
         order = [n.name for n in tree.body if isinstance(n, ast.ClassDef)]
         self.assertLess(
             order.index("VaultSessionMiddleware"), order.index("VaultSession"),

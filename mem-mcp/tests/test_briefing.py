@@ -216,7 +216,7 @@ class ManagerSourceTests(unittest.TestCase):
     """The wiring, which no behavioural test here can reach."""
 
     def setUp(self):
-        self.manager = _source("brief_manager.py")
+        self.manager = _source("src/mem_mcp/domain/brief_manager.py")
 
     def test_the_fallback_is_rendered_before_the_model_is_asked(self):
         body = _function_body(self.manager, "db_build_brief")
@@ -248,13 +248,13 @@ class ManagerSourceTests(unittest.TestCase):
 
 class RouteWiringTests(unittest.TestCase):
     def test_both_brief_routes_exist(self):
-        source = _source("gui.py")
+        source = _source("src/mem_mcp/api/gui.py")
         self.assertIn('@web_app.get("/api/clients/{client_id}/brief"', source)
         self.assertIn('@web_app.get("/api/contexts/{context_id}/brief"', source)
 
     def test_the_mcp_tool_was_retired_from_the_surface(self):
         # client_brief was removed from MCP (zero-use context diet); GUI/API remains.
-        source = _source("mcp_tools.py")
+        source = _source("src/mem_mcp/api/mcp_tools.py")
         self.assertNotIn('monitor_mcp_tool("client_brief"', source)
         self.assertNotIn("async def client_brief(", source)
 
