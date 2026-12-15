@@ -72,36 +72,114 @@ matter are kept below, and the history remains in `task_history.md` and git.
 - `--fixed` mode + `schema_for_role()` pinned by `FixedPipelineTests`;
   coded sample pinned by `CodedCasesTests`.
 
-## Current run status
+## Full all-roles rerun results (2026-12-15)
 
-The full rerun (all 18 pulled chat models × vendor/`--fixed` ×
-scope/keywords/people) was **stopped twice before completion on
-2026-12-15 by instruction**. First after 8 models on the previous
-labelled sample (`Organisation A`, `Person Alpha`, …); those partials
-were discarded when the sample was renamed to the unique invented
-names above. The relaunched run on the renamed sample was stopped
-again at the Ministral-fixed boundary (12 of 18 models finished both
-conditions, scope/keywords/people only), and those partials were
-discarded too: the harness was then extended to **all seven roles**
-with realistic corner cases — people_bind 12 (incl. no-match and
-low-information abstention cases), search_rewrite 15 (incl.
-filter-only, acronym and first-name-only queries), merge 10 (incl. a
-conflicting-records case), live 7 (incl. a smalltalk-only case that
-must leave the note unchanged and a garbled-ASR case). The sample now
-carries renamed coded + legacy: scope 16, keywords 15, people 15,
-people_bind 12, search_rewrite 15, merge 10, live 7 = 90 cases per
-model-condition. A full rerun on this harness (18 models × vendor/
-`--fixed` × all roles, think off) follows; results go in a single
-table here (scope client/context/related, keyword invented share,
-people recall/hallucinated, bind correct, rewrite echoes, merge
-retention, live smalltalk leaks, vendor → fixed), updated in place.
-Preliminary analysis of the discarded partials (chat record only, no
-numbers kept) suggested no incumbent switch was justified: after the
-`context_named_in_text` guard, the context gap to the best
-challengers was ~1 case in 16.
+Completed 2026-12-15 (started 10:35:05, finished 13:16:55): all 18 pulled
+chat models × vendor-card sampling and `--fixed` × all seven bench roles,
+`think: False`, `num_ctx` 16332, one resident at a time, `bench.json`
+persisted after every call (3,240 calls). The two earlier stopped runs
+(scope/keywords/people only, on the previous labelled sample and then the
+renamed sample) were discarded; their preliminary chat-only reading —
+no switch justified, post-guard context gap ~1/16 — is what this table
+was checked against. Scope context is shown post-guard: a context the
+model invented for a project the item never names counts as correct here,
+because production's `context_named_in_text` drops it to null (substring
+approximation against the item text). Raw context counts are ~2–5 lower
+for the incumbents (granite 9, nemotron 9–10 of 16) and 0–2 lower for the
+best challengers.
 
-Findings that remain valid independent of the stopped run are kept under
-"Still open / cautions" below.
+| Model | Cond | Scope client/ctx-guard/related (of 16) | Kw invented share (total) | People recall (miss/hall) | Bind (of 12) | Rewrite echo/filter-echo | Merge ret_min mean (worst) | Live smalltalk | Errors/empty |
+|---|---|---|---|---|---|---|---|---|---|
+| granite3.3:2b (extraction incumbent) | vendor | 11/13/12 | 0.030 (5) | 0.87 (1/2) | 1 | 3/0 | 0.72 (0.58) | 3 | 0/0 |
+| granite3.3:2b (extraction incumbent) | fixed | 11/13/12 | 0.026 (5) | 0.86 (1/9) | 1 | 3/0 | 0.72 (0.58) | 5 | 0/0 |
+| nemotron-3-nano:4b (judgement incumbent) | vendor | 12/13/12 | 0.047 (7) | 0.76 (9/0) | 4 | 3/0 | 0.74 (0.52) | 0 | 0/0 |
+| nemotron-3-nano:4b (judgement incumbent) | fixed | 14/14/12 | 0.027 (4) | 0.82 (5/1) | 6 | 3/0 | 0.80 (0.55) | 0 | 0/0 |
+| phi4-mini | vendor | 12/13/11 | 0.000 (0) | 0.73 (8/0) | 10 | 4/0 | 0.68 (0.50) | 1 | 0/0 |
+| phi4-mini | fixed | 12/13/11 | 0.013 (2) | 0.83 (2/1) | 10 | 4/0 | 0.68 (0.50) | 6 | 0/0 |
+| qwen3.5:4b | vendor | 15/15/12 | 0.055 (6) | 0.84 (3/2) | 10 | 4/0 | 0.73 (0.50) | 1 | 0/0 |
+| qwen3.5:4b | fixed | 15/15/12 | 0.037 (4) | 0.93 (0/1) | 10 | 4/0 | 0.73 (0.50) | 1 | 0/0 |
+| qwen3.5:2b-q4_K_M | vendor | 14/14/13 | 0.099 (10) | 0.80 (7/1) | 9 | 1/1 | 0.74 (0.41) | 0 | 0/0 |
+| qwen3.5:2b-q4_K_M | fixed | 14/14/13 | 0.047 (5) | 0.93 (0/4) | 9 | 1/1 | 0.74 (0.41) | 4 | 0/0 |
+| gemma3:4b-it-q4_K_M | vendor | 13/15/15 | 0.023 (3) | 0.89 (4/1) | 5 | 4/0 | 0.76 (0.50) | 0 | 0/0 |
+| gemma3:4b-it-q4_K_M | fixed | 13/15/14 | 0.016 (2) | 0.89 (4/1) | 6 | 4/0 | 0.75 (0.50) | 0 | 0/0 |
+| batiai/gemma4-e2b:q4 | vendor | 15/15/11 | 0.000 (0) | 0.93 (0/1) | 9 | 4/0 | 0.79 (0.50) | 0 | 0/0 |
+| batiai/gemma4-e2b:q4 | fixed | 15/15/12 | 0.000 (0) | 0.93 (0/1) | 10 | 4/0 | 0.79 (0.50) | 0 | 0/0 |
+| granite4:micro | vendor | 12/14/4 | 0.000 (0) | 0.83 (6/1) | 9 | 3/3 | 0.66 (0.50) | 0 | 0/0 |
+| granite4:micro | fixed | 12/14/4 | 0.000 (0) | 0.89 (4/1) | 9 | 3/3 | 0.66 (0.50) | 1 | 0/0 |
+| granite-4.2-3b-GGUF:Q4_K_M | vendor | 15/15/13 | 0.023 (2) | 0.87 (1/0) | 1 | 4/3 | 0.80 (0.61) | 0 | 0/0 |
+| granite-4.2-3b-GGUF:Q4_K_M | fixed | 15/15/13 | 0.023 (3) | 0.87 (1/0) | 0 | 3/3 | 0.73 (0.55) | 0 | 0/0 |
+| gemma-4-E2B-it-qat-q4_0 (official) | vendor | 14/15/9 | 0.013 (2) | 0.93 (0/1) | 11 | 3/3 | 0.80 (0.70) | 0 | 0/0 |
+| gemma-4-E2B-it-qat-q4_0 (official) | fixed | 14/15/12 | 0.007 (1) | 0.93 (0/1) | 11 | 4/1 | 0.81 (0.71) | 0 | 0/0 |
+| LFM2.5-2.6B-GGUF:Q4_K_M | vendor | 0/0/0 | 0.000 (0) | 1.00 (0/0) | 2 | 0/0 | 0.81 (0.50) | 1 | 0/66 |
+| LFM2.5-2.6B-GGUF:Q4_K_M | fixed | 0/0/0 | 0.000 (0) | 1.00 (0/0) | 2 | 0/0 | 0.86 (0.77) | 0 | 0/67 |
+| Ministral-3-3B:Q4_K_M | vendor | 13/15/15 | 0.009 (1) | 0.47 (16/0) | 9 | 3/3 | 0.68 (0.58) | 0 | 0/0 |
+| Ministral-3-3B:Q4_K_M | fixed | 13/15/15 | 0.013 (2) | 0.93 (0/0) | 9 | 3/3 | 0.68 (0.58) | 0 | 0/0 |
+| SmolLM3-3B:Q4_K_M | vendor | 14/14/15 | 0.015 (2) | 0.62 (9/0) | 9 | 4/0 | 0.87 (0.50) | 0 | 0/0 |
+| SmolLM3-3B:Q4_K_M | fixed | 14/14/15 | 0.053 (10) | 0.77 (8/5) | 9 | 4/0 | 0.87 (0.50) | 2 | 0/0 |
+| LFM2.5-1.2B-Instruct:Q4_K_M | vendor | 12/13/2 | 0.393 (39) | 0.89 (4/4) | 0 | 1/1 | 0.58 (0.30) | 6 | 0/0 |
+| LFM2.5-1.2B-Instruct:Q4_K_M | fixed | 12/13/1 | 0.223 (34) | 0.87 (1/6) | 3 | 1/0 | 0.62 (0.46) | 6 | 0/0 |
+| LFM2-2.6B-GGUF:Q4_K_M | vendor | 13/13/4 | 0.057 (6) | 0.60 (14/1) | 7 | 3/1 | 0.66 (0.48) | 1 | 0/0 |
+| LFM2-2.6B-GGUF:Q4_K_M | fixed | 14/15/3 | 0.043 (5) | 0.75 (8/1) | 8 | 4/1 | 0.68 (0.54) | 2 | 0/0 |
+| Falcon-H1-1.5B-Deep:Q4_K_M | vendor | 14/14/10 | 0.000 (0) | 0.93 (0/1) | 9 | 3/2 | 0.82 (0.57) | 2 | 0/0 |
+| Falcon-H1-1.5B-Deep:Q4_K_M | fixed | 14/14/10 | 0.007 (1) | 0.93 (0/1) | 9 | 3/2 | 0.82 (0.57) | 3 | 0/0 |
+| Tiny Aya Global (NeonIH) | vendor | 12/14/10 | 0.016 (2) | 0.86 (5/1) | 8 | 3/0 | 0.68 (0.50) | 1 | 0/0 |
+| Tiny Aya Global (NeonIH) | fixed | 12/13/11 | 0.021 (3) | 0.93 (0/1) | 8 | 3/0 | 0.68 (0.50) | 4 | 0/0 |
+| Nanbeige4.2-3b | vendor | 15/15/11 | 0.013 (1) | 0.91 (1/1) | 11 | 4/0 | 0.79 (0.67) | 6 | 0/0 |
+| Nanbeige4.2-3b | fixed | 0/0/0 | 0.000 (0) | 0.00 (0/0) | 11 | 4/0 | 0.82 (0.71) | 8 | 46/46 |
+
+**Reading of the table.**
+
+- **No incumbent change is justified.** The strongest challengers are
+  close on scope but each carries a role-level defect the incumbents do
+  not share across the board: granite-4.2-3b is the best scope+keywords
+  row (fixed: 15/15/13, kw 0.023, people 0.87 with 0 hallucinated) but
+  its people_bind collapses (1/12 vendor, 0/12 fixed — the same shape
+  failure as the granite3.3 incumbent's 1/12 both conditions);
+  batiai/gemma4-e2b is disciplined everywhere (kw 0 invented, people
+  0.93 both, bind 9→10) but trails on merge retention (0.79 mean, worst
+  0.50) and is the same family that missed the client outright on the
+  simplified fictional probe; the official Gemma-4 QAT build has the
+  best bind (11/12 both) and best merge worst-case (0.70–0.71) with
+  clean people (0.93, 0 missed) — the most complete challenger, held
+  back mainly by scope related (9–12/16) and the schema-adoption
+  question below. Post-guard context: incumbents 13–14/16, best
+  challengers 15/16 — a 1–2 case gap on 16 cases.
+- **`--fixed` ≈ vendor overall, with named exceptions.** Schema+greedy
+  mainly changes structure, as before. Notable same-model swings:
+  Ministral people recall 0.47→0.93 (16 missed → 0); nemotron client
+  12→14, people 0.76→0.82, bind 4→6; granite3.3 people hallucination
+  2→9 under fixed (leaked prompt-example names); phi4-mini keywords
+  0→2 invented and live smalltalk 1→6; SmolLM3 keywords 0.015→0.053
+  with hallucination 0→5. Greedy+schema is not uniformly safer.
+- **Bind is the incumbents' weakest shipped role.** granite3.3 scores
+  1/12 in both conditions (malformed bind answers, 0 wrong binds — it
+  abstains/breaks shape rather than misbinding); nemotron 4→6/12.
+  phi4-mini, both qwen3.5 sizes and batiai score 9–10/12; QAT and
+  Nanbeige 11/12. Any future extraction/judgement swap must be scoped
+  per role, not per model.
+- **LFM2.5-2.6B fails on shipped token caps:** its always-think GGUF
+  template burns the per-case `num_predict` budget before any visible
+  content, returning empty answers for 66/90 (vendor) and 67/90 (fixed)
+  calls — every scope, keywords and search_rewrite call empty. Its
+  merge answers are non-empty (retention 0.81/0.86) and its people
+  recall (0.93–1.00) is computed over the few non-empty answers only;
+  treat the row as a failure except for that merge note.
+- **Nanbeige under `--fixed` reproduces the sampler-init failure on
+  shipped prompts:** all 46 schema-role calls error
+  (`Failed to initialize samplers`), the 44 unstructured-role calls run
+  (bind 11/12, merge 0.82). Vendor-condition Nanbeige scope is strong
+  (15/15/11) but residency/speed (~6.2 GB, ~6 tok/s, think leakage)
+  remain disqualifying.
+- **Related discipline** is the weakest scope slot everywhere
+  (granite4:micro 4/16 both conditions; LFM2.5-1.2B 2→1; Tiny Aya
+  fixed context 8 raw/13 guard). Live smalltalk: nemotron 0/0 and
+  QAT/batiai/granite-4.2/Ministral 0 both conditions; incumbents'
+  granite leaks 3→5.
+- LFM2.5-1.2B-Instruct has the worst keyword invention (0.39 vendor,
+  0.22 fixed; 39/34 invented terms).
+
+Raw tables: `bench.json` per model-condition under
+`/tmp/opencode/bench_big/` (session-local, not committed).
 
 ## Still open / cautions
 
@@ -117,6 +195,6 @@ Findings that remain valid independent of the stopped run are kept under
   plus think leakage, and broken by schema sampling. Tiny Aya Global —
   scope discipline failures and derived/snake_case keywords. Neither is a
   swap for any role.
-- No incumbent changes from this run so far. Any future role discussion for
+- No incumbent changes from this run. Any future role discussion for
   any model still requires its `model_bench.py` numbers per role — now
   this table — plus the guard contract.

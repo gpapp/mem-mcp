@@ -5,6 +5,31 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Full all-roles coded-sample rerun completed; no incumbent change
+
+18 chat models x vendor-card sampling and `--fixed` (temperature 0.0 /
+top_p 1.0 / repeat 1.0 + JSON-schema `format`) x all seven bench roles on
+the renamed coded sample (scope 16, keywords 15, people 15, people_bind
+12, search_rewrite 15, merge 10, live 7 = 90 cases per model-condition;
+3,240 calls; `think: False`). Full results table:
+`docs/tiny-model-tests.md` -> "Full all-roles rerun results".
+
+**The one thing to rediscover later.** Post-guard scope context puts the
+incumbents at 13-14/16 vs 15/16 for the best challengers — a 1-2 case gap
+that does not justify a swap, and each challenger carries a role defect:
+granite-4.2-3b's bind collapses (0-1/12, like granite3.3's 1/12), batiai's
+merge worst-case is 0.50, QAT is the most complete challenger (bind 11/12,
+merge worst 0.70) but trails on `related`. Also load-bearing: LFM2.5-2.6B
+returns empty answers under shipped per-case token caps (66-67 of 90 calls)
+because its always-think template burns the budget, and Nanbeige's 46
+schema-role calls error on sampler init under `--fixed` exactly as the
+simplified probe found. `--fixed` vs vendor is a wash overall with named
+exceptions both ways (Mistral people 0.47->0.93; granite hallucination
+2->9).
+
+---
+
+
 # Bench harness extended to all roles with corner cases; full rerun relaunched
 
 **Shipped:** the commit containing this entry.
