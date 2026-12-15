@@ -5,6 +5,20 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Coded people texts gain first-name-only mentions
+
+**What shipped.** Several coded people texts in `model_bench.py` now also
+refer to gold people by first name only (Maren confirmed…, Jonas promised…,
+a bare-first-name speaker turn in the XL transcript, a first-name variant in
+the case-duplicate trap), matching how real notes shorten names after first
+introduction. Gold is unchanged — full names are given elsewhere in each
+text — and one new trap person (Tomasz, first name only, no surname anywhere)
+is deliberately excluded from gold in the no-people case. Two tests pin it
+(bare-first-name presence per designated case; Tomasz present but not gold);
+the capitalised-token lint allows Tomasz. Full focused suite green.
+
+---
+
 # Coded sample renamed to unique invented names; rerun stopped
 
 **What shipped.** The background coded-sample rerun was stopped by

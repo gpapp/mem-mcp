@@ -626,7 +626,7 @@ class CodedCasesTests(unittest.TestCase):
                    "Archive", "Renewal", "Umberfield", "Council", "Maren",
                    "Oskol", "Jonas", "Perlmutter", "Priya", "Nandakumar",
                    "Felix", "Aramovich", "Daymark", "Fenwick", "Speaker",
-                   "Client:", "Project:", "I"}
+                   "Tomasz", "Client:", "Project:", "I"}
         for role in ("scope", "keywords", "people"):
             for case in self._coded(role):
                 text = self._coded_text(role, case)
@@ -642,6 +642,34 @@ class CodedCasesTests(unittest.TestCase):
             text = self._coded_text("people", case).lower()
             for name in case["expect"].get("names") or []:
                 self.assertIn(name.lower(), text, case["id"])
+
+    def test_coded_people_texts_include_first_name_mentions(self):
+        # Noise: gold people are also referred to by first name only. That
+        # must neither create extra gold entries (no surname is given in
+        # that mention) nor lose the full-name gold given elsewhere.
+        designated = ["coded-ppl-short-two", "coded-ppl-referenced-absent",
+                      "coded-ppl-parenthetical", "coded-ppl-medium-agenda",
+                      "coded-ppl-medium-firstlabel-full",
+                      "coded-ppl-medium-possessive",
+                      "coded-ppl-medium-case-duplicates",
+                      "coded-ppl-medium-speaker-labels", "coded-ppl-long-sync",
+                      "coded-ppl-long-handover", "coded-ppl-xl-transcript"]
+        by_id = {c["id"]: c for c in self._coded("people")}
+        for case_id in designated:
+            case = by_id[case_id]
+            text = self._coded_text("people", case)
+            hits = []
+            for name in case["expect"].get("names") or []:
+                first, surname = name.split(" ", 1)
+                if re.search(rf"\b{first}(?! {surname})\b", text):
+                    hits.append(first)
+            self.assertTrue(hits, f"{case_id}: no bare first-name mention")
+
+    def test_first_name_only_person_is_not_in_gold(self):
+        case = {c["id"]: c for c in self._coded("people")}["coded-ppl-no-people"]
+        text = self._coded_text("people", case)
+        self.assertIn("Tomasz", text)
+        self.assertEqual(case["expect"].get("names"), [])
 
     def test_coded_keywords_include_short_and_long_tiers(self):
         sources = [c["expect"]["source"] for c in self._coded("keywords")]

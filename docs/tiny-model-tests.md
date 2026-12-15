@@ -31,7 +31,10 @@ matter are kept below, and the history remains in `task_history.md` and git.
   Jonas Perlmutter, Priya Nandakumar, Felix Aramovich; tools/places such
   as the Daymark calendar and the Fenwick office) — no real client,
   project, person, technology or place names, and no weekdays/months in
-  the coded texts. `Speaker N` labels remain generic by design: they are
+  the coded texts. People are also referred to by first name only in
+  several people texts (noise: gold stays the full names given elsewhere;
+  one first-name-only person, Tomasz, is deliberately not gold).
+  `Speaker N` labels remain generic by design: they are
   labels, not names, and gold excludes them. A lint test
   (`CodedCasesTests`) bans known real/fictional names and unapproved
   capitalised tokens in the coded cases.

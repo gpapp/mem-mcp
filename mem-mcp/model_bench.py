@@ -1350,7 +1350,8 @@ reports, and the group adopted them with one amendment about the archive
 labels. Felix Aramovich confirmed the access card replacement queue for the
 annex door, and asked for a second facilities contact because the
 cancellation list syncs only once a day. The invoice numbering change was
-noted without discussion.
+noted without discussion. Priya flagged the archive labels again in her
+closing note.
 """
 
 _PPL_PARA_3 = """Maren Oskol asked whether the survey results on flexible hours change
@@ -1364,7 +1365,8 @@ _PPL_PARA_4 = """Jonas Perlmutter closed the session with the onboarding checkli
 New starters wait a few days for the annex door reader to accept the new
 access card, and the buddy scheme still lacks volunteers in two teams.
 The checklist owner verifies mailbox group membership on the first day,
-which fixed the routing gaps from the numbering scheme change.
+which fixed the routing gaps from the numbering scheme change. Jonas
+confirmed the mailbox check stays on the first day.
 """
 
 _PPL_XL_TRANSCRIPT = """## Transcript: planning call
@@ -1419,13 +1421,18 @@ retention period.
 Speaker 4: Jonas Perlmutter will announce the on-call phone number change in
 the team channel after this call. the printed rota update follows the
 same day, to close the lag that caused the missed handover note.
+
+Speaker 3: Maren, can you chase the export mapping before the schedule is
+published? Felix, please confirm the reader queue stays visible.
 """
 
 CODED_PEOPLE = [
     ("coded-ppl-short-two", """## Quick sync
 
 Maren Oskol joined the call to confirm the training room booking, and
-Jonas Perlmutter agreed to send the updated participant list afterwards. The
+Jonas Perlmutter agreed to send the updated participant list afterwards.
+Maren confirmed the room is large enough, and Jonas promised the export
+mapping before the schedule deadline. The
 booking export still needs the room capacity column mapped before the
 schedule can be published.
 """, ["Maren Oskol", "Jonas Perlmutter"]),
@@ -1433,22 +1440,24 @@ schedule can be published.
 
 Maren Oskol presented the rota spreadsheet changes. Priya Nandakumar could
 not attend the session but had sent written comments on the swap rules,
-which the group adopted with one amendment. The on-call phone number
+which the group adopted with one amendment. Priya had flagged the swap
+rules in her comments, and Maren adopted them unchanged. The on-call phone number
 change still needs announcing in the team channel.
 """, ["Maren Oskol", "Priya Nandakumar"]),
     ("coded-ppl-parenthetical", """## Arrival and introductions
 
 Jonas Perlmutter (coordinator) opened the session and welcomed the Fenwick office
 team. Felix Aramovich brought the printed access card queue and asked for a
-second facilities contact. The shared calendar tool export was checked
-against the room list before the agenda was agreed.
+second facilities contact. The Daymark calendar export was checked
+against the room list before the agenda was agreed. Felix stayed to hand
+out the replacement cards after Jonas closed the introductions.
 """, ["Jonas Perlmutter", "Felix Aramovich"]),
     ("coded-ppl-no-people", """## Facilities notice
 
 The Fenwick office annex door reader is being replaced, and the old access
-cards will stop working at that door from the changeover day. Replacement
-cards are issued by team order, and the cancellation list for lost cards
-syncs once a day through the facilities desk.
+cards will stop working at that door from the changeover day. Tomasz from
+the facilities desk issues the replacement cards in team order, and the
+cancellation list for lost cards syncs once a day through the facilities desk.
 """, []),
     ("coded-ppl-medium-agenda", """## Agenda and actions
 
@@ -1464,6 +1473,9 @@ change, Jonas Perlmutter confirms trainer availability for the invoice
 session, and Priya Nandakumar labels the two unlabelled archive boxes. The
 access card queue was noted as a facilities item without an owner from
 this group.
+
+Maren chased the trainer list, Jonas chased the room list, and Priya
+finished the archive labels.
 """, ["Maren Oskol", "Jonas Perlmutter", "Priya Nandakumar"]),
     ("coded-ppl-medium-firstlabel-full", """## Introductions for the record
 
@@ -1471,7 +1483,8 @@ Only Maren was named on the invitation list, so the minutes record the
 first mention in short form. Maren Oskol then introduced herself properly
 at the start of the session and presented the retention schedule for old
 reports. Jonas Perlmutter, who had sent apologies for the late start, joined
-for the rota spreadsheet item and confirmed the swap rules.
+for the rota spreadsheet item and confirmed the swap rules. Jonas then
+left for the next session, and Maren closed the introductions.
 
 The group agreed the printed rota lag needs a weekly print right after
 the edit round. The retention schedule itself was adopted unchanged.
@@ -1481,7 +1494,8 @@ the edit round. The retention schedule itself was adopted unchanged.
 Felix Aramovich's rota spreadsheet became the shared version after the
 handover, because the comments column now carries the swap flags. Jonas Perlmutter
 took over the printed rota duty and will announce edits in the team channel. The old private copies were archived in the shared drive next
-to the invoice register, with a note that they are stale.
+to the invoice register, with a note that they are stale. Felix kept the
+only live copy after the handover.
 
 The on-call phone number changed twice this quarter, and both changes are
 recorded in the spreadsheet history tab. Public holiday coverage stays
@@ -1493,7 +1507,8 @@ MAREN OSKOL confirmed the training room capacity after the annex change,
 and maren oskol sent the updated participant list afterwards. Jonas Perlmutter
 agreed to chase the calendar export mapping with the supplier. The
 same people appear under several capitalisations in the notes, because
-the minutes were merged from two note takers.
+the minutes were merged from two note takers. Maren then corrected the
+capacity figure in the merged note.
 
 The group agreed to keep one merged record and to discard the duplicates.
 The access card queue remains a facilities item.
@@ -1502,6 +1517,7 @@ The access card queue remains a facilities item.
 
 Speaker 1: the roster spreadsheet is updated and the swap column now flags overlaps.
 Speaker 2: Maren Oskol confirmed the training room capacity after the annex change.
+Speaker 2: Maren confirmed that, and the export fix is with the supplier.
 Speaker 3: the export still fails for recurring bookings.
 Speaker 1: the next check-in covers the access card queue only.
 """, ["Maren Oskol"]),
