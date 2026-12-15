@@ -5,6 +5,19 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Tiny-model test record cleaned up to a current-state document
+
+**What shipped (record only).** `docs/tiny-model-tests.md` was rewritten:
+the accumulated run-by-run narratives from the December smoke/fictional
+probes (superseded results and already-addressed structural errors) were
+removed, leaving protocol, harness state, the current coded-sample rerun
+results table, still-valid findings, and open cautions. The full 18-model
+rerun it tracks was still in flight at cleanup time (8 of 18 models
+complete, table marked partial); remaining rows are filled in place when
+their runs finish. Run history stays in this file and in git.
+
+---
+
 # Fixed-pipeline parity rerun for all 18 chat models
 
 **What shipped (measurement + record).** Every fictional probe was re-run

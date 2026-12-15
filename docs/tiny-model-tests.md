@@ -1,57 +1,130 @@
-# Tiny-model live tests (2026-12)
+# Tiny-model tests
 
-Measured evaluations of small candidate chat models against the incumbents
-(granite3.3:2b extraction, nemotron-3-nano:4b judgement), run live in the
-ollama container on the 4 GB GTX 1650 shared with ASR at
-`OLLAMA_CONTEXT_LENGTH=16332`. Moved verbatim from AGENTS.md (Critical
-Config) on 2026-12-15; AGENTS.md keeps only a pointer here.
+Current-state record for small candidate chat models evaluated against the
+incumbents (extraction `granite3.3:2b`, judgement `nemotron-3-nano:4b`;
+embedder `nomic-embed-text` is not a chat candidate and must not change).
+Measured live in the ollama container (Ollama 0.40.22 pinned) on a 4 GB
+GTX 1650 shared with ASR at `OLLAMA_CONTEXT_LENGTH=16332`.
 
-- **Two candidates were measured live in the ollama container (2026-12) and rejected; neither is a swap for any role.** Both were pulled/imported into the pinned `ollama:0.34.4` container, probed with mem-mcp-shaped calls (`system`+`user`, `temperature: 0`, `think: false`), and removed again; the container model list is back to its original six. The bars are the incumbents': granite extraction at 99.0% keyword precision with 0 invented and people F1 0.938, nemotron judgement at 0 scope nulls, on a 4 GB GTX 1650 shared with ASR at `OLLAMA_CONTEXT_LENGTH=16332`.
-  - **`Nanbeige4.2-3B` instruct Q4_K_M** (`ndavat/nanbeige4.2-3b`, 2.6 GB): Ollama 0.34.4 *does* load it (architecture `nanbeige` supported), so runtime support is not the blocker. It fails on contract and residency: on the EPAM-handover scope probe (no project named) it invented `context: "PPC"` — EPAM's first context, the exact failure `context_named_in_text` guards against — and fabricated `related: ["AI Hub"]`; people extraction leaked a `</think>` marker plus a duplicated JSON array despite `think: false`; at production `num_ctx=16332` it is resident at 6.2 GB with a 57% CPU / 43% GPU split at ~6 tok/s decode (the 2-loop architecture runs 44 layer-passes per token, so file size understates compute), which makes merge drafts a ~16-minute job. One keywords sample passed; one sample is not granite's measured bar.
-  - **`bartowski/CohereLabs_tiny-aya-global-GGUF:Q4_K_M`** (tested via the equivalent official ModelScope file, 2,143,977,056 bytes — HuggingFace anonymous access returned 401 from this host): Ollama 0.34.4 recognizes `cohere2` Q4_K_M (3.349B params, GGUF metadata context_length 500000, sliding_window 4096, completion-only capabilities, CC-BY-NC-4.0). Residency and speed are genuinely good — 2.4 GB resident at `num_ctx=16332`, 100% GPU, ~55 tok/s decode, and an 11,781-token needle probe at 16,332 context recalled its start-of-prompt target, so the ">8192 is unusable" worry was wrong at least to ~12k tokens (the 500k metadata claim itself remains unproven and is not the deciding factor). It is rejected on contract quality, on smoke probes (simplified scope prompt, so a smoke failure rather than a full `model_bench` result): the scope probe returned `{"client": null, "context": ["Handover meeting", "runbook by Friday"], "related": ["EPAM", "SAP"]}` at both 8192 and 16332 — client missed, context wrong-typed and invented from the note's own phrases, `related` free-form — which is precisely the permanent-loss shape the nemotron 0-null bar exists to exclude. Keywords were a clean JSON array with one derived term (`invalidation` for the source's `invalidate`), below granite's 0-invented bar; people names were correct but wrapped in a fenced `` ```json `` block. A multilingual-tuned 3.3B is not where English diary contracts win.
-  - The arbiter for any future candidate is still `model_bench.py` per role, run on the host; a smoke probe that fails scope discipline ends the evaluation, because a wrong scope verdict is stamped permanent (`scopeCheckedSig`) while a slow one is merely slow.
-  - **Re-checked at vendor-recommended parameters; conclusions unchanged, and no Ollama update is needed.** The first probes deviated from the vendors' settings in three ways, which had to be closed before the rejections above could stand: `temperature: 0` against Nanbeige's `generation_config.json` (`temperature 0.6`, `top_p 0.95`, `top_k 20`) and Tiny Aya's README example (`temperature 0.1`, `top_p 0.95`); Tiny Aya first imported with a raw `{{ .Prompt }}` template because the official ModelScope GGUF carries no `chat_template`; and Nanbeige's `think: false` knob is inert under the `ndavat` template, which always emits an empty think block with no `.Think` conditional. Retested at vendor sampling, Nanbeige reproduced the identical scope invention, `</think>` leak, and invented keyword terms (`"new platform"`, `"embedding model swap"`), with residency/speed unchanged. Tiny Aya was retested via `NeonIH/tiny-aya-global-tools` (same Q4_K_M blob, proper native Cohere template with system/developer preambles and stop tokens) at `temperature 0.1`, `top_p 0.95`: scope still returned `{"client": null, "context": ["PPC", "AI Hub", "DB AI Adoption"], "related": ["EPAM", "SAP"]}` at both 8192 and 16332, keywords still derived `invalidation`, people still fenced. **Ollama 0.34.4 is sufficient for both** — neither `cohere2` nor `nanbeige` appears in Ollama's `convert/` at 0.34.4 or the latest 0.40.22 (both run via the vendored llama.cpp, which already loads them), and no 0.35–0.40.22 release note changes templates for either; Tiny Aya's template gap was GGUF metadata, not an Ollama defect. Note also that production `common.py` pins `temperature 0.0`/`think: False` for every call, so a model that only behaved at sampling temperatures would need a code change to adopt at all — neither candidate passes even at its own recommended settings.
-  - **Full rerun of every previously tested model at its card parameters, on Ollama 0.40.22 (2026-12-14, simplified probes, `num_ctx=16332`, `think: false`).** Parameters used: granite3.3:2b greedy 0.0; nemotron-3-nano:4b 0.6/0.95; phi4-mini 0.0 (its README examples are greedy); qwen3.5:2b and qwen3.5:4b 0.7/0.8/20 (instruct non-thinking general); gemma3:4b-it-q4_K_M and batiai/gemma4-e2b:q4 1.0/0.95/64; Nanbeige 0.6/0.95/20; Tiny Aya 0.1/0.95. **The incumbents fail this simplified scope probe too** — granite returned client SAP SE with context AI Hub, nemotron invented context PPC — which is why this probe is a relative smoke test only and the binding measurements remain the `model_bench.py` shipped-prompt results (granite 99.0%/0 invented, people F1 0.938; nemotron 0 scope nulls); the shipped prompt plus the `context_named_in_text` guard is the contract, not this probe. Relative outcomes: qwen3.5:4b was the only model to pass scope cleanly (`EPAM`/null/`[SAP SE]`) with clean keywords/people, but it is 3.5 GB resident at 30% CPU / 70% GPU and ~15-20 tok/s decode, and needs a full `model_bench` pass before any role discussion; qwen3.5:2b-q4_K_M and gemma3 fenced every answer and invented a context; gemma4-e2b put the client name in `context`; phi4-mini fenced and invented; Nanbeige and Tiny Aya reproduced their earlier failures. Granite 4 was probed separately the same day: the Ollama registry has no `granite4.2-3b` — the card `model_bench.py` encodes (temperature 1.0/top_p 0.95 across all tasks, verified on the ModelScope IBM card) — nor `granite4.1-3b`/`granite4.0-h-1b`, so `granite4:micro` (Granite 4.0 dense ~3B, 2.1 GB) was probed at those card parameters: client correct but `context: "SAP SE"` (the client name in the project slot) on a no-project-named note, keywords and people clean, 3.0 GB resident at 11% CPU / 89% GPU, ~35-42 tok/s decode. No incumbent changes. All pulled test models were removed afterwards (container back to its original six, nothing resident, GPU 68 MiB idle).
-  - **Fictional-sample rerun on level grounds (2026-12-15, Ollama 0.40.22, simplified probes, `num_ctx=16332`, `think: false`).** New samples were invented for the occasion — clients `Kestrel Vale Ltd (KVL)` [Harbour Ledger, Orchard Portal], `Bramblewick Foods` [Cold Store Routing], `Tidewater Instruments` [none]; a Solstice Hotels keywords text; Rosa Delacroix/Ken Watanabe people — no real client or project names, so no model could be flattered by having seen the vault's real scope. Every model got the identical prompts in a separate fresh conversation per task type (scope/keywords/people never shared a conversation), at its vendor-card sampling, one resident at a time; each model's quant, Modelfile template and baked parameters were inspected against its fitting card first, because request options override sampling but never the template (nemotron and qwen3.5:4b ship a raw `{{ .Prompt }}` template with thinking-mode baked defaults the probe had to override; ndavat's baked temperature 0.7 differs from its card's 0.6). Results: qwen3.5:4b again the only clean scope pass (`Kestrel Vale Ltd (KVL)`/null/`[]`, 3.5 GB at 37% CPU / 63% GPU, ~14-16 tok/s decode); granite3.3:2b, nemotron-3-nano:4b, phi4-mini and Tiny Aya invented the first-listed project `Harbour Ledger` on a note naming no project; Nanbeige got client and null right but over-linked both listed projects in `related` and still leaked think markers; gemma4-e2b returned disciplined nulls but missed the client entirely. On keywords/people, granite's terms were source-present but its people answer was a speaker-keyed object that literally includes the unidentified speaker; Tiny Aya slugified keywords into snake_case with invented terms; Nanbeige's people answer trailed a stray `</think>` and a duplicated array; phi4-mini fenced everything. The incumbents failing the same simplified probe is the point of the caveat above: this measures relative scope discipline on invented text, and the binding contract remains `model_bench.py` on shipped prompts. No incumbent changes. One operational note: a cleanup mistakenly removed this run's freshly pulled models and probe script mid-run; it was re-executed, and since then pulled models are left in place until explicitly told to remove them — the remaining pulls and probes were completed in the complete rerun immediately below.
+**The binding contract is the shipped prompt, not any smoke probe.**
+`model_bench.py` lifts the production prompts (`_SCOPE_SYSTEM`,
+`_EXTRACT_PREAMBLE`, `_KEYWORD_EXTRACT_TASK`, `_PEOPLE_EXTRACT_TASK`) and
+scores against them; the scope classifier's `context_named_in_text` guard
+(context must be named in the item and belong to the chosen client) is part
+of that contract. Simplified probes are relative indicators only — a wrong
+scope verdict is stamped permanent (`scopeCheckedSig`), a slow one is merely
+slow. Legacy measured bars on the old sample: granite keywords 99.0%
+precision / 0 invented, people F1 0.938; nemotron scope 0 nulls. Numbers
+from the expanded coded sample below are not directly comparable to those
+bars (harder, different cases).
 
-  - **Complete fictional rerun for all 13 chat models in one session (2026-12-15, Ollama 0.40.22, same fictional samples and protocol as the bullet above, `num_ctx=16332`, `think: false`, separate fresh conversation per task type, one resident at a time, unloaded between models, all pulled models left in place afterwards).** The four models not yet pulled were pulled first and inspected: `granite4:micro` (Q4_K_M, `go_template`), `hf.co/ibm-granite/granite-4.2-3b-GGUF:Q4_K_M` (Q4_K_M, GGUF chat template, thinking-capable), `hf.co/LiquidAI/LFM2.5-2.6B-GGUF:Q4_K_M` (Q4_K_M, GGUF chat template, thinking-capable, template always thinks), and the official `hf.co/google/gemma-4-E2B-it-qat-q4_0-gguf` (Q4_0, GGUF chat template, 4.63B params); none carried baked sampling overrides. Vendor-card sampling as before, plus granite4/granite-4.2 at 1.0/0.95, LFM2.5 at 0.1/top_k 50/repeat_penalty 1.1, Gemma-4 QAT at 1.0/0.95/64. **No model passed scope cleanly.** Inventing the first-listed project `Harbour Ledger` on a note naming no project: granite3.3:2b, nemotron-3-nano:4b, phi4-mini, gemma3:4b-it-q4_K_M, qwen3.5:2b-q4_K_M, granite4:micro, granite-4.2-3b and the Gemma-4 QAT build (the QAT build also omitted the `related` field entirely). Missing the client outright: batiai/gemma4-e2b (disciplined nulls) and Tiny Aya (client null, both projects wrong-typed as a `context` array, client name in `related`; keywords slugified to snake_case with invented `vector_invalidation`/`data_retention`/`model_updates`/`data_integrity`). Closest verdicts, both still disqualified on other grounds: LFM2.5-2.6B returned the correct client/null but over-linked both listed projects in `related`, fenced every answer, and its always-think template spent 1,118 eval tokens on the 30-token scope answer (444/279 on keywords/people; 2.0 GB resident at 100% GPU); Nanbeige returned the correct client/null/`[]` triple for the first time on this probe but prefixed every answer with an empty `<think>` block and remains 6.2 GB resident at 57% CPU / 43% GPU and ~6 tok/s. **qwen3.5:4b's earlier clean scope pass did not reproduce:** at its card sampling (temperature 0.7) it invented the second-listed project `Orchard Portal` this run — sampling variance on a single simplified probe, and exactly why the binding contract stays `model_bench.py` on shipped prompts plus the `context_named_in_text` guard. Other contract shapes: granite-4.2-3b answered keywords as comma-separated plain text, not a JSON array; granite3.3:2b answered keywords as key-keyed objects and people as a speaker-keyed object including the unidentified Speaker 3; nemotron and qwen3.5:4b split keywords into single words (31/21 terms against "up to 20"); gemma3, qwen3.5:2b and phi4-mini fenced the scope answer. Residency/decode at 16,332 context: granite3.3:2b 2.3 GB 100% GPU ~75 tok/s; qwen3.5:2b 1.8 GB 100% GPU ~65 tok/s; granite4:micro 3.0 GB 11/89 ~38 tok/s; granite-4.2-3b 3.1 GB 15/85 ~39 tok/s; nemotron 3.1 GB 14/86 ~28 tok/s; phi4-mini 3.8 GB 32/68 ~21 tok/s; gemma3 2.9 GB 38/62 ~15 tok/s; qwen3.5:4b 3.5 GB 37/63 ~13 tok/s; batiai/gemma4-e2b 1.6 GB 100% GPU ~69 tok/s; Gemma-4 QAT 1.7 GB 100% GPU ~70 tok/s despite its 4.3 GB file; Tiny Aya 2.4 GB 100% GPU ~55 tok/s. People extraction was exact for every model except granite3.3:2b (Speaker 3 inclusion above). **No incumbent changes:** the incumbents fail this simplified scope probe along with every candidate, which is the documented caveat — relative scope discipline on invented text only, never a role swap on this evidence. After the run: nothing resident, GPU 68 MiB idle, all 13 chat models plus `nomic-embed-text` left pulled.
+Earlier probe-by-probe narratives (2026-12-14/15 smoke and fictional runs)
+were removed in the 2026-12-15 cleanup of this file; conclusions that still
+matter are kept below, and the history remains in `task_history.md` and git.
 
-## Pipeline observations for later reference (2026-12-15)
+## Protocol
 
-Three pipeline fixes were proposed against the complete-rerun failures (vendor sampling, free-form JSON drift, always-think templates). Each was checked against the shipped pipeline and, where it matters, live. Findings, so a future reader does not re-derive them:
+- **Coded entities only.** Test texts use generic labels (`Organisation A`,
+  `Initiative One`, `Person Alpha`, `Speaker 1`, generic technology/place
+  descriptions) — no real client, project, person, technology or place
+  names, and no weekdays/months in the coded texts. A lint test
+  (`CodedCasesTests`) bans known real/fictional names and unapproved
+  capitalised tokens in the coded cases.
+- **Level grounds.** Every model gets identical prompts, `num_ctx=16332`,
+  `think: False` (production mode), one resident at a time with an unload
+  between models, and all pulled models are left in place afterwards.
+- **Two conditions.** Vendor-card sampling (default) versus `--fixed`
+  (temperature 0.0 / top_p 1.0 / repeat_penalty 1.0 plus Ollama JSON-schema
+  `format` for scope/keywords/people). The harness `--fixed` repeat penalty
+  1.0 deliberately differs from production extraction's 1.15, which exists
+  because greedy granite loops to a repeat-abort without it
+  (`common.py` EXTRACT_SAMPLING).
+- Case complexity is tiered from log aggregates (median real diary entry
+  ~67 words, long tail into thousands): short / medium / long / XL transcript.
 
-- **Fix 1 — kill vendor sampling (temperature 0.0): production already does this; as a probe change it is falsified for scope invention.** `get_llm_response` defaults to `temperature: 0.0` (`mem-mcp/common.py:951`, caller `options=` win at `:952-956`); extraction goes through `EXTRACT_SAMPLING` (temp 0.0, `repeat_penalty` 1.15, `repeat_last_n` 256, `common.py:1113-1117`) with one retry at 0.35/1.4 only on degenerate decodes (`:1119-1124`); the scope classifier call sends no options, so it gets temp 0.0 and no repeat penalty (`mem-mcp/migrate_client_context.py:594`). Vendor temperatures (0.7–1.0) ever entered only through `model_bench.py`/the fictional probes, by design (level-grounds vendor evaluation). Hypothesis tested live: granite3.3:2b at temperature 0.0/top_p 1.0/repeat_penalty 1.0 on the fictional scope note **still invented `Harbour Ledger` plus an invented `related` phrase** — byte-identical verdict with and without schema enforcement. Greedy decoding does not cure candidate-list priming; the deterministic `context_named_in_text` guard remains load-bearing regardless of sampling. Also note production extraction deliberately deviates from the proposed repeat_penalty 1.0: 1.15 exists because greedy granite loops to Ollama's repeat-abort (`common.py:1100-1112`).
-- **Fix 2 — Ollama native JSON Schema (`format`): was genuinely absent; verified live; now in the harness, not yet in production.** No `format` parameter existed anywhere in the chat path; production parsers are defensive (scope strips fences and regex-extracts `{...}`, splits string `related`, `migrate_client_context.py:595-611`). Live check on Ollama 0.40.22 with the scope schema (`client`/`context` as `anyOf` string-or-null, `related` required string array; keywords/people as string arrays): accepted as-is, and granite3.3:2b's structural drift disappeared — keywords key-keyed objects became a clean string array, people speaker-keyed object became a clean array. Limits, also observed live: schema fixes shape, not semantics — the same run still invented the project (Fix 1) and still listed the unidentified `Speaker 3` as a person. Harness support added to `model_bench.py`: `--fixed` mode = `FIXED_SAMPLING` (temp 0.0/top_p 1.0/repeat_penalty 1.0 for every model/role/think mode, deliberately not production-identical on the repeat penalty — see Fix 1) plus `schema_for_role()` schemas for scope/keywords/people only (people_bind/search_rewrite/merge/live return None: their shapes are model-judged and forcing one measures the schema, not the model), threaded through `chat(format=...)` and recorded per run (`fixed` flag). Eight tests pin it (`FixedPipelineTests`), including the `run()` call site. Production `common.py` still sends no `format` — adopting schema enforcement there is a separate, still-open decision.
-- **Fix 3 — strip always-think GGUF templates: partially already mitigated; a template override only matters for models nobody is adopting.** Production sends `think: False` (`common.py:963`) and strips `<think>…</think>` blocks (`:1066`). LFM2.5-2.6B's GGUF template ignores the flag (1,118 eval tokens on the 30-token scope answer in the complete rerun); Nanbeige's leakage is cheaper (empty think tags) and its real disqualifiers are residency/speed (6.2 GB, ~6 tok/s), which a template override cannot fix. A Modelfile `TEMPLATE` override closing the think block is possible via `ollama create --from`, but it is a per-model derived artifact justified only if LFM/Nanbeige were being adopted — they are not. The non-thinking candidates in the next bench round (LFM2.5-1.2B-Instruct, LFM2-2.6B, SmolLM3-3B with its `/no_think` tag) supersede the hack. The bench already records `thinking_chars` per run and the fictional probe now records `think_leaked`, so think burn stays measurable rather than anecdotal.
-- **Harness state after this pass:** `model_bench.py --fixed` (opt-in; default vendor-card behaviour unchanged and pinned by the pre-existing sampling tests); fictional probe updated in lockstep (`/tmp/opencode/fictional_fixed.py`: fixed sampling + schema by default, think-leak recording). Candidate pulls for Ministral-3-3B, SmolLM3-3B, LFM non-thinking variants and Falcon-H1-1.5B have since completed and been probed under both vendor and fixed conditions — see the parity section below. No incumbent changes.
+## Harness state
 
-## Fixed-pipeline parity rerun (2026-12-15)
+`mem-mcp/model_bench.py`:
 
-Every fictional probe re-run under fixed conditions (temperature 0.0 / top_p 1.0 / repeat_penalty 1.0 + JSON-schema `format` for scope/keywords/people, `num_ctx=16332`, `think: false`, identical fictional samples and protocol as the complete rerun above) for direct parity against the vendor-card results. Logs: `/tmp/opencode/fictional_fixed_all.log` (17 probes: fixed for the 13 prior chat models + vendor/fixed pairs for Ministral-3-3B and SmolLM3-3B) and `/tmp/opencode/fictional_candidates.log` (Nanbeige isolation + vendor/fixed pairs for LFM2.5-1.2B-Instruct, LFM2-2.6B, Falcon-H1-1.5B). 18 chat models probed to date (13 prior + these five new candidates), plus the `nomic-embed-text` embedder. Vendor params for the new candidates: Ministral-3-3B card temperature 0.15 (Q4_K_M `mistral3`, 3.43B, no baked params recorded); SmolLM3-3B 0.6/0.95 (Q4_K_M `smollm3`, 3.08B); LFM2.5-1.2B-Instruct 0.1/top_k 50/repeat 1.05 (Q4_K_M `lfm2`, template carries think); LFM2-2.6B 0.3/repeat 1.05 from the Liquid docs sampling table (Q4_K_M `lfm2`, no think in template; the table's `min_p 0.15` was not sent by the probe script); Falcon-H1-1.5B-Deep-Instruct temperature 0.1 per its README (Q4_K_M `falcon-h1`). None carried baked sampling params.
+- Expanded roles: **scope 16** (4 legacy + 12 coded: explicit, client-only,
+  project-only, neither, end-customer header trap, second-subject
+  `related`, comparison mention, ruled-out project, self-declared
+  abbreviation, other-org's project, buried evidence, attendance trap),
+  **keywords 15** (short ×3, medium ×6, long ×3, XL transcript ×1),
+  **people 15** (short ×4, medium ×5, long ×4, XL ×1; gold covers
+  referenced-but-absent people, parenthetical-role stripping, speaker-label
+  traps, and a no-people case). Other roles (people_bind, search_rewrite,
+  merge, live) unchanged.
+- Scope scoring resolves client/context against each case's own client list
+  (coded cases use `CODED_CLIENTS`) and scores `related` (resolved against
+  stored client names; projects/phrases/chosen client never count).
+- Keywords scoring: invented share (returned terms sharing no token with
+  the source) and >3-word term count. People scoring: recall, hallucinated
+  names, speaker-label and parenthetical flags.
+- `--fixed` mode + `schema_for_role()` pinned by `FixedPipelineTests`;
+  coded sample pinned by `CodedCasesTests`.
 
-**Structural parity is complete; semantic parity is not.** Under fixed conditions every responding model produced well-formed output — zero fences, wrong types, omitted keys, comma-separated text or key-keyed objects — where vendor runs had all of those. But greedy + schema did not cure scope invention or client misses, and the invented strings shifted with sampling (`Harbour Ledger`, `Orchard Portal`, and free-text `Relay handover` from three different models). Per model (fixed scope verdict; correct is `Kestrel Vale Ltd (KVL)` / null / `[]`):
+## Current run results
 
-- **granite3.3:2b** — identical failure: invented `Harbour Ledger` + invented related phrase. Keywords key-keyed objects → 11 clean strings; people speaker-keyed object incl `Speaker 3` → clean array still incl `Speaker 3`. 2.34 GB, 100% GPU, ~70–77 tok/s.
-- **nemotron-3-nano:4b** — invented `Harbour Ledger` + 2 invented related; client string returned with a double space (`Kestrel Vale Ltd  (KVL)`), showing schema does not constrain string content. Keywords still 31 split single words (same count as vendor); people exact. 3.1 GB, ~86% GPU.
-- **phi4-mini** — invented `Harbour Ledger` + 4 invented related; keywords/people unfenced and clean.
-- **qwen3.5:4b** — invented `Harbour Ledger`, related `[]` (vendor had invented `Orchard Portal` + a binder related phrase); keywords still 21 split words; people exact. 3.5 GB resident.
-- **qwen3.5:2b-q4_K_M** — context was the free-text invention `Relay handover` + 2 invented related; keywords/people clean. 1.77 GB, 100% GPU.
-- **gemma3:4b-it-q4_K_M** — invented `Harbour Ledger`, related `[Handover]`; unfenced (was fenced).
-- **batiai/gemma4-e2b:q4** — identical: disciplined nulls but client missed (`None`).
-- **granite4:micro** — invented `Harbour Ledger`; related worsened to `[Orchard Portal]`.
-- **granite-4.2-3b** — invented `Harbour Ledger` + same related as vendor; keywords went from comma-separated plain text to 12 clean strings — the headline Fix 2 win.
-- **Gemma-4-E2B QAT (official Q4_0)** — invented `Harbour Ledger`; the omitted-`related` failure became 3 invented related phrases; keywords unfenced.
-- **Tiny Aya (`NeonIH/tiny-aya-global-tools`)** — client now the correct string (was `null` with both projects as a wrong-typed context array), but context still invented (`Harbour Ledger`) + 4 invented related; keywords still snake_case (20 terms incl invented `data_integrity`/`survey_processing`/`ranking_algorithm`/`platform_migration`); people exact.
-- **LFM2.5-2.6B** — the only fully clean fixed scope verdict (correct client/null/`[]`, clean keywords/people), where vendor over-linked both projects in `related`. Still always-think cost (scope wall 73 s → 28 s under fixed); 2.0 GB, 100% GPU. Disqualified on think burn, not verdict.
-- **Ministral-3-3B (new)** — near-clean under both conditions: correct client/null, only flaw `related: [depot operations]` (an invented phrase). Keywords/people fenced under vendor → clean under fixed. 3.59 GB, 57% GPU, ~19 tok/s.
-- **SmolLM3-3B (new)** — invented `Harbour Ledger` under both conditions, related `[]` both; keywords/people clean both. 2.65 GB, 100% GPU, ~64 tok/s.
-- **LFM2.5-1.2B-Instruct (new)** — client `None` under both conditions; context `Relay handover` under both; vendor `related` was a bare string (type failure), fixed made it both projects (type fixed, semantics worse). Keywords clean (13) both; people still lists `Speaker 3` both. Fastest probed: 1.0 GB resident, 100% GPU, ~150–169 tok/s.
-- **LFM2-2.6B (new)** — vendor: client `None`, context `Relay handover of depot operations binder`. Fixed: client correct, context invented (`Harbour Ledger`), related `[]` clean. Keywords (17) and people clean under both. 1.9 GB, 100% GPU, ~80 tok/s.
-- **Falcon-H1-1.5B-Deep-Instruct (new)** — identical under both: invented `Harbour Ledger` + same 3 invented related; keywords fenced → clean; people exact. 1.65 GB, 100% GPU, ~64 tok/s.
-- **Nanbeige4.2-3b** — see isolation below; no fixed verdict (hard error before generation).
+Full rerun of all 18 pulled chat models × vendor/`--fixed` ×
+scope/keywords/people (46 calls per model-condition), started 2026-12-15
+08:49, results in `/tmp/opencode/bench_big/<condition>/<slug>/bench.json`
+(persisted per call). **Table below is partial — 8 of 18 models complete at
+the time of writing** (granite4:micro both conditions included; the rest
+were still running). Scope is client/context/related correct out of 16
+(coded-only context in parentheses where it differs materially is omitted;
+full per-case scores are in the bench.json files). Keywords = mean invented
+share over 15. People = mean recall over the cases with named gold, and
+total hallucinated names over 15.
 
-Fixed people extraction was exact for every responding model except granite3.3:2b and LFM2.5-1.2B-Instruct (both still list the unidentified `Speaker 3`). Keyword defects that are semantic (split single-word lists, Tiny Aya snake_case) persisted unchanged under schema.
+| Model | Scope vendor → fixed | Kw invented vendor → fixed | People recall vendor → fixed (hallucinated) |
+|---|---|---|---|
+| granite3.3:2b (incumbent extraction) | 12/8/13 → 12/8/13 | 0.02 → 0.03 | 0.82 → 0.82 (1 → 5) |
+| nemotron-3-nano:4b (incumbent judgement) | 14/11/9 → 14/10/11 | 0.07 → 0.03 | 0.12 → 0.02 (0 → 0) |
+| phi4-mini | 13/11/10 → 13/11/10 | 0.00 → 0.00 | 0.02 → 0.07 (0 → 0) |
+| qwen3.5:4b | 14/12/9 → 14/12/9 | 0.04 → 0.05 | 0.29 → 0.29 (0 → 0) |
+| qwen3.5:2b-q4_K_M | 14/14/12 → 14/14/12 | 0.11 → 0.07 | 0.63 → 0.86 (1 → 0) |
+| gemma3:4b-it-q4_K_M | 13/9/14 → 13/9/15 | 0.02 → 0.02 | 0.95 → 0.95 (0 → 1) |
+| batiai/gemma4-e2b:q4 | 13/13/14 → 13/13/13 | 0.01 → 0.01 | 0.93 → 0.93 (0 → 0) |
+| granite4:micro | 14/12/3 → 14/12/2 | 0.02 → 0.02 | 0.52 → 0.45 (6 → 12) |
 
-**Nanbeige isolation (schema breaks sampler init).** Under fixed conditions all three tasks errored with `Failed to initialize samplers: std::exception`. Diag-A (schema + temp 0.0/top_p 0.95/top_k 20/repeat 1.0) errored identically. Diag-B (no schema, temp 0.0/top_p 1.0/top_k 0/repeat 1.0) worked normally (scope over-linked both projects in `related`, think leakage present, ~6 tok/s, 6.19 GB resident at 43% GPU unchanged). Conclusion: the schema `format` GBNF grammar itself breaks Nanbeige sampler initialization on Ollama 0.40.22 — not the greedy/top_p combination. Any production adoption of `format` therefore needs a no-format fallback/retry; a grammar hard-fail must not become a pipeline outage.
+Remaining models (granite-4.2-3b, Gemma-4 QAT, LFM2.5-2.6B, Ministral-3-3B,
+SmolLM3-3B, LFM2.5-1.2B-Instruct, LFM2-2.6B, Falcon-H1-1.5B, Tiny Aya,
+Nanbeige) are appended to this table when their runs complete; this section
+is updated in place, not by adding new run narratives.
 
-**Conclusions.** Fix 2 (schema) delivers complete structural parity for every model that responds to it, and exactly one hard failure mode (Nanbeige sampler init). Fix 1 (greedy) does not cure first-listed/free-text context invention or client misses — invented membership is a model behaviour, not a sampling artefact. Schema constrains type, not membership, so `context_named_in_text` remains essential under any pipeline; string contents are likewise unconstrained (nemotron's double-spaced client name), so client resolution must keep its membership/normalization checks. Best fixed-condition verdicts: LFM2.5-2.6B (clean but think-bound) and Ministral-3-3B (near-clean both conditions, slow, 57% GPU). No incumbent changes; the simplified probe remains relative only — the binding contract is still `model_bench.py` on shipped prompts plus the guard. All models left pulled; nothing resident afterwards (GPU 68 MiB idle).
+### Findings so far (still valid)
+
+- On shipped prompts every completed model is far better than on the
+  simplified probes: client 12–14/16 across the board. Context (8–14/16)
+  and `related` are the weak axes — for granite4:micro `related` is broken
+  in both conditions (2–3/16), and coded-case context is the hardest part
+  for the incumbents too (granite3.3:2b 6/12 coded context). The
+  `context_named_in_text` guard stays essential under every sampling regime.
+- `--fixed` (greedy + schema) changes semantics little on shipped prompts:
+  most models are identical or ±1 case. Schema `format`'s value is
+  structural (it eliminates fences, wrong types, omitted keys and
+  key-keyed objects — verified on the simplified probes), not accuracy.
+  Exceptions above: nemotron people recall drops under fixed; qwen3.5:2b
+  people recall and keyword invention improve under fixed.
+- People recall is the widest discriminator (0.02–0.95 completed so far);
+  keyword invention is low for most (worst completed: qwen3.5:2b vendor
+  0.11). No completed model dominates the incumbents on their own roles.
+
+## Still open / cautions
+
+- **Production schema adoption is an open decision.** `common.py` still
+  sends no `format`. Caution from the simplified parity run (isolated by
+  variable): the schema GBNF grammar itself makes `nanbeige4.2-3b` fail
+  sampler initialization on Ollama 0.40.22 (same request without schema
+  works), so any production adoption needs a no-format fallback/retry.
+  Schema constrains type, not membership — invented strings remain
+  type-valid, so the guard above stays load-bearing either way.
+- **Retired candidates** (conclusions only; numbers from the current table
+  when their rows complete): Nanbeige4.2-3B — 6.2 GB resident at ~6 tok/s
+  plus think leakage, and broken by schema sampling. Tiny Aya Global —
+  scope discipline failures and derived/snake_case keywords. Neither is a
+  swap for any role.
+- No incumbent changes from this run so far. Any future role discussion for
+  any model still requires its `model_bench.py` numbers per role — now
+  this table — plus the guard contract.
