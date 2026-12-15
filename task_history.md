@@ -5,6 +5,32 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Tiny-model doc rechecked against artifacts; people-recall definition fixed
+
+**Why.** docs/tiny-model-tests.md had grown through several runs;
+the operator asked for a full recheck against source artifacts.
+
+**What shipped.** Every table cell and claim recomputed from the
+raw artifacts (36 bench.json files, shadow/extract/judged local
+results). The all-roles table matched under its original
+conventions (0 cell diffs); corrections applied: people recall is
+now the mean over scored cases with non-empty gold (the old mean
+counted a correct 0/0 case as 0.0, understating perfect rows as
+0.93 instead of 1.00) with a footnote naming the four
+partial-n rows; 3 keyword-share rounding cells; granite-4.2 merge
+denominator footnoted; extraction-replay proxy counts unified
+with the Gemma follow-up (granite invented 3, not-in-text 5/262
+and 5/324); stale prose fixed (raw-context range, merge
+worst-case qualifier, Nanbeige ~4-5 tok/s bench rate, no
+judgement swap was ever decided). Judged-quality section and the
+Gemma follow-up table verified cell-for-cell.
+
+**The one thing to rediscover later.** A recall mean that counts
+gold-empty cases as 0 silently caps perfect scores below 1.00;
+always state the denominator convention next to recall means.
+
+---
+
 # Judged keyword quality: subagent ranking reverses stamp-count order
 
 **Why.** Stamp-overlap counting favours the incumbent (stamps are

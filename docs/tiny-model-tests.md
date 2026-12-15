@@ -40,7 +40,7 @@ matter are kept below, and the history remains in `task_history.md` and git.
   capitalised tokens in the coded cases.
 - **Level grounds.** Every model gets identical prompts, `num_ctx=16332`,
   `think: False` (production mode), one resident at a time with an unload
-  between models, and all pulled models are left in place afterwards.
+  between models, and all pulled models are left in place afterwards (one exception: the E4B build below, deleted same-day).
 - **Two conditions.** Vendor-card sampling (default) versus `--fixed`
   (temperature 0.0 / top_p 1.0 / repeat_penalty 1.0 plus Ollama JSON-schema
   `format` for scope/keywords/people). The harness `--fixed` repeat penalty
@@ -58,8 +58,8 @@ matter are kept below, and the history remains in `task_history.md` and git.
   project-only, neither, end-customer header trap, second-subject
   `related`, comparison mention, ruled-out project, self-declared
   abbreviation, other-org's project, buried evidence, attendance trap),
-  **keywords 15** (short ×3, medium ×6, long ×3, XL transcript ×1),
-  **people 15** (short ×4, medium ×5, long ×4, XL ×1; gold covers
+  **keywords 15** (13 coded: short ×3, medium ×6, long ×3, XL transcript ×1; +2 legacy),
+  **people 15** (14 coded: short ×4, medium ×5, long ×4, XL ×1; +1 legacy; gold covers
   referenced-but-absent people, parenthetical-role stripping, speaker-label
   traps, and a no-people case). Other roles (people_bind, search_rewrite,
   merge, live) unchanged.
@@ -85,69 +85,71 @@ was checked against. Scope context is shown post-guard: a context the
 model invented for a project the item never names counts as correct here,
 because production's `context_named_in_text` drops it to null (substring
 approximation against the item text). Raw context counts are ~2–5 lower
-for the incumbents (granite 9, nemotron 9–10 of 16) and 0–2 lower for the
-best challengers.
+for the incumbents (granite 9, nemotron 9–10 of 16) and 1–2 lower for most
+guard-15 challengers (gemma3:4b exception: 10 raw vs 15 guard, both
+conditions).
 
 | Model | Cond | Scope client/ctx-guard/related (of 16) | Kw invented share (total) | People recall (miss/hall) | Bind (of 12) | Rewrite echo/filter-echo | Merge ret_min mean (worst) | Live smalltalk | Errors/empty |
 |---|---|---|---|---|---|---|---|---|---|
-| granite3.3:2b (extraction incumbent) | vendor | 11/13/12 | 0.030 (5) | 0.87 (1/2) | 1 | 3/0 | 0.72 (0.58) | 3 | 0/0 |
-| granite3.3:2b (extraction incumbent) | fixed | 11/13/12 | 0.026 (5) | 0.86 (1/9) | 1 | 3/0 | 0.72 (0.58) | 5 | 0/0 |
-| nemotron-3-nano:4b (judgement incumbent) | vendor | 12/13/12 | 0.047 (7) | 0.76 (9/0) | 4 | 3/0 | 0.74 (0.52) | 0 | 0/0 |
-| nemotron-3-nano:4b (judgement incumbent) | fixed | 14/14/12 | 0.027 (4) | 0.82 (5/1) | 6 | 3/0 | 0.80 (0.55) | 0 | 0/0 |
-| phi4-mini | vendor | 12/13/11 | 0.000 (0) | 0.73 (8/0) | 10 | 4/0 | 0.68 (0.50) | 1 | 0/0 |
-| phi4-mini | fixed | 12/13/11 | 0.013 (2) | 0.83 (2/1) | 10 | 4/0 | 0.68 (0.50) | 6 | 0/0 |
-| qwen3.5:4b | vendor | 15/15/12 | 0.055 (6) | 0.84 (3/2) | 10 | 4/0 | 0.73 (0.50) | 1 | 0/0 |
-| qwen3.5:4b | fixed | 15/15/12 | 0.037 (4) | 0.93 (0/1) | 10 | 4/0 | 0.73 (0.50) | 1 | 0/0 |
-| qwen3.5:2b-q4_K_M | vendor | 14/14/13 | 0.099 (10) | 0.80 (7/1) | 9 | 1/1 | 0.74 (0.41) | 0 | 0/0 |
-| qwen3.5:2b-q4_K_M | fixed | 14/14/13 | 0.047 (5) | 0.93 (0/4) | 9 | 1/1 | 0.74 (0.41) | 4 | 0/0 |
-| gemma3:4b-it-q4_K_M | vendor | 13/15/15 | 0.023 (3) | 0.89 (4/1) | 5 | 4/0 | 0.76 (0.50) | 0 | 0/0 |
-| gemma3:4b-it-q4_K_M | fixed | 13/15/14 | 0.016 (2) | 0.89 (4/1) | 6 | 4/0 | 0.75 (0.50) | 0 | 0/0 |
-| batiai/gemma4-e2b:q4 | vendor | 15/15/11 | 0.000 (0) | 0.93 (0/1) | 9 | 4/0 | 0.79 (0.50) | 0 | 0/0 |
-| batiai/gemma4-e2b:q4 | fixed | 15/15/12 | 0.000 (0) | 0.93 (0/1) | 10 | 4/0 | 0.79 (0.50) | 0 | 0/0 |
-| granite4:micro | vendor | 12/14/4 | 0.000 (0) | 0.83 (6/1) | 9 | 3/3 | 0.66 (0.50) | 0 | 0/0 |
-| granite4:micro | fixed | 12/14/4 | 0.000 (0) | 0.89 (4/1) | 9 | 3/3 | 0.66 (0.50) | 1 | 0/0 |
-| granite-4.2-3b-GGUF:Q4_K_M | vendor | 15/15/13 | 0.023 (2) | 0.87 (1/0) | 1 | 4/3 | 0.80 (0.61) | 0 | 0/0 |
-| granite-4.2-3b-GGUF:Q4_K_M | fixed | 15/15/13 | 0.023 (3) | 0.87 (1/0) | 0 | 3/3 | 0.73 (0.55) | 0 | 0/0 |
-| gemma-4-E2B-it-qat-q4_0 (official) | vendor | 14/15/9 | 0.013 (2) | 0.93 (0/1) | 11 | 3/3 | 0.80 (0.70) | 0 | 0/0 |
-| gemma-4-E2B-it-qat-q4_0 (official) | fixed | 14/15/12 | 0.007 (1) | 0.93 (0/1) | 11 | 4/1 | 0.81 (0.71) | 0 | 0/0 |
-| LFM2.5-2.6B-GGUF:Q4_K_M | vendor | 0/0/0 | 0.000 (0) | 1.00 (0/0) | 2 | 0/0 | 0.81 (0.50) | 1 | 0/66 |
-| LFM2.5-2.6B-GGUF:Q4_K_M | fixed | 0/0/0 | 0.000 (0) | 1.00 (0/0) | 2 | 0/0 | 0.86 (0.77) | 0 | 0/67 |
-| Ministral-3-3B:Q4_K_M | vendor | 13/15/15 | 0.009 (1) | 0.47 (16/0) | 9 | 3/3 | 0.68 (0.58) | 0 | 0/0 |
-| Ministral-3-3B:Q4_K_M | fixed | 13/15/15 | 0.013 (2) | 0.93 (0/0) | 9 | 3/3 | 0.68 (0.58) | 0 | 0/0 |
-| SmolLM3-3B:Q4_K_M | vendor | 14/14/15 | 0.015 (2) | 0.62 (9/0) | 9 | 4/0 | 0.87 (0.50) | 0 | 0/0 |
-| SmolLM3-3B:Q4_K_M | fixed | 14/14/15 | 0.053 (10) | 0.77 (8/5) | 9 | 4/0 | 0.87 (0.50) | 2 | 0/0 |
-| LFM2.5-1.2B-Instruct:Q4_K_M | vendor | 12/13/2 | 0.393 (39) | 0.89 (4/4) | 0 | 1/1 | 0.58 (0.30) | 6 | 0/0 |
-| LFM2.5-1.2B-Instruct:Q4_K_M | fixed | 12/13/1 | 0.223 (34) | 0.87 (1/6) | 3 | 1/0 | 0.62 (0.46) | 6 | 0/0 |
-| LFM2-2.6B-GGUF:Q4_K_M | vendor | 13/13/4 | 0.057 (6) | 0.60 (14/1) | 7 | 3/1 | 0.66 (0.48) | 1 | 0/0 |
-| LFM2-2.6B-GGUF:Q4_K_M | fixed | 14/15/3 | 0.043 (5) | 0.75 (8/1) | 8 | 4/1 | 0.68 (0.54) | 2 | 0/0 |
-| Falcon-H1-1.5B-Deep:Q4_K_M | vendor | 14/14/10 | 0.000 (0) | 0.93 (0/1) | 9 | 3/2 | 0.82 (0.57) | 2 | 0/0 |
-| Falcon-H1-1.5B-Deep:Q4_K_M | fixed | 14/14/10 | 0.007 (1) | 0.93 (0/1) | 9 | 3/2 | 0.82 (0.57) | 3 | 0/0 |
-| Tiny Aya Global (NeonIH) | vendor | 12/14/10 | 0.016 (2) | 0.86 (5/1) | 8 | 3/0 | 0.68 (0.50) | 1 | 0/0 |
-| Tiny Aya Global (NeonIH) | fixed | 12/13/11 | 0.021 (3) | 0.93 (0/1) | 8 | 3/0 | 0.68 (0.50) | 4 | 0/0 |
-| Nanbeige4.2-3b | vendor | 15/15/11 | 0.013 (1) | 0.91 (1/1) | 11 | 4/0 | 0.79 (0.67) | 6 | 0/0 |
+| granite3.3:2b (extraction incumbent) | vendor | 11/13/12 | 0.030 (5) | 0.93 (1/2) | 1 | 3/0 | 0.72 (0.58) | 3 | 0/0 |
+| granite3.3:2b (extraction incumbent) | fixed | 11/13/12 | 0.026 (5) | 0.92† (1/9) | 1 | 3/0 | 0.72 (0.58) | 5 | 0/0 |
+| nemotron-3-nano:4b (judgement incumbent) | vendor | 12/13/12 | 0.047 (7) | 0.81 (9/0) | 4 | 3/0 | 0.74 (0.52) | 0 | 0/0 |
+| nemotron-3-nano:4b (judgement incumbent) | fixed | 14/14/12 | 0.027 (4) | 0.88 (5/1) | 6 | 3/0 | 0.80 (0.55) | 0 | 0/0 |
+| phi4-mini | vendor | 12/13/11 | 0.000 (0) | 0.79 (8/0) | 10 | 4/0 | 0.68 (0.50) | 1 | 0/0 |
+| phi4-mini | fixed | 12/13/11 | 0.013 (2) | 0.89 (2/1) | 10 | 4/0 | 0.68 (0.50) | 6 | 0/0 |
+| qwen3.5:4b | vendor | 15/15/12 | 0.055 (6) | 0.90 (3/2) | 10 | 4/0 | 0.73 (0.50) | 1 | 0/0 |
+| qwen3.5:4b | fixed | 15/15/12 | 0.038 (4) | 1.00 (0/1) | 10 | 4/0 | 0.73 (0.50) | 1 | 0/0 |
+| qwen3.5:2b-q4_K_M | vendor | 14/14/13 | 0.099 (10) | 0.86 (7/1) | 9 | 1/1 | 0.74 (0.41) | 0 | 0/0 |
+| qwen3.5:2b-q4_K_M | fixed | 14/14/13 | 0.047 (5) | 1.00 (0/4) | 9 | 1/1 | 0.74 (0.41) | 4 | 0/0 |
+| gemma3:4b-it-q4_K_M | vendor | 13/15/15 | 0.023 (3) | 0.95 (4/1) | 5 | 4/0 | 0.76 (0.50) | 0 | 0/0 |
+| gemma3:4b-it-q4_K_M | fixed | 13/15/14 | 0.016 (2) | 0.95 (4/1) | 6 | 4/0 | 0.75 (0.50) | 0 | 0/0 |
+| batiai/gemma4-e2b:q4 | vendor | 15/15/11 | 0.000 (0) | 1.00 (0/1) | 9 | 4/0 | 0.79 (0.50) | 0 | 0/0 |
+| batiai/gemma4-e2b:q4 | fixed | 15/15/12 | 0.000 (0) | 1.00 (0/1) | 10 | 4/0 | 0.79 (0.50) | 0 | 0/0 |
+| granite4:micro | vendor | 12/14/4 | 0.000 (0) | 0.89 (6/1) | 9 | 3/3 | 0.66 (0.50) | 0 | 0/0 |
+| granite4:micro | fixed | 12/14/4 | 0.000 (0) | 0.95 (4/1) | 9 | 3/3 | 0.66 (0.50) | 1 | 0/0 |
+| granite-4.2-3b-GGUF:Q4_K_M | vendor | 15/15/13 | 0.023 (2) | 0.93 (1/0) | 1 | 4/3 | 0.80† (0.61) | 0 | 0/0 |
+| granite-4.2-3b-GGUF:Q4_K_M | fixed | 15/15/13 | 0.023 (3) | 0.93 (1/0) | 0 | 3/3 | 0.73 (0.55) | 0 | 0/0 |
+| gemma-4-E2B-it-qat-q4_0 (official) | vendor | 14/15/9 | 0.013 (2) | 1.00 (0/1) | 11 | 3/3 | 0.80 (0.70) | 0 | 0/0 |
+| gemma-4-E2B-it-qat-q4_0 (official) | fixed | 14/15/12 | 0.007 (1) | 1.00 (0/1) | 11 | 4/1 | 0.81 (0.71) | 0 | 0/0 |
+| LFM2.5-2.6B-GGUF:Q4_K_M | vendor | 0/0/0 | 0.000 (0) | 1.00† (0/0) | 2 | 0/0 | 0.81 (0.50) | 1 | 0/66 |
+| LFM2.5-2.6B-GGUF:Q4_K_M | fixed | 0/0/0 | 0.000 (0) | 1.00† (0/0) | 2 | 0/0 | 0.86 (0.77) | 0 | 0/67 |
+| Ministral-3-3B:Q4_K_M | vendor | 13/15/15 | 0.010 (1) | 0.50 (16/0) | 9 | 3/3 | 0.68 (0.58) | 0 | 0/0 |
+| Ministral-3-3B:Q4_K_M | fixed | 13/15/15 | 0.013 (2) | 1.00 (0/0) | 9 | 3/3 | 0.68 (0.58) | 0 | 0/0 |
+| SmolLM3-3B:Q4_K_M | vendor | 14/14/15 | 0.015 (2) | 0.62† (9/0) | 9 | 4/0 | 0.87 (0.50) | 0 | 0/0 |
+| SmolLM3-3B:Q4_K_M | fixed | 14/14/15 | 0.053 (10) | 0.83 (8/5) | 9 | 4/0 | 0.87 (0.50) | 2 | 0/0 |
+| LFM2.5-1.2B-Instruct:Q4_K_M | vendor | 12/13/2 | 0.393 (39) | 0.95 (4/4) | 0 | 1/1 | 0.58 (0.30) | 6 | 0/0 |
+| LFM2.5-1.2B-Instruct:Q4_K_M | fixed | 12/13/1 | 0.223 (34) | 0.93 (1/6) | 3 | 1/0 | 0.62 (0.46) | 6 | 0/0 |
+| LFM2-2.6B-GGUF:Q4_K_M | vendor | 13/13/4 | 0.056 (6) | 0.64 (14/1) | 7 | 3/1 | 0.66 (0.48) | 1 | 0/0 |
+| LFM2-2.6B-GGUF:Q4_K_M | fixed | 14/15/3 | 0.043 (5) | 0.80 (8/1) | 8 | 4/1 | 0.68 (0.54) | 2 | 0/0 |
+| Falcon-H1-1.5B-Deep:Q4_K_M | vendor | 14/14/10 | 0.000 (0) | 1.00 (0/1) | 9 | 3/2 | 0.82 (0.57) | 2 | 0/0 |
+| Falcon-H1-1.5B-Deep:Q4_K_M | fixed | 14/14/10 | 0.007 (1) | 1.00 (0/1) | 9 | 3/2 | 0.82 (0.57) | 3 | 0/0 |
+| Tiny Aya Global (NeonIH) | vendor | 12/14/10 | 0.016 (2) | 0.92 (5/1) | 8 | 3/0 | 0.68 (0.50) | 1 | 0/0 |
+| Tiny Aya Global (NeonIH) | fixed | 12/13/11 | 0.021 (3) | 1.00 (0/1) | 8 | 3/0 | 0.68 (0.50) | 4 | 0/0 |
+| Nanbeige4.2-3b | vendor | 15/15/11 | 0.013 (1) | 0.98 (1/1) | 11 | 4/0 | 0.79 (0.67) | 6 | 0/0 |
 | Nanbeige4.2-3b | fixed | 0/0/0 | 0.000 (0) | 0.00 (0/0) | 11 | 4/0 | 0.82 (0.71) | 8 | 46/46 |
+† People recall is the mean over scored cases with non-empty gold (n=14 per row unless noted); unscored (empty or unparseable) answers are excluded from the mean and from the miss/hallucinated totals. Exceptions: granite3.3:2b fixed n=13 (1 unscored, gold 2; over all 14 gold cases with unscored = 0 it reads 0.86, missed 3); LFM2.5-2.6B-GGUF n=4 vendor / n=5 fixed (11/10 empty unscored; over all 14: 0.29/0.36); SmolLM3-3B vendor n=6 (9 unscored, gold 20; over all 14: 0.27, missed 29); Nanbeige4.2-3b fixed n=0 (all 15 error, shown 0.00). † Merge mean/worst for granite-4.2-3b vendor are over 9 scored runs (1 unscored); over 10 with unscored = 0 they are 0.72 (0.00).
 
 **Reading of the table.**
 
 - **No incumbent change is justified.** The strongest challengers are
   close on scope but each carries a role-level defect the incumbents do
   not share across the board: granite-4.2-3b is the best scope+keywords
-  row (fixed: 15/15/13, kw 0.023, people 0.87 with 0 hallucinated) but
+  row (fixed: 15/15/13, kw 0.023, people 0.93 with 0 hallucinated) but
   its people_bind collapses (1/12 vendor, 0/12 fixed — the same shape
   failure as the granite3.3 incumbent's 1/12 both conditions);
   batiai/gemma4-e2b is disciplined everywhere (kw 0 invented, people
-  0.93 both, bind 9→10) but trails on merge retention (0.79 mean, worst
+  1.00 both, bind 9→10) but trails on merge retention (0.79 mean, worst
   0.50) and is the same family that missed the client outright on the
   simplified fictional probe; the official Gemma-4 QAT build has the
-  best bind (11/12 both) and best merge worst-case (0.70–0.71) with
-  clean people (0.93, 0 missed) — the most complete challenger, held
+  joint-best bind (11/12 in both conditions) and best merge worst-case
+  among non-degenerate rows (0.70–0.71) with clean people (1.00, 0 missed) — the most complete challenger, held
   back mainly by scope related (9–12/16) and the schema-adoption
   question below. Post-guard context: incumbents 13–14/16, best
   challengers 15/16 — a 1–2 case gap on 16 cases.
 - **`--fixed` ≈ vendor overall, with named exceptions.** Schema+greedy
   mainly changes structure, as before. Notable same-model swings:
-  Ministral people recall 0.47→0.93 (16 missed → 0); nemotron client
-  12→14, people 0.76→0.82, bind 4→6; granite3.3 people hallucination
+  Ministral people recall 0.50→1.00 (16 missed → 0); nemotron client
+  12→14, people 0.81→0.88, bind 4→6; granite3.3 people hallucination
   2→9 under fixed (leaked prompt-example names); phi4-mini keywords
   0→2 invented and live smalltalk 1→6; SmolLM3 keywords 0.015→0.053
   with hallucination 0→5. Greedy+schema is not uniformly safer.
@@ -161,14 +163,16 @@ best challengers.
   template burns the per-case `num_predict` budget before any visible
   content, returning empty answers for 66/90 (vendor) and 67/90 (fixed)
   calls — every scope, keywords and search_rewrite call empty. Its
-  merge answers are non-empty (retention 0.81/0.86) and its people
-  recall (0.93–1.00) is computed over the few non-empty answers only;
+  merge answers are non-empty (retention 0.81/0.86) and its table people
+  recall (1.00 / 1.00) is computed over only 4/5 scored answers (11/10
+  empty/unscored); over all 14 gold cases it would be 0.29/0.36;
   treat the row as a failure except for that merge note.
 - **Nanbeige under `--fixed` reproduces the sampler-init failure on
   shipped prompts:** all 46 schema-role calls error
   (`Failed to initialize samplers`), the 44 unstructured-role calls run
   (bind 11/12, merge 0.82). Vendor-condition Nanbeige scope is strong
-  (15/15/11) but residency/speed (~6.2 GB, ~6 tok/s, think leakage)
+  (15/15/11) but residency/speed (~6.2 GB from the model inventory, ~4–5 tok/s
+  mean answer-token rate in this bench, think leakage)
   remain disqualifying.
 - **Related discipline** is the weakest scope slot everywhere
   (granite4:micro 4/16 both conditions; LFM2.5-1.2B 2→1; Tiny Aya
@@ -194,8 +198,8 @@ Raw tables: `bench.json` per model-condition under
   `context_named_in_text` stays load-bearing either way. The bench
   harness's `--fixed` mode mirrors this (its `people_bind` schema now
   matches production's).
-- **Retired candidates** (conclusions only; numbers from the current table
-  when their rows complete): Nanbeige4.2-3B — 6.2 GB resident at ~6 tok/s
+- **Retired candidates** (conclusions only; numbers from the table above):
+  Nanbeige4.2-3B — 6.2 GB resident at ~4–5 tok/s (bench answer-token rate)
   plus think leakage, and broken by schema sampling. Tiny Aya Global —
   scope discipline failures and derived/snake_case keywords. Neither is a
   swap for any role.
@@ -207,7 +211,7 @@ Raw tables: `bench.json` per model-condition under
 
 The most complete challenger from the full rerun is Gemma-4 QAT
 (`hf.co/google/gemma-4-E2B-it-qat-q4_0-gguf`): scope 14/15g/12, keywords
-0.007-0.013 invented, people 0.93 with 0 missed, bind 11/12, merge
+0.007-0.013 invented, people 1.00 with 0 missed, bind 11/12, merge
 worst-case 0.70 — but the post-guard context gap over nemotron is 1 case
 in 16, which does not justify a swap on bench evidence alone. A
 challenger therefore needs real-traffic evidence (the offline replay
@@ -232,7 +236,9 @@ identical prompt, windows, schema `format` and `think=false`, only the
 model swapped. Both models answered ok on 36/36. Agreement: pair 30/36,
 client 33/36, related only 23/36. Against the stamp on the non-manual
 subset both score pair 12/18 (client 15/18 primary vs 16/18 shadow);
-context reproduction where stamped is 12/16 for each, and on the 6 pair
+context reproduction over all 36 items (where stamped, n=16) is 12/16 for
+each — on the non-manual subset only n=7 carry a stamped context (primary
+4/7, shadow 5/7; manual subset n=9: primary 8/9, shadow 7/9) — and on the 6 pair
 disagreements the stamp sides with primary twice, shadow once, neither
 thrice. Both models also assign a client to all 4 stamped-generic items
 (primary included — those stamps likely predate the current client list
@@ -272,7 +278,8 @@ favours granite — and granite itself only re-matches them at micro
 precision 0.42, so the stamps are noisy evidence. People stamps are
 MENTIONS links, i.e. extracted names that resolved to an existing
 People fact, not raw extraction output — precision against that stamp
-is meaningless (both models return ~2x the linked names); recall
+is meaningless (both models return well over twice the linked-name
+count: granite 262 vs 123 linked ≈2.1x, QAT 324 vs 123 ≈2.6x); recall
 against it is the usable signal. Intrinsic checks (no-token-overlap
 keywords, not-in-text names) are stamp-free.
 
@@ -281,9 +288,9 @@ keywords, not-in-text names) are stamp-free.
 | Speed mean s/item (short/med/long) | 8.78 (4.1/6.1/19.7) | 6.45 (3.8/4.7/13.1) |
 | Resident (`/api/ps`) | 2.34 GB | 1.53 GB |
 | Keywords vs stamp micro P/R (tp/got/want) | 0.42/0.47 (174/418/371) | 0.31/0.41 (152/492/371) |
-| Keywords invented (no token overlap) | 2/418 | 3/492 |
+| Keywords invented (no token overlap) | 3/418 | 3/492 |
 | People vs linked stamp micro R (tp/want) | 0.72 (89/123) | 0.79 (97/123) |
-| People not-in-text (proxy hallucination) | 4/262 | 4/324 |
+| People not-in-text (proxy hallucination) | 5/262 | 5/324 |
 
 Model-vs-model: keyword sets never identical (mean Jaccard 0.29 —
 term choice is genuinely variable), people sets identical on 5/32.
@@ -292,8 +299,8 @@ term choice is genuinely variable), people sets identical on 5/32.
 with a smaller footprint and recovers slightly more linked people,
 but returns more keywords with lower stamp overlap and no fewer
 intrinsic inventions — mixed accuracy, unlike its coded-bench
-dominance. Not a swap on this evidence; the judgement swap to QAT
-(scope side) is unaffected. Revisit only if keyword quality becomes
+dominance. Not a swap on this evidence; any judgement-side
+consideration of QAT (scope side) is unaffected. Revisit only if keyword quality becomes
 a concern, and then with fresher stamps (post-schema re-saves).
 
 ## Gemma-family extraction replay (2026-12-15, follow-up)
@@ -301,8 +308,9 @@ a concern, and then with fresher stamps (post-schema re-saves).
 Same protocol and identical 32-entry sample as the extraction replay
 above, for the other pulled Gemmas — `batiai/gemma4-e2b:q4` and
 `gemma3:4b-it-q4_K_M` — production sampling for all. All four models
-recomputed with one aggregation script (proxy counts differ by at
-most 1 from the previous section). 0 errors for every model.
+recomputed with one aggregation script (the previous section's
+proxy counts have been corrected to these unified values). 0 errors
+for every model.
 
 | | granite3.3:2b | Gemma-4 QAT | batiai/gemma4-e2b:q4 | gemma3:4b-it-q4_K_M |
 |---|---|---|---|---|
@@ -317,8 +325,9 @@ most 1 from the previous section). 0 errors for every model.
 beat it on people recall and speed at a smaller footprint, but
 return more terms with fewer stamp hits — the coded bench's
 invented-share edge measures term *validity*, not term *selection*
-against real stamps. gemma3:4b is poor on every axis: it returns
-the 10-per-window cap almost always (599 terms), invents 20, and
+against real stamps. gemma3:4b is poor on every axis: it hits
+the 20-per-item keyword cap on 23/32 items (599 terms; per-item
+range 6–20), invents 20, and
 runs 3–5x slower with GPU spill. Extraction incumbent unchanged.
 
 E4B note: `hf.co/google/gemma-4-E4B-it-qat-q4_0-gguf` (6.1GB) was
