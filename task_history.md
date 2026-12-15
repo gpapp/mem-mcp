@@ -62,6 +62,35 @@ shell echo or summary counts.
 
 ---
 
+# Judgement model swapped to Gemma-4 QAT via env knobs
+
+**Why.** The all-roles coded rerun and the manual judgement of
+all 3,240 answers both put the challengers ahead of nemotron on
+the judgement roles (scope, people_bind, search_rewrite, merge),
+with Gemma-4 QAT the most complete of them. The operator
+approved the swap ("Update env-example and use sed to update.
+Env").
+
+**What shipped.** LLM_QUERY_MODEL, MEM_SCOPE_MODEL and
+MEM_MERGE_MODEL set to
+hf.co/google/gemma-4-E2B-it-qat-q4_0-gguf:latest in both
+.env.example (committed) and the deployment .env (sed, gitignored).
+Extraction (granite3.3:2b) and embedder (nomic-embed-text)
+unchanged; MEM_LIVE_MODEL deliberately left on nemotron (live
+rewrite was outside the recommendation). AGENTS.md stub and
+docs/critical-config.md / docs/tiny-model-tests.md role-split
+text updated to match. Takes effect on the pending ops mem-mcp
+rebuild/restart, which also carries the schema-format, bind-fix,
+shadow-removal, diary-scope and restructure commits. Revert: set
+the three knobs back to nemotron-3-nano:4b.
+
+**The one thing to rediscover later.** The swap lives in env
+values, not code defaults (no code hardcodes the judgement
+model); a fresh deployment copying .env.example gets QAT, one
+with an old .env silently stays on nemotron.
+
+---
+
 # AGENTS.md updated for the restructured layout
 
 **Why.** After restructure phases 1-2 the paths in AGENTS.md

@@ -1,7 +1,7 @@
 # Tiny-model tests
 
 Current-state record for small candidate chat models evaluated against the
-incumbents (extraction `granite3.3:2b`, judgement `nemotron-3-nano:4b`;
+incumbents at evaluation time (extraction `granite3.3:2b`, judgement `nemotron-3-nano:4b`; judgement knobs since swapped to Gemma-4 QAT, 2026-12-15);
 embedder `nomic-embed-text` is not a chat candidate and must not change).
 Measured live in the ollama container (Ollama 0.40.22 pinned) on a 4 GB
 GTX 1650 shared with ASR at `OLLAMA_CONTEXT_LENGTH=16332`.
@@ -473,9 +473,10 @@ scope (3.12) and bind (3.17). On the judgement side, batiai
 (4.31/4.42 overall; scope 4.12/4.31), qwen3.5:4b (4.18/4.28;
 bind 4.42, merge 5.00) and Gemma-4 QAT (4.00/4.27; bind 4.33)
 outscore nemotron-3-nano:4b (3.64/3.88) manually as well as
-metrically, consistent with the pending QAT judgement-swap
-recommendation (still awaiting the operator's decision; no swap
-has been made). Granite-4.2-3b is the best manual scope model
+metrically, consistent with the QAT judgement-swap
+recommendation, acted on 2026-12-15 via the judgement env knobs
+in `.env.example` and the deployment `.env` (effective on the
+next mem-mcp rebuild/restart). Granite-4.2-3b is the best manual scope model
 (4.25/4.44) but its bind is the weakest of the serious
 challengers (2.67/2.83). Nanbeige fixed collapses to 2.44 (46
 schema sampler-init errors, verdict E). LFM2.5-2.6B is last
