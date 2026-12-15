@@ -750,6 +750,14 @@ owned, `4409` token missing, and `4502` service unavailable or already
 recording. Those numbers are what the browser uses to clear the local token flag
 and show the right recovery step.
 
+The `1008` decision is `origin_allowed` in `live_notes.py`: the `Origin`
+header's scheme+host must equal `BASE_URL`'s. An absent `Origin` is allowed
+(a scripted client sends none, and it still needs the session cookie). A
+literal `null` origin is refused, since sandboxed iframes send that. When
+`BASE_URL` is unset or relative there is nothing to compare against, so it
+falls back to the request's own origin, and refuses if that is unavailable
+too.
+
 ### The reverse proxy must forward the Upgrade headers
 
 `/api/live/stream/{id}` is the only WebSocket route in the app, and nginx does

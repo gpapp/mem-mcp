@@ -722,7 +722,12 @@ lesson, and the reason that class is an AST walk rather than a substring search.
 sourceLabel → `raised in …`; manual says nothing), the added `ListFiltersTests`
 cases pin the `source_id` read half and the one-`WHERE` assembly, and
 `DashboardWiringTests` pins the Source column, the deep link, the diary badge
-and the route wiring.
+and the route wiring. The one-`WHERE` assembly is load-bearing rather than
+tidy: appending the due-date clause as an unconditional `AND` put it straight
+after the `MATCH …` with no `WHERE` whenever `client_id` was set and no
+`status` filter was — a Cypher syntax error the broad `except` swallowed
+into an empty list. Every filter therefore contributes a condition to one
+`WHERE`, never a clause of its own.
 
 ### Meeting-Prep Brief
 
