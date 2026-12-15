@@ -5,6 +5,29 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Fixed-pipeline parity rerun for all 18 chat models
+
+**What shipped (measurement + record).** Every fictional probe was re-run
+under fixed conditions (temperature 0.0 / top_p 1.0 / repeat_penalty 1.0 +
+JSON-schema `format` for scope/keywords/people) against the vendor-card
+results, and five new candidates were pulled and probed under both conditions
+(Ministral-3-3B, SmolLM3-3B, LFM2.5-1.2B-Instruct, LFM2-2.6B,
+Falcon-H1-1.5B-Deep-Instruct — 18 chat models probed to date). Full per-model
+record: `docs/tiny-model-tests.md` → "Fixed-pipeline parity rerun".
+
+**The one thing to rediscover later.** Schema `format` gave complete
+structural parity (zero fences/wrong-types/omitted keys/comma-text/key-keyed
+objects) for every responding model, but greedy + schema did NOT cure scope
+invention or client misses — only LFM2.5-2.6B passed scope cleanly under
+fixed (Ministral near-clean both conditions). Worse, the schema grammar itself
+hard-fails Nanbeige (`Failed to initialize samplers`) on Ollama 0.40.22,
+isolated by diag-A/diag-B — so any production `format` adoption needs a
+no-format fallback, and `context_named_in_text` stays essential because schema
+constrains type, not membership. No incumbent changes; models left pulled,
+nothing resident.
+
+---
+
 # Bench harness gains --fixed pipeline; three-fix observations recorded
 
 **What shipped.** `model_bench.py` gained an opt-in `--fixed` mode: one
