@@ -5,6 +5,31 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Manual judgement of all 3240 bench answers completed
+
+**Why.** The operator asked for every bench answer to be judged
+manually by the assistant across all roles, not just keywords
+and not by word counts or model-derived references.
+
+**What shipped.** All 3,240 answers (18 models x vendor/--fixed
+x 90 cases) judged against case prompts/gold on a 5-point rubric
+with C/P/W/E/Z verdicts; scores verified in-file (90 distinct
+cases x 36) after recovering several silently lost appends.
+Aggregate table and reading appended to
+docs/tiny-model-tests.md: batiai/gemma4-e2b best overall
+(4.31/4.42), granite3.3:2b best manual keywords (4.73, extraction
+incumbent stays), QAT/qwen3.5:4b outscore nemotron on scope+bind
+manual judgement too (judgement swap still pending operator
+decision). Long answers were judged from dump-capped text
+(~240-600 chars) -- recorded as a caveat in the doc.
+
+**The one thing to rediscover later.** score_case.py appends
+were repeatedly lost silently; always recompute distinct
+case_idx from the file after appending, never trust wc of the
+shell echo or summary counts.
+
+---
+
 # AGENTS.md updated for the restructured layout
 
 **Why.** After restructure phases 1-2 the paths in AGENTS.md

@@ -397,3 +397,88 @@ granite3.3:2b for now**: the manual gap to batiai is 0.33 on a
 5-point scale, batiai's people recall edge (98 vs 89) is measured
 against linked stamps, and any swap should be rechecked on
 post-schema stamps with this same manual protocol.
+
+
+## Manual judgement of all 3240 bench answers (2026-12-15)
+
+At the operator's direction, every answer from the full all-roles
+rerun (18 models x vendor/--fixed x 90 cases = 3,240) was judged
+manually by the main assistant against the case prompt and gold,
+not by the bench metrics. Rubric per answer: 5 exact+clean,
+4 correct with a minor blemish (fence/`<think>`/headings that
+production strips, one dropped minor fact), 3 partial, 2 mostly
+wrong, 1 empty (Z) or error (E); verdicts C/P/W/E/Z. Role
+adaptations: scope scored client/context/related jointly (a
+context the production guard would drop caps the score at 3);
+keywords judged against the entry text (model-derived stamps are
+never the reference); people against gold names incl.
+referenced-but-absent; bind against the production gate
+(confidence >= 0.8 after the candidate check); rewrite against
+query preservation and filter echoes; merge against retention of
+source-record facts with no invented facts (the fabricated-counts
+case requires retaining BOTH conflicting values); live against
+topic-fact retention with no smalltalk leakage. Caveat: long
+answers were shown capped in the dumps (~240-600 chars for the
+long keyword/people/merge/live cases), so verdicts rest on the
+shown text versus the prompt facts. Per-answer scores are kept
+local-only (/tmp/opencode/manual_allroles_verified.json, verified
+90 cases x 36); this table is the aggregate record. Overall is
+mean q over 90 cases; role columns are mean q over that role's
+cases (scope 16, keywords 15, people 15, people_bind 12,
+search_rewrite 15, merge 10, live 7).
+
+| Model | Cond | Overall | C/P/W/E/Z | scope | keywords | people | people_bind | search_rewrite | merge | live |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Tiny Aya (NeonIH/tiny-aya-global-tools) | vendor | 3.93 | C63P21W6E0Z0 | 3.06 | 3.80 | 4.53 | 3.33 | 4.07 | 4.40 | 5.00 |
+| Tiny Aya (NeonIH/tiny-aya-global-tools) | fixed | 4.06 | C64P20W6E0Z0 | 3.25 | 4.67 | 4.87 | 3.33 | 4.07 | 4.20 | 3.86 |
+| batiai/gemma4-e2b:q4 | vendor | 4.31 | C76P12W2E0Z0 | 4.12 | 4.00 | 4.80 | 4.25 | 4.20 | 4.80 | 4.00 |
+| batiai/gemma4-e2b:q4 | fixed | 4.42 | C75P13W2E0Z0 | 4.31 | 4.47 | 4.80 | 4.50 | 4.07 | 4.80 | 3.86 |
+| gemma3:4b-it-q4_K_M | vendor | 3.60 | C64P18W8E0Z0 | 3.19 | 3.93 | 3.73 | 2.58 | 4.00 | 3.90 | 4.00 |
+| gemma3:4b-it-q4_K_M | fixed | 3.93 | C64P18W8E0Z0 | 3.50 | 4.53 | 4.67 | 2.58 | 4.00 | 4.10 | 4.00 |
+| granite3.3:2b (incumbent extraction) | vendor | 4.04 | C58P25W7E0Z0 | 3.12 | 4.73 | 4.47 | 3.17 | 3.93 | 4.80 | 4.43 |
+| granite3.3:2b (incumbent extraction) | fixed | 3.97 | C56P27W7E0Z0 | 3.12 | 4.73 | 4.00 | 3.17 | 3.93 | 4.80 | 4.43 |
+| granite4:micro | vendor | 3.82 | C54P29W7E0Z0 | 3.00 | 3.53 | 4.40 | 3.42 | 3.67 | 4.80 | 4.71 |
+| granite4:micro | fixed | 3.93 | C61P22W7E0Z0 | 3.00 | 4.20 | 4.47 | 3.42 | 3.67 | 4.70 | 4.71 |
+| LFM2-2.6B-GGUF | vendor | 3.59 | C52P31W7E0Z0 | 2.81 | 3.80 | 3.27 | 3.83 | 3.47 | 4.40 | 4.29 |
+| LFM2-2.6B-GGUF | fixed | 3.78 | C57P27W6E0Z0 | 2.75 | 4.33 | 4.00 | 3.83 | 3.33 | 4.50 | 4.29 |
+| LFM2.5-1.2B-Instruct-GGUF | vendor | 3.06 | C29P52W9E0Z0 | 2.31 | 2.00 | 4.47 | 2.42 | 3.07 | 3.70 | 4.14 |
+| LFM2.5-1.2B-Instruct-GGUF | fixed | 3.19 | C36P47W7E0Z0 | 2.31 | 2.27 | 4.27 | 2.58 | 3.53 | 3.90 | 4.14 |
+| LFM2.5-2.6B-GGUF | vendor | 1.69 | C19P1W1E0Z69 | 1.00 | 1.00 | 1.93 | 2.08 | 1.00 | 4.10 | 1.57 |
+| LFM2.5-2.6B-GGUF | fixed | 1.66 | C17P1W0E0Z72 | 1.00 | 1.00 | 2.33 | 1.50 | 1.00 | 4.10 | 1.29 |
+| Gemma-4 E2B QAT (official) | vendor | 4.00 | C70P18W2E0Z0 | 3.44 | 4.00 | 4.80 | 4.33 | 3.47 | 4.10 | 4.00 |
+| Gemma-4 E2B QAT (official) | fixed | 4.27 | C78P10W2E0Z0 | 3.94 | 4.80 | 4.80 | 4.08 | 3.73 | 4.40 | 4.00 |
+| granite-4.2-3b-GGUF | vendor | 4.03 | C62P23W5E0Z0 | 4.25 | 3.73 | 4.60 | 2.67 | 3.73 | 4.80 | 4.86 |
+| granite-4.2-3b-GGUF | fixed | 4.17 | C65P21W4E0Z0 | 4.44 | 4.53 | 4.67 | 2.83 | 3.67 | 4.80 | 4.14 |
+| Ministral-3-3B-Instruct-2512-GGUF | vendor | 3.22 | C53P25W12E0Z0 | 3.44 | 3.67 | 2.60 | 3.67 | 2.20 | 3.90 | 3.57 |
+| Ministral-3-3B-Instruct-2512-GGUF | fixed | 3.80 | C61P24W5E0Z0 | 4.19 | 3.80 | 5.00 | 3.67 | 2.20 | 3.80 | 4.00 |
+| Falcon-H1-1.5B-Deep-Instruct-GGUF | vendor | 3.97 | C62P24W4E0Z0 | 3.38 | 3.87 | 4.80 | 4.08 | 3.07 | 4.90 | 4.14 |
+| Falcon-H1-1.5B-Deep-Instruct-GGUF | fixed | 3.87 | C55P31W4E0Z0 | 3.38 | 3.60 | 4.80 | 4.08 | 3.00 | 4.70 | 3.86 |
+| SmolLM3-3B-GGUF | vendor | 3.71 | C58P29W3E0Z0 | 3.50 | 3.93 | 2.53 | 3.58 | 4.13 | 4.70 | 4.14 |
+| SmolLM3-3B-GGUF | fixed | 4.11 | C68P18W4E0Z0 | 3.88 | 4.00 | 4.07 | 3.58 | 4.20 | 4.70 | 4.86 |
+| Nanbeige4.2-3b | vendor | 3.81 | C77P11W2E0Z0 | 3.50 | 3.73 | 3.80 | 3.83 | 4.00 | 4.00 | 4.00 |
+| Nanbeige4.2-3b | fixed | 2.44 | C42P1W1E46Z0 | 1.00 | 1.00 | 1.00 | 3.83 | 4.00 | 4.00 | 4.00 |
+| nemotron-3-nano:4b (incumbent judgement) | vendor | 3.64 | C50P35W5E0Z0 | 3.00 | 3.00 | 4.33 | 2.83 | 4.00 | 4.50 | 4.43 |
+| nemotron-3-nano:4b (incumbent judgement) | fixed | 3.88 | C57P29W4E0Z0 | 3.38 | 3.07 | 4.27 | 3.25 | 4.33 | 4.80 | 4.71 |
+| phi4-mini | vendor | 3.49 | C53P30W7E0Z0 | 2.88 | 3.33 | 3.47 | 3.58 | 3.60 | 4.50 | 3.43 |
+| phi4-mini | fixed | 4.01 | C67P16W7E0Z0 | 3.19 | 4.53 | 4.47 | 3.58 | 3.67 | 5.00 | 3.86 |
+| qwen3.5:2b-q4_K_M | vendor | 3.61 | C46P41W3E0Z0 | 3.62 | 2.67 | 4.13 | 3.50 | 3.00 | 4.80 | 4.29 |
+| qwen3.5:2b-q4_K_M | fixed | 3.88 | C55P33W2E0Z0 | 3.62 | 3.60 | 4.73 | 3.50 | 3.00 | 4.80 | 4.43 |
+| qwen3.5:4b | vendor | 4.18 | C63P24W3E0Z0 | 4.19 | 3.00 | 4.47 | 4.42 | 4.07 | 5.00 | 4.71 |
+| qwen3.5:4b | fixed | 4.28 | C65P23W2E0Z0 | 4.19 | 3.20 | 4.87 | 4.42 | 4.07 | 5.00 | 4.71 |
+
+Reading: manual judgement broadly confirms the metric table.
+Extraction stays granite3.3:2b -- it has the best manual keyword
+score in either condition (4.73) despite the incumbents' weak
+scope (3.12) and bind (3.17). On the judgement side, batiai
+(4.31/4.42 overall; scope 4.12/4.31), qwen3.5:4b (4.18/4.28;
+bind 4.42, merge 5.00) and Gemma-4 QAT (4.00/4.27; bind 4.33)
+outscore nemotron-3-nano:4b (3.64/3.88) manually as well as
+metrically, consistent with the pending QAT judgement-swap
+recommendation (still awaiting the operator's decision; no swap
+has been made). Granite-4.2-3b is the best manual scope model
+(4.25/4.44) but its bind is the weakest of the serious
+challengers (2.67/2.83). Nanbeige fixed collapses to 2.44 (46
+schema sampler-init errors, verdict E). LFM2.5-2.6B is last
+(1.69/1.66) on empty always-think answers. --fixed vs vendor is
+again a wash overall, with the same named exceptions as the
+metric table.
