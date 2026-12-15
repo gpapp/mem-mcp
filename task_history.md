@@ -5,6 +5,38 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Logging coverage review: LLM stats, auth refusals, silent handlers
+
+**Why.** After the source-layout move the operator asked whether
+everything is logged. The review found the chat path fully
+instrumented, but its routine lines had been demoted to INFO by
+81895e9 while production runs at `LOG_LEVEL=WARNING`; `/api` auth
+refusals and failed session writes wrote nothing; and several
+degraded-path handlers sat at DEBUG or a bare `except`.
+
+**What shipped.** Commit `0c11545`. Every chat call now also writes
+one JSON line to `llm_stats.log` through the `mem.llm` logger (pinned
+to INFO, own rotating handler, independent of `LOG_LEVEL`) with model,
+label, outcome, prompt/system sizes, elapsed time and token counts.
+`auth_guard` logs WARNING on an `/api` 401 and INFO on the `/gui`
+redirect, and the GUI access line goes through the logger instead of
+`print`. `sessions.py` has a logger for failed session persists and
+unparseable stored hashes. Scope-backfill snapshot/neighbor/mentions/
+stamp failures are WARNING, and corrupt stored metadata JSON warns
+before old keys are dropped. New tests: `LlmStatsLogTests`,
+`AuthGuardLoggingTests`, a logged session-write failure, a logged
+corrupt hash, `ScopeEvidenceLoggingTests`, `FactMetadataLoggingTests`.
+Full focused suite: 1963 tests, OK.
+
+**The one thing to rediscover later.** `test_llm_reliability.py` does
+not import `common.py`; it AST-lifts `get_llm_response` and the names
+in `_HELPERS` into a stub namespace. A new global the stats path
+touches (the `llm_stats_logger`, or any helper) must be added there
+too, or every lifted test dies with `NameError` rather than a useful
+failure. Inside the function, keep the parsed body in its own name
+(`counts`): the labelled-call receipt reassigns `timing` to a string.
+
+
 # Manual judgement of all 3240 bench answers completed
 
 **Why.** The operator asked for every bench answer to be judged
