@@ -5,6 +5,30 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Bench harness gains --fixed pipeline; three-fix observations recorded
+
+**What shipped.** `model_bench.py` gained an opt-in `--fixed` mode: one
+sampling set for every model/role/think mode (temperature 0.0, top_p 1.0,
+repeat_penalty 1.0) plus Ollama structured-output schemas (`format`) for the
+scope/keywords/people roles, threaded through `chat(format=...)` and recorded
+per run. Eight new `FixedPipelineTests` pin the sampling, the schemas, the
+request body and the `run()` call site; default vendor-card behaviour is
+unchanged. The fictional probe (`fictional_fixed.py`) was updated in lockstep
+and now records think leakage. Full observations: `docs/tiny-model-tests.md`
+→ "Pipeline observations for later reference".
+
+**The one thing to rediscover later.** Temperature 0.0 does NOT stop
+candidate-list priming — granite3.3:2b at greedy still invented the
+first-listed project live, identical with and without schema enforcement, so
+`context_named_in_text` stays load-bearing. Schema `format` (verified on
+Ollama 0.40.22) kills structural drift (fences, key-keyed objects, omitted
+keys) but not semantic errors (invented project, `Speaker 3` listed).
+Production `common.py` still sends no `format`; adopting it there remains an
+open decision, and production extraction's repeat_penalty 1.15 deliberately
+deviates from the harness `--fixed` 1.0.
+
+---
+
 # Complete fictional rerun for all 13 chat models
 
 The fictional-sample probe (invented Kestrel Vale Ltd (KVL) / Bramblewick

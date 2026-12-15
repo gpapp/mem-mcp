@@ -554,5 +554,108 @@ class PeopleBindScoringTests(unittest.TestCase):
         self.assertIn("c-lochas", case["prompt"])
 
 
+class FixedPipelineTests(unittest.TestCase):
+    """The production-fixed pipeline: greedy sampling + schema-enforced JSON.
+
+    The vendor-card run (default) measures a model at the sampling its card
+    asks for; this mode measures it at the sampling production would actually
+    send -- temperature 0.0 -- with Ollama's structured-output `format`
+    grammar, which makes markdown fences, omitted required keys and
+    wrong-typed containers impossible at the sampler instead of merely
+    unlikely. Kept opt-in so the vendor comparison stays reproducible.
+    """
+
+    FIXED = {"temperature": 0.0, "top_p": 1.0, "repeat_penalty": 1.0}
+
+    def test_fixed_sampling_overrides_vendor_everywhere(self):
+        models = ("granite3.3:2b", "nemotron-3-nano:4b",
+                  "batiai/gemma4-e2b:q4",
+                  "hf.co/LiquidAI/LFM2.5-2.6B-GGUF:Q4_K_M",
+                  "openbmb/minicpm5-2b:latest")
+        for model in models:
+            for think in (False, True):
+                for role in ("scope", "keywords", "people"):
+                    with self.subTest(model=model, think=think, role=role):
+                        self.assertEqual(
+                            mb.sampling_for(model, think, role, fixed=True),
+                            self.FIXED)
+
+    def test_default_sampling_is_unchanged_without_fixed(self):
+        """Opt-in means opt-in: the vendor rows are exactly as before."""
+        self.assertEqual(mb.sampling_for("nemotron-3-nano:4b", False, "scope"),
+                         {"temperature": 0.6, "top_p": 0.95})
+
+    def test_scope_schema_requires_all_three_keys_and_allows_nulls(self):
+        schema = mb.schema_for_role("scope")
+        self.assertEqual(set(schema["required"]),
+                         {"client", "context", "related"})
+        for key in ("client", "context"):
+            types = {part.get("type") for part in schema["properties"][key]["anyOf"]}
+            self.assertEqual(types, {"string", "null"})
+        self.assertEqual(schema["properties"]["related"]["type"], "array")
+
+    def test_keywords_and_people_schemas_are_string_arrays(self):
+        for role in ("keywords", "people"):
+            with self.subTest(role=role):
+                schema = mb.schema_for_role(role)
+                self.assertEqual(schema["type"], "array")
+                self.assertEqual(schema["items"], {"type": "string"})
+
+    def test_unstructured_roles_have_no_schema(self):
+        """Only the three shape-stable extraction roles are forced."""
+        for role in ("people_bind", "search_rewrite", "merge", "live"):
+            with self.subTest(role=role):
+                self.assertIsNone(mb.schema_for_role(role))
+
+    def _captured_body(self, **kwargs):
+        captured = {}
+
+        def fake_post(url, body, timeout):
+            captured.update(body)
+            return {"message": {"content": "{}"}, "eval_count": 1}
+
+        original = mb._post
+        mb._post = fake_post
+        try:
+            mb.chat("http://x", "m", "sys", "prompt",
+                    think=False, options={}, **kwargs)
+        finally:
+            mb._post = original
+        return captured
+
+    def test_chat_format_reaches_the_request_body(self):
+        schema = mb.schema_for_role("scope")
+        body = self._captured_body(format=schema)
+        self.assertEqual(body["format"], schema)
+
+    def test_chat_without_format_sends_no_format_key(self):
+        self.assertNotIn("format", self._captured_body())
+
+    def test_run_fixed_mode_sends_fixed_sampling_and_schema(self):
+        """Pin the call site: sampling_for alone passing proves nothing."""
+        prompts = mb.shipping_prompts()
+        cases = mb.build_cases(prompts, long_people=False)
+        seen = []
+
+        def fake_chat(base_url, model, system, prompt, **kwargs):
+            seen.append(kwargs)
+            return {"content": "{}", "thinking": "", "seconds": 0.01,
+                    "prompt_tokens": 1, "answer_tokens": 1,
+                    "done_reason": "stop"}
+
+        original = mb.chat
+        mb.chat = fake_chat
+        try:
+            results = mb.run("http://x", ["granite3.3:2b"], cases,
+                             think_modes=[False], timeout=1, samples=1,
+                             roles=["scope"], fixed=True, log=lambda *a: None)
+        finally:
+            mb.chat = original
+        self.assertTrue(seen)
+        self.assertEqual(seen[0]["options"], self.FIXED)
+        self.assertEqual(seen[0]["format"], mb.schema_for_role("scope"))
+        self.assertTrue(results["runs"][0]["fixed"])
+
+
 if __name__ == "__main__":
     unittest.main()

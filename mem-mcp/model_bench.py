@@ -158,6 +158,46 @@ _ROLE_SAMPLING = {
     "live": {"repeat_penalty": 1.15, "repeat_last_n": 256},
 }
 
+# The production-fixed pipeline (`--fixed`), added after the fictional-sample
+# rerun showed vendor temperatures letting small models treat the first name
+# in a candidate list as a high-probability continuation. One sampling set for
+# every model, role and think mode: greedy, full top_p, no repeat penalty.
+# Deliberately NOT production-identical for the extraction roles (which send
+# repeat_penalty 1.15 to break greedy token loops -- see _ROLE_SAMPLING); this
+# mode isolates the vendor-sampling variable, the repeat guard is production's
+# separate concern and its evidence is in common.py's decode-guard section.
+FIXED_SAMPLING = {"temperature": 0.0, "top_p": 1.0, "repeat_penalty": 1.0}
+
+# JSON Schemas for Ollama's structured-output `format` parameter. Passed as
+# `format`, Ollama compiles the schema into a GBNF grammar at the sampler, so
+# markdown fences, omitted required keys and wrong-typed containers (the
+# key-keyed objects and comma-separated strings the free-form fictional runs
+# produced) are impossible rather than unlikely. Only the three shape-stable
+# extraction roles are forced: scope's object is pinned by
+# migrate_client_context's parser, keywords/people are string arrays in
+# diary_manager. The remaining roles return None -- their shapes are
+# model-judged (binds, merges, rewrites) and forcing one here would measure
+# the schema, not the model.
+_SCHEMAS = {
+    "scope": {
+        "type": "object",
+        "properties": {
+            "client": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+            "context": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+            "related": {"type": "array", "items": {"type": "string"}},
+        },
+        "required": ["client", "context", "related"],
+        "additionalProperties": False,
+    },
+    "keywords": {"type": "array", "items": {"type": "string"}},
+    "people": {"type": "array", "items": {"type": "string"}},
+}
+
+
+def schema_for_role(role: str):
+    """The structured-output schema for a role, or None when none is forced."""
+    return _SCHEMAS.get(role)
+
 # A thinking model spends its budget inside the reasoning block before it emits
 # any content, and the production budgets are small on purpose (scope asks for
 # 80 tokens).  The first run therefore produced an empty content field for
@@ -256,7 +296,8 @@ def list_models(base_url: str, timeout: float = 20.0) -> list:
 
 def chat(base_url: str, model: str, system: str, prompt: str, *,
          think: bool, options: dict, num_predict: int = 0,
-         num_ctx: int = DEFAULT_NUM_CTX, timeout: float = 300.0) -> dict:
+         num_ctx: int = DEFAULT_NUM_CTX, timeout: float = 300.0,
+         format=None) -> dict:
     """One /api/chat call, returning the answer *and* Ollama's own timing fields.
 
     `think` is passed explicitly rather than left to the model default, because
@@ -285,6 +326,12 @@ def chat(base_url: str, model: str, system: str, prompt: str, *,
         "think": think,
         "options": opts,
     }
+    if format is not None:
+        # Ollama's structured-output parameter: a JSON Schema here ("json" or
+        # a schema object) is compiled into a GBNF grammar at the sampler.
+        # Named `format` to match the API; it shadows the builtin in this
+        # scope only, and nothing here calls the builtin.
+        body["format"] = format
     started = time.monotonic()
     raw = _post(f"{base_url.rstrip('/')}/api/chat", body, timeout)
     elapsed = time.monotonic() - started
@@ -320,7 +367,7 @@ def family_for(model: str) -> str:
     return "default"
 
 
-def sampling_for(model: str, think: bool, role: str = "") -> dict:
+def sampling_for(model: str, think: bool, role: str = "", *, fixed: bool = False) -> dict:
     """The sampling this model would actually be run at, in this role.
 
     Two things compose, and the order is deliberate.  `_ROLE_SAMPLING` is what
@@ -331,7 +378,14 @@ def sampling_for(model: str, think: bool, role: str = "") -> dict:
     temperature 1.0, LFM2.5's 0.1) is not silently overridden by the penalty, and
     it wins only on the keys it actually sets.  Dropping the role penalty is what
     made the first run report eight repeat-aborts as model failures.
+
+    `fixed=True` short-circuits the composition entirely: every model, role
+    and think mode gets FIXED_SAMPLING. It is the mode that answers "what
+    would production's greedy decode do with this model", and it is opt-in so
+    the vendor-card comparison above stays reproducible.
     """
+    if fixed:
+        return dict(FIXED_SAMPLING)
     family = family_for(model)
     options = dict(_ROLE_SAMPLING.get(role, {}))
     options.update(_SAMPLING[family]["think" if think else "nothink"])
@@ -1051,9 +1105,11 @@ def score(role: str, case: dict, answer: str) -> dict:
 
 def run(base_url: str, models: list, cases: dict, *, think_modes: list,
         timeout: float, samples: int, roles: list,
-        num_ctx: int = DEFAULT_NUM_CTX, log=print, on_result=None) -> dict:
+        num_ctx: int = DEFAULT_NUM_CTX, log=print, on_result=None,
+        fixed: bool = False) -> dict:
     results = {"url": base_url, "started": time.strftime("%Y-%m-%d %H:%M:%S"),
-               "num_ctx": num_ctx, "runs": [], "thinking_unsupported": []}
+               "num_ctx": num_ctx, "fixed": fixed, "runs": [],
+               "thinking_unsupported": []}
     unsupported = set()
 
     def record(entry):
@@ -1080,7 +1136,7 @@ def run(base_url: str, models: list, cases: dict, *, think_modes: list,
             for role in roles:
                 # The role carries its own sampling (production's repeat penalty),
                 # so the options are resolved per role rather than per model.
-                options = sampling_for(model, think, role)
+                options = sampling_for(model, think, role, fixed=fixed)
                 selected = cases[role][:samples]
                 for case in selected:
                     label = f"{model} | think={think} | {role} | {case['id']}"
@@ -1094,7 +1150,8 @@ def run(base_url: str, models: list, cases: dict, *, think_modes: list,
                             base_url, model, case["system"], case["prompt"],
                             think=think, options=options,
                             num_predict=budget,
-                            num_ctx=num_ctx, timeout=timeout)
+                            num_ctx=num_ctx, timeout=timeout,
+                            format=schema_for_role(role) if fixed else None)
                     except OllamaError as exc:
                         if think and "does not support thinking" in str(exc).lower():
                             log(f"\r  {label} -> thinking unsupported")
@@ -1105,6 +1162,7 @@ def run(base_url: str, models: list, cases: dict, *, think_modes: list,
                         record({
                             "model": model, "think": think, "role": role,
                             "case": case["id"], "options": options,
+                            "fixed": fixed,
                             "error": str(exc), "answer": "", "score": {},
                         })
                         continue
@@ -1114,6 +1172,7 @@ def run(base_url: str, models: list, cases: dict, *, think_modes: list,
                     record({
                         "model": model, "think": think, "role": role,
                         "case": case["id"], "options": options,
+                        "fixed": fixed,
                         "num_predict": budget,
                         "expect": case.get("expect", {}),
                         "seconds": answer["seconds"],
@@ -1276,6 +1335,11 @@ def main(argv=None) -> int:
     parser.add_argument("--stub", action="store_true", help="self-test against canned answers")
     parser.add_argument("--no-long-people", action="store_true",
                         help="use the short people fixture instead of the ~6k one")
+    parser.add_argument("--fixed", action="store_true",
+                        help="production-fixed pipeline: temperature 0.0/top_p 1.0/"
+                             "repeat_penalty 1.0 for every model, plus Ollama "
+                             "structured-output schemas for scope/keywords/people "
+                             "instead of vendor-card sampling (default)")
     args = parser.parse_args(argv)
 
     try:
@@ -1292,6 +1356,7 @@ def main(argv=None) -> int:
         print(f"roles: {', '.join(args.roles)}")
         print(f"think: {think_modes}")
         print(f"num_ctx: {args.num_ctx}")
+        print(f"fixed:   {args.fixed}")
         for role in args.roles:
             for case in cases[role][:args.samples]:
                 print(f"  {role:15s} {case['id']:20s} "
@@ -1334,7 +1399,7 @@ def main(argv=None) -> int:
 
         results = run(args.url, models, cases, think_modes=think_modes,
                       timeout=args.timeout, samples=args.samples, roles=args.roles,
-                      num_ctx=args.num_ctx, on_result=persist)
+                      num_ctx=args.num_ctx, on_result=persist, fixed=args.fixed)
 
     markdown = to_markdown(results)
     if args.out:
