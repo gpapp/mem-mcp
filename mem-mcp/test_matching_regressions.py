@@ -2372,91 +2372,16 @@ class ScopeFormatWiringTests(unittest.TestCase):
     def test_classify_scope_passes_scope_schema(self):
         segment = " ".join(_top_level_segment(
             "migrate_client_context.py", "_classify_scope").split())
-        self.assertIn("_shadow_scope_classify(", segment)
+        self.assertIn("format=SCOPE_JSON_SCHEMA", segment)
 
-
-_SHADOW_CLIENTS = [
-    {"name": "Vexholm Dynamics", "contexts": [{"name": "Lantern Programme"}]},
-    {"name": "Ostwick Textiles", "contexts": []},
-]
-_SHADOW_SCHEMA = {
-    "type": "object",
-    "properties": {"client": {"type": "string"}},
-}
-
-
-class _ShadowRecorder:
-    def __init__(self, answer='{"client":"Vexholm Dynamics","context":null,"related":[]}', raises=False):
-        self.answer = answer
-        self.raises = raises
-        self.calls = []
-        self.infos = []
-        self.warnings = []
-
-    async def get_llm_response(self, *args, **kwargs):
-        self.calls.append((args, kwargs))
-        if self.raises:
-            raise RuntimeError("shadow model down")
-        return self.answer
-
-    def info(self, msg, *args):
-        self.infos.append(msg % args if args else msg)
-
-    def warning(self, msg, *args):
-        self.warnings.append(msg % args if args else msg)
-
-
-def _lift_shadow(recorder):
-    source = _top_level_segment("migrate_client_context.py", "_shadow_scope_classify")
-    namespace = {
-        "get_llm_response": recorder.get_llm_response,
-        "_SCOPE_SYSTEM": "system-prompt",
-        "SCOPE_JSON_SCHEMA": _SHADOW_SCHEMA,
-        "resolve_scope_name": resolve_scope_name,
-        "context_named_in_text": context_named_in_text,
-        "logger": recorder,
-        "os": os,
-        "json": json,
-        "re": re,
-    }
-    exec(source, namespace)
-    return namespace["_shadow_scope_classify"]
-
-
-class ShadowScopeTests(unittest.TestCase):
-    """MEM_SHADOW_SCOPE_MODEL gates a log-only second scope opinion."""
-
-    def test_unset_env_never_calls_the_model(self):
-        recorder = _ShadowRecorder()
-        helper = _lift_shadow(recorder)
-        with unittest.mock.patch.dict(os.environ, {}, clear=True):
-            result = asyncio.run(helper("prompt-text", "item text", _SHADOW_CLIENTS, None, None))
-        self.assertIsNone(result)
-        self.assertEqual(recorder.calls, [])
-
-    def test_set_env_calls_shadow_with_schema_and_logs(self):
-        recorder = _ShadowRecorder()
-        helper = _lift_shadow(recorder)
-        env = {"MEM_SHADOW_SCOPE_MODEL": "shadow-model"}
-        with unittest.mock.patch.dict(os.environ, env, clear=True):
-            result = asyncio.run(helper(
-                "prompt-text",
-                "item for Vexholm Dynamics",
-                _SHADOW_CLIENTS,
-                "Vexholm Dynamics",
-                None,
-            ))
-        self.assertEqual(len(recorder.calls), 1)
-        _, kwargs = recorder.calls[0]
-        self.assertEqual(kwargs.get("model"), "shadow-model")
-        self.assertEqual(kwargs.get("format"), _SHADOW_SCHEMA)
-        self.assertTrue(result["client"] == "Vexholm Dynamics" or isinstance(result, dict))
-        self.assertTrue(any("[shadow_scope]" in line for line in recorder.infos))
-
-    def test_shadow_failure_never_raises(self):
-        recorder = _ShadowRecorder(raises=True)
-        helper = _lift_shadow(recorder)
-        env = {"MEM_SHADOW_SCOPE_MODEL": "shadow-model"}
-        with unittest.mock.patch.dict(os.environ, env, clear=True):
-            result = asyncio.run(helper("prompt-text", "item text", _SHADOW_CLIENTS, None, None))
-        self.assertIsNone(result)
+    def test_no_shadow_scope_model_is_loaded_in_production(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        for path in (
+            os.path.join(here, "migrate_client_context.py"),
+            os.path.join(here, "..", ".env.example"),
+            os.path.join(here, "..", "docker-compose.yml"),
+        ):
+            with open(path, "r", encoding="utf-8") as handle:
+                text = handle.read()
+            self.assertNotIn("MEM_SHADOW_SCOPE_MODEL", text, msg=path)
+            self.assertNotIn("_shadow_scope_classify", text, msg=path)

@@ -203,23 +203,20 @@ Raw tables: `bench.json` per model-condition under
   any model still requires its `model_bench.py` numbers per role — now
   this table — plus the guard contract.
 
-## Shadow trial (step 3, wired 2026-12-15)
+## Shadow trial (step 3, 2026-12-15): offline replay only
 
 The most complete challenger from the full rerun is Gemma-4 QAT
 (`hf.co/google/gemma-4-E2B-it-qat-q4_0-gguf`): scope 14/15g/12, keywords
 0.007-0.013 invented, people 0.93 with 0 missed, bind 11/12, merge
 worst-case 0.70 — but the post-guard context gap over nemotron is 1 case
-in 16, which does not justify a swap on bench evidence alone. So the
-trial runs on real traffic instead: set `MEM_SHADOW_SCOPE_MODEL` to the
-challenger in the deployment env and restart `mem-mcp`; every scope
-classification then also asks the shadow the identical prompt with
-`SCOPE_JSON_SCHEMA` and logs `[shadow_scope]` with primary and shadow
-verdicts (both name-resolved, context-guarded). The shadow never affects
-the verdict and never raises; unset the knob to stop. Promotion requires
-the shadow to beat the primary on that traffic, role by role — the
-50+-case scope expansion considered instead was dropped in favour of
-this. Note the trial only starts once the code is deployed (ops rebuild)
-*and* the knob is set; until then it is inert by construction.
+in 16, which does not justify a swap on bench evidence alone. A
+challenger therefore needs real-traffic evidence (the offline replay
+below); the 50+-case scope expansion considered instead was dropped.
+An in-prod log-only shadow (`MEM_SHADOW_SCOPE_MODEL`, wired in 46ca497)
+was removed the same day at the operator's choice: production scope
+classification must not load a second model. `MEM_SHADOW_SCOPE_MODEL`
+no longer exists in code, `.env.example` or compose, and
+`test_matching_regressions.ScopeFormatWiringTests` pins its absence.
 
 Offline replay supersedes the live shadow for the promotion decision
 (2026-12-15, later): logs alone cannot replay earlier classifications —
@@ -241,9 +238,8 @@ thrice. Both models also assign a client to all 4 stamped-generic items
 (primary included — those stamps likely predate the current client list
 or came from the fast path). Shadow latency was ~2.0s/item vs primary
 ~6.1s. Verdict: parity, no promotion evidence — the challenger earns
-nothing on real items yet. The live in-prod shadow is still awaited
-inline behind the default-off knob; making it fire-and-forget or
-removing it now that replay exists is open. Replay scripts and results
+nothing on real items yet, and the in-prod shadow was removed (above):
+offline replay is the trial mechanism. Replay scripts and results
 (names included) stay local under `/tmp/opencode/shadow_*`.
 
 Bind diagnosis behind step 2 (same date): the production people binder

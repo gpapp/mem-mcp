@@ -195,7 +195,6 @@ services:
       # the effective value is visible in one place. See AGENTS.md
       # "LLM Chat Reliability".
       - MEM_LLM_TIMEOUT=${MEM_LLM_TIMEOUT:-300}
-      - MEM_SHADOW_SCOPE_MODEL=${MEM_SHADOW_SCOPE_MODEL:-}
       - MEM_LLM_CONNECT_TIMEOUT=${MEM_LLM_CONNECT_TIMEOUT:-10}
       - MEM_SEARCH_LLM_TIMEOUT=${MEM_SEARCH_LLM_TIMEOUT:-45}
       - MEM_LLM_LOG_CHARS=${MEM_LLM_LOG_CHARS:-1000}

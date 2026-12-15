@@ -5,6 +5,30 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# In-prod shadow scope removed: no challenger model loaded in production
+
+**Why.** The operator chose removal over fire-and-forget for the in-prod
+shadow (46ca497): "I don't want loading model" — production scope
+classification must not load a second, challenger model, even log-only
+behind a default-off knob.
+
+**What shipped.** `_shadow_scope_classify` and its three call sites in
+`migrate_client_context.py` removed; `MEM_SHADOW_SCOPE_MODEL` removed
+from `.env.example` and `docker-compose.yml` (an operator-set value in
+a deployment `.env` is now simply unused). `ScopeFormatWiringTests`
+now pins `format=SCOPE_JSON_SCHEMA` on the shipped scope call and the
+shadow's absence from code/env/compose; `ShadowScopeTests` deleted.
+Docs updated (`docs/critical-config.md` bullet gone,
+`docs/tiny-model-tests.md` shadow section amended). The offline replay
+(d683362) is unchanged as the challenger-trial mechanism; its parity /
+no-promotion verdict stands.
+
+**The one thing to rediscover later.** Silence where `[shadow_scope]`
+log lines used to be no longer means "trial running but quiet" — there
+is no trial in production any more; replay offline instead.
+
+---
+
 # Offline shadow-scope replay on stamped classifications: parity, no promotion
 
 **Why.** The in-prod shadow trial (46ca497) is awaited inline, so enabling
