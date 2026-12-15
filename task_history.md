@@ -5,6 +5,26 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# In-compose Ollama disabled by default behind the local-ollama profile
+
+**Why.** Production Ollama endpoints are supplied by the deployment
+`.env`, so a default compose startup should not also start the local
+Ollama container.
+
+**What shipped.** Put the retained compose `ollama` service behind
+`profiles: [local-ollama]`, removed it from `mem-mcp`'s
+`depends_on`, and pinned both properties in
+`tests.test_env_wiring.ComposeLocalOllamaProfileTests`. The service
+definition and GPU reservation remain available as an explicit local
+fallback via `docker compose --profile local-ollama up -d ollama`.
+Corrected docs/critical-config.md accordingly.
+
+**The one thing to rediscover later.** A bare `docker compose up -d`
+now correctly omits Ollama; absence from `docker compose ps` is the
+intended profile state, not a failed startup.
+
+---
+
 # Ollama example/compose defaults restored; LAN endpoint lives in deployment .env only
 
 **Why.** The committed `.env.example` (and compose fallbacks) should

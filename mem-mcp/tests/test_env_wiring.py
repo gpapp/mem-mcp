@@ -498,5 +498,20 @@ class ComposeGpuDeploymentTests(unittest.TestCase):
                 )
 
 
+class ComposeLocalOllamaProfileTests(unittest.TestCase):
+    """The in-compose Ollama is a fallback, not part of the default stack."""
+
+    def test_local_ollama_is_disabled_by_default_and_not_a_dependency(self):
+        services = _load_compose("docker-compose.yml")["services"]
+        self.assertEqual(
+            services["ollama"].get("profiles"), ["local-ollama"],
+            msg="the local ollama service must stay behind the local-ollama "
+                "profile so a default compose up does not start it")
+        self.assertNotIn(
+            "ollama", services["mem-mcp"].get("depends_on") or {},
+            msg="mem-mcp must not depend on the profile-disabled local ollama; "
+                "that dependency would pull it back into a default startup")
+
+
 if __name__ == "__main__":
     unittest.main()

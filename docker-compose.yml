@@ -53,6 +53,11 @@ services:
     # `docker-compose up -d --build`. This tag is what `latest` resolved to.
     image: ollama/ollama:0.40.22
     container_name: ollama
+    # Disabled by default: production Ollama endpoints are supplied by the
+    # deployment .env. Start this local fallback explicitly with
+    # `docker compose --profile local-ollama up -d ollama`.
+    profiles:
+      - local-ollama
     restart: always
     healthcheck:
       test: ["CMD-SHELL", "grep -q ':2CAA ' /proc/net/tcp /proc/net/tcp6 || exit 1"]
@@ -159,8 +164,6 @@ services:
       qdrant:
         condition: service_healthy
       neo4j:
-        condition: service_healthy
-      ollama:
         condition: service_healthy
     networks:
       - memory-net
