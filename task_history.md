@@ -5,6 +5,36 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Tiny-model doc recalculated from test logs; keyword quality judged manually
+
+**Why.** The operator asked for the whole tiny-model record to be
+recalculated with a new baseline from the test logs, and for keyword
+quality to be judged manually by the assistant against the entry
+texts -- not against model-generated stamp keywords and not by
+word counting.
+
+**What shipped.** Recomputed every table from the raw test
+artifacts under unified conventions (34/36 all-roles rows matched
+exactly; phi4-mini rows verified manually; Ministral rewrite
+filter-echo 3/3 stands under sum-of-echoed-terms; Nanbeige fixed
+err 46/46 stands under empty-or-error). Added a Baseline &
+conventions section to docs/tiny-model-tests.md and flagged the
+legacy bars (granite keywords 99.0%/0 invented, people F1 0.938,
+nemotron scope 0 nulls) as historical reference not derivable from
+current artifacts. Replaced the subagent judged-keyword section
+with main-assistant manual judgement on the same 32 entries:
+batiai/gemma4-e2b 4.00 > granite3.3:2b = Gemma-4 QAT 3.67 >
+gemma3 3.33 (subagent had QAT first; gemma3 last under both).
+Extraction incumbent unchanged.
+
+**The one thing to rediscover later.** Judge keywords against the
+entry text, never against stamp keywords: stamps are the
+incumbent's own outputs, so overlap rankings are self-favouring
+and two honest judgements can still swap the top two.
+
+---
+
+
 # Tiny-model doc rechecked against artifacts; people-recall definition fixed
 
 **Why.** docs/tiny-model-tests.md had grown through several runs;

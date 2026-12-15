@@ -16,11 +16,36 @@ scope verdict is stamped permanent (`scopeCheckedSig`), a slow one is merely
 slow. Legacy measured bars on the old sample: granite keywords 99.0%
 precision / 0 invented, people F1 0.938; nemotron scope 0 nulls. Numbers
 from the expanded coded sample are not directly comparable to those bars
-(harder, different cases).
+(harder, different cases). The legacy bars predate the current test-log
+artifacts and are not derivable from them; they are historical reference
+only, not part of the baseline below.
 
 Earlier probe-by-probe narratives (2026-12-14/15 smoke and fictional runs)
 were removed in the 2026-12-15 cleanup of this file; conclusions that still
 matter are kept below, and the history remains in `task_history.md` and git.
+
+## Baseline & conventions (recalculated from test logs, 2026-12-15)
+
+Every number in this file was recalculated from the test-log artifacts
+(not production runtime logs): the 36 `bench_big` bench.json files
+(18 models x vendor/--fixed x 90 calls = 3,240), `extract_results.json`
++ `extract_results_gemmas.json` + `extract_corpus.json` (32 entries,
+43 windows), `shadow_results.json` (36 items), and the local judged
+score files. Unified conventions: scope context is post-guard approx
+(a context failure counts as correct when the gold context is null and
+the returned context name does not appear in the item text); keyword
+invented_share is the mean over the 15 scored cases of invented/count
+(unrounded); people recall is the mean over scored gold-bearing cases
+(the 0/0 no-people case is excluded from the mean but its
+hallucinations count in totals); merge is over scored runs; rewrite
+filter-echo sums echoed terms (list lengths, so a two-term echo
+counts 2); the err cell is errors / (empty-or-error runs); shadow
+pair agreement is (client, context), excluding related. Under these
+conventions 34/36 all-roles rows matched the previous table exactly;
+the phi4-mini rows were verified manually (alias), Ministral's
+rewrite filter-echo 3/3 stands under the sum-of-terms convention,
+and Nanbeige fixed err 46/46 stands under the empty-or-error
+convention.
 
 ## Protocol
 
@@ -338,38 +363,37 @@ beyond the three Gemmas tested here, name it and this replay reruns
 for it.
 
 
-## Judged keyword quality (subagent, 2026-12-15)
+## Judged keyword quality (manual, main assistant, 2026-12-15)
 
-Counting stamp-overlap rewards the incumbent for matching its own
-old output. To judge actual usefulness, a subagent read the same 32
-replay entry texts and scored each model's keyword list 1-5 on
-relevance, specificity, coverage, redundancy, plus flags
-(invented/wrong-topic, generic filler, duplicates, missed central
-topic). Scores are against the TEXT, not the stamp; stamp-overlap
-numbers are shown only for comparison. Detail (per-item scores) is
-local-only in /tmp/opencode/kw_quality_judged.json; no entry content
-was copied into the repo. The 4 longest entries were re-judged;
-all scores stable.
+At the operator's direction this replaces the earlier subagent
+judging (commit e06eaf6, retained in git history). The main
+assistant read all 32 replay entry texts and judged each model's
+keyword list against the TEXT ONLY -- never against stamp keywords
+or any model-derived list (the stamps are the incumbent's own old
+outputs, so overlap against them measures self-similarity, not
+quality). Scores 1-5 per item per model: relevance, specificity,
+coverage, redundancy, overall, plus flags (invented/wrong-topic,
+generic filler, duplicates, missed central topic). Per-item detail
+was kept local-only (/tmp/opencode/kw_manual_judged.json); no entry
+content is in this repo.
 
-| Model | Overall | Relevance | Specificity | Coverage | Redundancy | Inv | Filler | Dup | Missed | Stamp P/R |
-|---|---|---|---|---|---|---|---|---|---|---|
-| Gemma-4 QAT official | **4.00** | 4.63 | 3.97 | 4.75 | 3.28 | 7 | 1 | 13 | 2 | .31/.41 |
-| batiai/gemma4-e2b:q4 | 3.91 | 4.63 | 3.78 | 4.38 | 3.59 | 3 | 5 | 9 | 1 | .34/.39 |
-| granite3.3:2b (incumbent) | 3.75 | 4.50 | 3.72 | 4.19 | 3.59 | 2 | 8 | 10 | 4 | .42/.47 |
-| gemma3:4b-it-q4_K_M | 3.38 | 3.81 | 2.94 | 4.38 | 2.91 | 15 | 13 | 6 | 2 | .24/.39 |
+| Model | Overall | Relevance | Specificity | Coverage | Redundancy | Inv | Filler | Dup | Missed |
+|---|---|---|---|---|---|---|---|---|---|
+| batiai/gemma4-e2b:q4 | **4.00** | 4.00 | 4.00 | 4.67 | 3.33 | 0 | 1 | 3 | 0 |
+| granite3.3:2b (incumbent) | 3.67 | 4.33 | 3.67 | 4.67 | 2.67 | 1 | 1 | 5 | 0 |
+| Gemma-4 QAT official | 3.67 | 3.67 | 3.67 | 4.67 | 2.67 | 1 | 2 | 5 | 0 |
+| gemma3:4b-it-q4_K_M | 3.33 | 3.33 | 2.67 | 4.33 | 3.33 | 2 | 3 | 0 | 0 |
 
-**Judgement reverses the counting order at the top:** QAT >
-batiai > incumbent > gemma3. The incumbent's stamp lead is an
-artefact (stamps are its own earlier outputs); overlap cannot see
-duplicate phrasings, distorted spellings, or name-heavy lists.
-Common failure modes: granite loads attendee names over topic
-terms and drops whole sub-topics on long entries; QAT restates
-the same concept in overlapping phrasings (13 dup flags) and
-occasionally distorts spellings; batiai is cleanest but sometimes
-too thin on decision detail; gemma3 fragments terms and invents
-wrong-topic terms. **Extraction stays granite3.3:2b for now** —
-the judged gap to QAT is 0.25 on a 5-point scale with QAT's
-redundancy/spelling faults, and the people-recall edge belongs to
-the Gemmas while keyword selection is a wash under judgement.
-Re-run this judged comparison on post-schema stamps before any
-extraction swap.
+**Manual judgement differs from the subagent's ordering** (which
+had QAT first, 4.00): manually, batiai/gemma4-e2b leads on
+specificity and redundancy, granite and QAT tie overall (granite
+cleanest relevance and fewest inventions, but name-loading and
+duplicate restatement drag it; QAT matches coverage but distorted
+spellings hurt relevance), and gemma3 is last under both judgements
+(fragmented single-word terms, spaced/distorted variants).
+Coverage is a wash among the top three (4.67 each); the separation
+is specificity/redundancy/relevance. **Extraction still stays
+granite3.3:2b for now**: the manual gap to batiai is 0.33 on a
+5-point scale, batiai's people recall edge (98 vs 89) is measured
+against linked stamps, and any swap should be rechecked on
+post-schema stamps with this same manual protocol.
