@@ -327,3 +327,40 @@ instruction, before any replay — an explicit exception to the
 leave-pulled practice. If a specific more advanced model was meant
 beyond the three Gemmas tested here, name it and this replay reruns
 for it.
+
+
+## Judged keyword quality (subagent, 2026-12-15)
+
+Counting stamp-overlap rewards the incumbent for matching its own
+old output. To judge actual usefulness, a subagent read the same 32
+replay entry texts and scored each model's keyword list 1-5 on
+relevance, specificity, coverage, redundancy, plus flags
+(invented/wrong-topic, generic filler, duplicates, missed central
+topic). Scores are against the TEXT, not the stamp; stamp-overlap
+numbers are shown only for comparison. Detail (per-item scores) is
+local-only in /tmp/opencode/kw_quality_judged.json; no entry content
+was copied into the repo. The 4 longest entries were re-judged;
+all scores stable.
+
+| Model | Overall | Relevance | Specificity | Coverage | Redundancy | Inv | Filler | Dup | Missed | Stamp P/R |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Gemma-4 QAT official | **4.00** | 4.63 | 3.97 | 4.75 | 3.28 | 7 | 1 | 13 | 2 | .31/.41 |
+| batiai/gemma4-e2b:q4 | 3.91 | 4.63 | 3.78 | 4.38 | 3.59 | 3 | 5 | 9 | 1 | .34/.39 |
+| granite3.3:2b (incumbent) | 3.75 | 4.50 | 3.72 | 4.19 | 3.59 | 2 | 8 | 10 | 4 | .42/.47 |
+| gemma3:4b-it-q4_K_M | 3.38 | 3.81 | 2.94 | 4.38 | 2.91 | 15 | 13 | 6 | 2 | .24/.39 |
+
+**Judgement reverses the counting order at the top:** QAT >
+batiai > incumbent > gemma3. The incumbent's stamp lead is an
+artefact (stamps are its own earlier outputs); overlap cannot see
+duplicate phrasings, distorted spellings, or name-heavy lists.
+Common failure modes: granite loads attendee names over topic
+terms and drops whole sub-topics on long entries; QAT restates
+the same concept in overlapping phrasings (13 dup flags) and
+occasionally distorts spellings; batiai is cleanest but sometimes
+too thin on decision detail; gemma3 fragments terms and invents
+wrong-topic terms. **Extraction stays granite3.3:2b for now** —
+the judged gap to QAT is 0.25 on a 5-point scale with QAT's
+redundancy/spelling faults, and the people-recall edge belongs to
+the Gemmas while keyword selection is a wash under judgement.
+Re-run this judged comparison on post-schema stamps before any
+extraction swap.

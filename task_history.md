@@ -5,6 +5,29 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Judged keyword quality: subagent ranking reverses stamp-count order
+
+**Why.** Stamp-overlap counting favours the incumbent (stamps are
+its own old outputs) and cannot see duplicates, distorted
+spellings, or name-heavy lists. The operator asked for judged
+quality instead of word counts.
+
+**What shipped.** A subagent scored all four extraction models'
+keyword lists on the same 32 real entries against the entry
+texts (relevance/specificity/coverage/redundancy 1-5 + flags):
+Gemma-4 QAT 4.00 > batiai/gemma4-e2b 3.91 > granite3.3:2b 3.75 >
+gemma3 3.38 — reversing the incumbent's counting lead. Recorded
+in docs/tiny-model-tests.md (aggregates only; per-item detail
+local-only). No incumbent change: gap is small, QAT faults are
+redundancy/spelling, and the re-check belongs on post-schema
+stamps.
+
+**The one thing to rediscover later.** Overlap-vs-stamp rankings
+are self-favouring whenever the stamp is the incumbent's own
+output; judge against the text before swapping extractors.
+
+---
+
 # Gemma-family extraction replay: no Gemma beats granite on keywords
 
 **Why.** Follow-up to the extraction replay: does any pulled Gemma
