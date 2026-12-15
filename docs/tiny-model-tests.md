@@ -295,3 +295,35 @@ intrinsic inventions — mixed accuracy, unlike its coded-bench
 dominance. Not a swap on this evidence; the judgement swap to QAT
 (scope side) is unaffected. Revisit only if keyword quality becomes
 a concern, and then with fresher stamps (post-schema re-saves).
+
+## Gemma-family extraction replay (2026-12-15, follow-up)
+
+Same protocol and identical 32-entry sample as the extraction replay
+above, for the other pulled Gemmas — `batiai/gemma4-e2b:q4` and
+`gemma3:4b-it-q4_K_M` — production sampling for all. All four models
+recomputed with one aggregation script (proxy counts differ by at
+most 1 from the previous section). 0 errors for every model.
+
+| | granite3.3:2b | Gemma-4 QAT | batiai/gemma4-e2b:q4 | gemma3:4b-it-q4_K_M |
+|---|---|---|---|---|
+| Mean s/item (short/med/long) | 8.78 (4.1/6.1/19.7) | 6.45 (3.8/4.7/13.1) | 5.45 (5.4/3.2/8.9) | 27.26 (15.3/20.6/55.1) |
+| Resident | 2.34GB all-VRAM | 1.53GB | 1.60GB | 2.94GB, 1.82GB VRAM (spills) |
+| Keywords P/R (hits/returned of 371) | .42/.47 (174/418) | .31/.41 (152/492) | .34/.39 (145/422) | .24/.39 (143/599) |
+| Invented (no token overlap) | 3 | 3 | 3 | 20 |
+| People recall (of 123 linked) | 89 | 97 | 98 | 88 |
+| People not-in-text proxy | 5/262 | 5/324 | 4/327 | 4/288 |
+
+**No Gemma beats granite on real-text keywords.** Both E2B Gemmas
+beat it on people recall and speed at a smaller footprint, but
+return more terms with fewer stamp hits — the coded bench's
+invented-share edge measures term *validity*, not term *selection*
+against real stamps. gemma3:4b is poor on every axis: it returns
+the 10-per-window cap almost always (599 terms), invents 20, and
+runs 3–5x slower with GPU spill. Extraction incumbent unchanged.
+
+E4B note: `hf.co/google/gemma-4-E4B-it-qat-q4_0-gguf` (6.1GB) was
+pulled during this follow-up and deleted the same day at operator
+instruction, before any replay — an explicit exception to the
+leave-pulled practice. If a specific more advanced model was meant
+beyond the three Gemmas tested here, name it and this replay reruns
+for it.

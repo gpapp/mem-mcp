@@ -5,6 +5,31 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Gemma-family extraction replay: no Gemma beats granite on keywords
+
+**Why.** Follow-up to the extraction replay: does any pulled Gemma
+beat granite3.3:2b at extraction on real diary texts?
+
+**What shipped.** Ran the identical 32-entry production replay for
+`batiai/gemma4-e2b:q4` and `gemma3:4b-it-q4_K_M` (QAT and granite
+already measured). Both E2B Gemmas beat granite on people recall
+(97–98 vs 89 of 123 linked) and speed (5.5–6.5s vs 8.8s/item) at a
+smaller footprint, but all three Gemmas lose on keyword stamp
+overlap (P .24–.34 vs granite .42); gemma3:4b additionally returns
+cap-max terms, invents 20, and runs 3–5x slower with GPU spill.
+Extraction incumbent unchanged; full table in
+`docs/tiny-model-tests.md`. The Gemma-4 E4B QAT pull made during
+this follow-up was deleted the same day at operator instruction,
+untested.
+
+**The one thing a future reader would otherwise rediscover.** The
+coded bench's keyword `invented_share` measures whether returned
+terms exist in the text, not whether the *right* terms were chosen;
+judge keyword swaps against real-text stamps (or fresher
+post-schema stamps), not bench invented-share alone.
+
+---
+
 # Extraction replay on real diary texts: keep granite3.3:2b
 
 **Why.** The coded bench showed Gemma-4 QAT dominating granite3.3:2b
