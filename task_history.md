@@ -5,6 +5,23 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Ollama example/compose defaults restored; LAN endpoint lives in deployment .env only
+
+**Why.** The committed `.env.example` (and compose fallbacks) should
+stay generic and machine-agnostic; the 192.168.0.30 LAN endpoint is
+deployment-specific configuration, which belongs in the untracked
+`.env`.
+
+**What shipped.** Reverted the `22169b1` endpoint defaults in
+`.env.example` and `docker-compose.yml` back to
+`http://ollama:11434` (compose keeps `${VAR:-...}` interpolation).
+The deployment `.env` still pins both knobs to
+`http://192.168.0.30:11434`, so the running configuration is
+unchanged. Corrected the docs/critical-config.md bullet.
+
+---
+
+
 # Ollama endpoints repointed to LAN server 192.168.0.30
 
 **Why.** A dedicated Ollama server was added on the LAN; the app's
