@@ -20,6 +20,7 @@ Run:  python3 -m unittest -v test_auth_guard.py
 import ast
 import asyncio
 import base64
+import logging
 import os
 import types
 import unittest
@@ -573,6 +574,63 @@ class BearerCallSiteTests(unittest.TestCase):
         self.assertEqual(names.count("resolve_bearer_token"), 1)
 
 
+class AuthGuardLoggingTests(unittest.TestCase):
+    """A refused GUI/API request must leave a record, like the MCP guard's does.
+
+    `/api/*` answered 401 with nothing in the log: the access log had the status
+    and no reason, and the `/gui` redirect was equally invisible. The MCP guard
+    next door already logs its denials at WARNING, so the gap was one path, not
+    a policy.
+    """
+
+    class _Response:
+        def __init__(self, body=None, status_code=200, url=None):
+            self.body = body
+            self.status_code = status_code
+            self.url = url
+
+    class _Request:
+        def __init__(self, path, user=None, method="GET"):
+            self.path = path
+            self.user = user
+            self.method = method
+            self.state = types.SimpleNamespace()
+
+    def _guard(self):
+        namespace = {
+            "_request_path": lambda request: request.path,
+            "_check_session_auth": lambda request: request.user,
+            "JSONResponse": lambda body, status_code=200: self._Response(body, status_code),
+            "RedirectResponse": lambda url, status_code=307: self._Response(
+                url=url, status_code=status_code),
+            "mem": types.SimpleNamespace(
+                BASE_URL="", logger=logging.getLogger("memory-vault")),
+            "Request": object,
+        }
+        return _lift("src/mem_mcp/api/gui.py", "auth_guard", namespace)
+
+    @staticmethod
+    async def _call(guard, request):
+        async def call_next(_request):
+            return "next"
+
+        return await guard(request, call_next)
+
+    def test_an_unauthenticated_api_request_is_logged(self):
+        response = None
+        with self.assertLogs("memory-vault", level="WARNING") as caught:
+            response = asyncio.run(self._call(self._guard(), self._Request("/api/facts")))
+        self.assertEqual(response.status_code, 401)
+        self.assertIn("/api/facts", "\n".join(caught.output))
+
+    def test_the_gui_redirect_is_not_silent_either(self):
+        with self.assertLogs("memory-vault", level="INFO") as caught:
+            response = asyncio.run(
+                self._call(self._guard(), self._Request("/gui/dashboard")))
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("/gui/dashboard", "\n".join(caught.output))
+
+
 class WiringTests(unittest.TestCase):
     """The parts that are not in the guard itself but decide whether it runs."""
 
@@ -977,7 +1035,10 @@ def _leaky_extract(headers):
 class _Request:
     """The attributes auth_guard and _user actually touch."""
 
-    def __init__(self, path, headers=None, session=None, root_path=""):
+    def __init__(self, path, headers=None, session=None, root_path="", method="GET"):
+        # auth_guard records the refused method alongside the path; a real
+        # Request always carries it, so the stub must too.
+        self.method = method
         # `Request.url.path` is root_path + path, and uvicorn sets
         # `scope["path"]` to the full request path too -- Starlette's *router*
         # is what strips root_path. Modelling both is what makes a prefixed
@@ -1403,7 +1464,10 @@ class ApiAuthTests(unittest.TestCase):
             # the assertion sees.
             "mem": types.SimpleNamespace(
                 BASE_URL="/mem-mcp",
-                extract_user_from_headers=_leaky_extract),
+                extract_user_from_headers=_leaky_extract,
+                # auth_guard records refusals through mem.logger; a stub without
+                # it fails as an AttributeError instead of on the property.
+                logger=logging.getLogger("memory-vault")),
             "JSONResponse": _Response,
             "RedirectResponse": _Response,
             # Records every verification so a test can assert *that* it happened

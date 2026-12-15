@@ -478,8 +478,18 @@ async def auth_guard(request: Request, call_next):
             # is not access control. `/api/ping` was here too and has no route.
             pass
         elif path.startswith("/api/"):
+            # A refusal is a security event, and the MCP guard next door logs
+            # its own. Without this the access log shows a 401 and nothing
+            # says which path or why.
+            mem.logger.warning(
+                f"auth: refused unauthenticated {request.method} {path}")
             return JSONResponse({"detail": "Not authenticated"}, status_code=401)
         else:
+            # A first visit with no cookie is normal, so this is INFO: it is
+            # visible when an operator turns the level down, not noise at the
+            # documented production WARNING.
+            mem.logger.info(
+                f"auth: no session for {request.method} {path}, redirecting to login")
             return RedirectResponse(url=mem.BASE_URL or "/", status_code=302)
     return await call_next(request)
 
@@ -496,7 +506,7 @@ async def log_gui_requests(request: Request, call_next):
     # Log only interesting GUI/API requests
     path = _request_path(request)
     if path not in ["/", "/api/ping", "/favicon.ico"]:
-        print(f"[GUI] {request.method} {path}")
+        mem.logger.info(f"[GUI] {request.method} {path}")
     return await call_next(request)
 
 # Registered here, below both gates, so that it WRAPS them. `add_middleware()`

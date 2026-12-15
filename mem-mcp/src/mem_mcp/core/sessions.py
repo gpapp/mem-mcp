@@ -41,6 +41,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import secrets
 import sqlite3
@@ -48,6 +49,10 @@ import subprocess
 import threading
 import time
 import uuid
+
+# Named under the "memory-vault" root so it lands in memory-vault.log through
+# the app's file handler. sessions.py stays stdlib-only: logging is stdlib.
+logger = logging.getLogger("memory-vault.sessions")
 
 # ---------------------------------------------------------------------------
 # Configuration
@@ -1102,6 +1107,9 @@ def verify_password(password: str, encoded: str) -> bool:
     try:
         parts = str(encoded or "").split("$")
         if len(parts) != 7 or parts[0] != "scrypt":
+            logger.warning(
+                "password verification refused: the stored hash is missing or "
+                "not in scrypt format")
             return False
         _, raw_n, raw_r, raw_p, raw_dklen, raw_salt, raw_digest = parts
         dklen = int(raw_dklen)
@@ -1111,12 +1119,18 @@ def verify_password(password: str, encoded: str) -> bool:
             # The stored digest disagrees with the length it claims to be, so the
             # row is damaged rather than merely foreign. Refusing here is what
             # stops a truncated hash from verifying against itself.
+            logger.warning(
+                "password verification refused: the stored digest length "
+                "disagrees with the length it claims")
             return False
         digest = hashlib.scrypt(
             str(password or "").encode("utf-8"), salt=salt,
             n=int(raw_n), r=int(raw_r), p=int(raw_p), dklen=dklen,
         )
-    except Exception:
+    except Exception as exc:
+        logger.warning(
+            "password verification refused: the stored hash could not be "
+            "parsed (%s)", type(exc).__name__)
         return False
     # compare_digest, not ==: a byte-by-byte comparison leaks the length of the
     # matching prefix through timing, and this is the one comparison in the app
@@ -1920,7 +1934,9 @@ class VaultSessionMiddleware:
                 return None
             return self._write_session(vault)
         except Exception as exc:  # a failed write must not 500 the request
-            print(f"session: could not persist session for {vault.username!r}: {exc}", flush=True)
+            logger.warning(
+                "session: could not persist session for %r: %s",
+                vault.username, exc)
             return None
 
     def _write_session(self, vault: VaultSession) -> str:

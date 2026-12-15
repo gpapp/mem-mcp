@@ -404,7 +404,11 @@ async def db_update_memory(memory_id: str, name: Optional[str], text: Optional[s
         if isinstance(current_meta, str): # Safety check if metadata was stored as string
              import json
              try: current_meta = json.loads(current_meta)
-             except: current_meta = {}
+             except Exception as exc:
+                 # The fallback keeps the caller's new keys but silently drops
+                 # every old one; say so rather than making the loss invisible.
+                 logger.warning(f"[db_update_memory] stored metadata is not valid JSON for {memory_id}; old keys are being dropped: {exc}")
+                 current_meta = {}
         current_meta.update(new_meta)
         payload["metadata"] = current_meta
 

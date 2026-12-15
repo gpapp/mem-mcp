@@ -821,7 +821,10 @@ def _capture_scope_snapshot(user_id: str, neo4j_driver) -> dict:
                 if row["id"] and row["clientName"]:
                     snapshot[row["id"]] = row["clientName"]
     except Exception as exc:
-        logger.debug(f"[scope_backfill] scope snapshot failed for {user_id}: {exc}")
+        # WARNING, not DEBUG: production runs at WARNING, and a failed snapshot
+        # means the classifier sees the graph after it was cleared instead of
+        # before -- the exact condition this function exists to prevent.
+        logger.warning(f"[scope_backfill] scope snapshot failed for {user_id}: {exc}")
     return snapshot
 
 
@@ -879,7 +882,7 @@ def _enriched_fact_text(item: dict, neo4j_driver, user_id: str, scope_snapshot=N
                     rel_lines.append(line)
                 parts.append("RELATED:\n" + "\n".join(rel_lines))
         except Exception as exc:
-            logger.debug(f"[scope_backfill] neighbor fetch failed for {item.get('id')}: {exc}")
+            logger.warning(f"[scope_backfill] neighbor fetch failed for {item.get('id')}: {exc}")
     return "\n".join(p for p in parts if p)
 
 
@@ -919,7 +922,7 @@ def _enriched_diary_text(item: dict, neo4j_driver, user_id: str, scope_snapshot=
                     m_lines.append(line)
                 parts.append("MENTIONS:\n" + "\n".join(m_lines))
         except Exception as exc:
-            logger.debug(f"[scope_backfill] mentions fetch failed for {item.get('id')}: {exc}")
+            logger.warning(f"[scope_backfill] mentions fetch failed for {item.get('id')}: {exc}")
     return "\n".join(p for p in parts if p)
 
 
@@ -948,7 +951,7 @@ def _stamp_scope_checked(node_id: str, label: str, user_id: str, neo4j_driver, s
                 id=node_id, userId=user_id, sig=scope_sig,
             )
     except Exception as exc:
-        logger.debug(f"[scope_backfill] scope-stamp failed for {node_id}: {exc}")
+        logger.warning(f"[scope_backfill] scope-stamp failed for {node_id}: {exc}")
 
 
 async def _classify_and_link_fact(item: dict, clients: list, user_id: str, sem: asyncio.Semaphore,

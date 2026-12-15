@@ -176,6 +176,32 @@ def log_search_stats(**fields) -> None:
     search_logger.info("search_stats %s", json.dumps(fields, default=str))
 
 
+# Per-call model traffic statistics. Independent of LOG_LEVEL for the same
+# reason as search_stats.log: production runs at WARNING, where the routine
+# request/response lines are INFO and therefore invisible -- so request volume
+# by model and outcome would otherwise be unrecoverable after the fact.
+llm_stats_logger = logging.getLogger("mem.llm")
+llm_stats_logger.setLevel(logging.INFO)
+llm_stats_logger.propagate = False
+if not any(getattr(h, "name", None) == "llm-stats-file" for h in llm_stats_logger.handlers):
+    _llm_handler = RotatingFileHandler(
+        os.path.join(LOG_DIR, "llm_stats.log"),
+        maxBytes=10 * 1024 * 1024,
+        backupCount=5,
+        encoding="utf-8",
+    )
+    _llm_handler.name = "llm-stats-file"
+    _llm_handler.setLevel(logging.INFO)
+    _llm_handler.addFilter(_StripAnsiFilter())
+    _llm_handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s %(message)s"))
+    llm_stats_logger.addHandler(_llm_handler)
+
+
+def log_llm_stats(**fields) -> None:
+    """Record one line of per-call chat traffic to llm_stats.log."""
+    llm_stats_logger.info("llm_stats %s", json.dumps(fields, default=str))
+
+
 class _BenignScopeNotificationFilter(logging.Filter):
     """Drop expected Neo4j UNRECOGNIZED notifications for optional scope schema.
 
@@ -989,6 +1015,27 @@ async def get_llm_response(prompt: str, system: str = "", model: str = "",
         f"system={_llm_excerpt(system)} prompt={_llm_excerpt(prompt)}"
     )
     started = time.monotonic()
+    used_format_fallback = False
+
+    def _stats(outcome, **extra):
+        # One line per call on every terminal path, through the dedicated
+        # LOG_LEVEL-independent logger. At production WARNING the request and
+        # response lines above are dropped; this is what still records how much
+        # traffic there was and how each call ended.
+        fields = {
+            "kind": "chat",
+            "model": resolved_model,
+            "label": label or "-",
+            "outcome": outcome,
+            "prompt_chars": len(prompt),
+            "system_chars": len(system),
+            "elapsed_s": round(time.monotonic() - started, 1),
+        }
+        if used_format_fallback:
+            fields["format_fallback"] = True
+        fields.update(extra)
+        log_llm_stats(**fields)
+
     async def _post_chat(body):
         # One POST with the shipping transport/timeout diagnostics. Both
         # the schema attempt and its no-format fallback go through here
@@ -1007,6 +1054,7 @@ async def get_llm_response(prompt: str, system: str = "", model: str = "",
                 f"long for this host; a prompt this slow usually means the model is running "
                 f"on CPU with no GPU available."
             )
+            _stats("timeout", budget_s=budget, error=type(exc).__name__)
             raise RuntimeError(
                 f"LLM call to {resolved_model!r} timed out after {elapsed:.1f}s "
                 f"(prompt {len(prompt)} chars, budget {budget:g}s). Ollama is reachable but "
@@ -1018,6 +1066,7 @@ async def get_llm_response(prompt: str, system: str = "", model: str = "",
                 f"LLM transport error: model={resolved_model}, url={url}, "
                 f"prompt_chars={len(prompt)}: {type(exc).__name__}: {exc}"
             )
+            _stats("transport_error", budget_s=budget, error=type(exc).__name__)
             raise RuntimeError(
                 f"Could not reach Ollama for model {resolved_model!r} at {url}: {exc}. "
                 f"Check the ollama container is healthy and the model is present "
@@ -1045,6 +1094,7 @@ async def get_llm_response(prompt: str, system: str = "", model: str = "",
             f"{resp.text.strip()[:200]}"
         )
         fallback_body = {k: v for k, v in request_body.items() if k != "format"}
+        used_format_fallback = True
         resp = await _post_chat(fallback_body)
         (logger.warning if resp.is_error else logger.info)(
             f"Ollama response: POST /api/chat status={resp.status_code} "
@@ -1057,12 +1107,14 @@ async def get_llm_response(prompt: str, system: str = "", model: str = "",
             f"url={url}, response={detail[:500]}"
         )
         hint = _ollama_failure_hint(detail)
+        _stats("http_error", status=resp.status_code)
         raise RuntimeError(
             f"Ollama returned HTTP {resp.status_code} for model {resolved_model!r}: "
             f"{detail[:500]}" + (f". {hint}" if hint else "")
         )
     try:
-        message = resp.json()["message"]
+        payload = resp.json()
+        message = payload["message"]
         if not isinstance(message, dict):
             raise TypeError("the chat message was not an object")
         content = str(message.get("content") or "")
@@ -1072,10 +1124,12 @@ async def get_llm_response(prompt: str, system: str = "", model: str = "",
             f"LLM response was not a chat message: model={resolved_model}, "
             f"status={resp.status_code}, body={resp.text[:200]}"
         )
+        _stats("unreadable_body", status=resp.status_code)
         raise RuntimeError(
             f"Ollama returned an unreadable body for model {resolved_model!r} "
             f"(HTTP {resp.status_code}): {exc}"
         ) from exc
+    counts = payload if isinstance(payload, dict) else {}
     if label:
         # The prompt-cache receipt for the labelled extraction calls. Ollama
         # reuses the KV cache for the longest common token prefix of
@@ -1114,6 +1168,14 @@ async def get_llm_response(prompt: str, system: str = "", model: str = "",
             + (f", {timing}" if timing else "")
             + ". The model answered with nothing."
         )
+    _stats(
+        "empty" if not content and not tool_calls else "success",
+        status=resp.status_code,
+        content_chars=len(content),
+        tool_calls=len(tool_calls),
+        prompt_eval_count=counts.get("prompt_eval_count"),
+        eval_count=counts.get("eval_count"),
+    )
     logger.info(
         f"Ollama result: chat model={resolved_model} content_chars={len(content)} "
         f"tool_calls={len(tool_calls)} content={_llm_excerpt(content)}"

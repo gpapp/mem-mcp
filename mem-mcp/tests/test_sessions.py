@@ -899,6 +899,24 @@ class SessionMiddlewareTests(AsgiCase):
         self.assertIsNone(sessions.load_session(session_id),
                           "An empty session row must not outlive the request")
 
+    def test_a_failed_session_write_is_logged_not_swallowed(self):
+        # A session that could not be persisted used to be a stdout print and
+        # nothing else: the request continued as if logged in, while the row
+        # (and therefore the next request) did not exist. At production the
+        # print is not even in memory-vault.log.
+        original = sessions.create_session
+
+        def boom(*args, **kwargs):
+            raise OSError("disk full")
+
+        sessions.create_session = boom
+        try:
+            with self.assertLogs("memory-vault.sessions", level="WARNING") as caught:
+                asyncio.run(self._drive(self.login("alice")))
+        finally:
+            sessions.create_session = original
+        self.assertIn("disk full", "\n".join(caught.output))
+
     # "Empty" is the shape that must not become a row: clearing the session
     # and writing nothing back is a logout (asserted in
     # test_clearing_the_session_expires_the_cookie_and_leaves_no_row). The test

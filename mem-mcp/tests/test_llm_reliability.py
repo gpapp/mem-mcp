@@ -32,7 +32,7 @@ COMMON_PY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file_
 GUI_PY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/mem_mcp/api/gui.py")
 
 _FUNCTION = "get_llm_response"
-_HELPERS = ("_llm_excerpt", "_ollama_timing", "_ollama_failure_hint")
+_HELPERS = ("_llm_excerpt", "_ollama_timing", "_ollama_failure_hint", "log_llm_stats")
 _ASSIGNMENTS = ("LLM_TIMEOUT", "LLM_CONNECT_TIMEOUT", "SEARCH_LLM_TIMEOUT", "LLM_LOG_CHARS")
 
 
@@ -89,6 +89,7 @@ class Recorder:
         self.warnings = []
         self.errors = []
         self.infos = []
+        self.stats = []
 
 
 class FakeLogger:
@@ -106,6 +107,21 @@ class FakeLogger:
 
     def debug(self, msg, *a, **kw):
         pass
+
+
+class FakeStatsLogger:
+    """The dedicated always-on LLM stats logger, kept separate from `logger`.
+
+    Separate on purpose: if production wrote stats through `logger`, a
+    LOG_LEVEL=WARNING deployment (the documented production level) would drop
+    them, and a test that reused FakeLogger could not tell the two apart.
+    """
+
+    def __init__(self, rec):
+        self._rec = rec
+
+    def info(self, msg, *a, **kw):
+        self._rec.stats.append(str(msg) % a if a else str(msg))
 
 
 def _load(recorder, responder, extra=(), **overrides):
@@ -181,6 +197,7 @@ def _load(recorder, responder, extra=(), **overrides):
         "os": os,
         "httpx": FakeHttpx,
         "logger": FakeLogger(recorder),
+        "llm_stats_logger": FakeStatsLogger(recorder),
         "asyncio": asyncio,
         "json": json,
         "time": _time,
@@ -440,6 +457,49 @@ class HappyPathTests(unittest.TestCase):
             any("timeout_s=45" in w for w in self.rec.infos),
             msg=f"no timeout_s in the request lines: {self.rec.infos}",
         )
+
+
+class LlmStatsLogTests(unittest.TestCase):
+    """One machine-readable line per chat call, independent of LOG_LEVEL.
+
+    Production runs at WARNING and commit 81895e9 demoted the request/response
+    lines to INFO, so request volume by model and outcome no longer survives in
+    memory-vault.log. llm_stats.log is written through its own logger for the
+    same reason search_stats.log is: a WARNING-level deployment must not be able
+    to silence the only record of how much model traffic there was.
+    """
+
+    def setUp(self):
+        self.rec = Recorder()
+
+    def _stats_line(self):
+        self.assertEqual(len(self.rec.stats), 1, msg=self.rec.stats)
+        return self.rec.stats[0]
+
+    def test_a_successful_chat_writes_one_stats_line_with_the_fields(self):
+        ns = _load(self.rec, _ok("hello"), LLM_QUERY_MODEL="qwen3.5:2b")
+        asyncio.run(ns[_FUNCTION]("prompt", system="sys", label="unit"))
+        line = self._stats_line()
+        for needle in ('"kind": "chat"', '"model": "qwen3.5:2b"',
+                       '"label": "unit"', '"outcome": "success"',
+                       '"prompt_chars": 6', '"system_chars": 3',
+                       '"content_chars": 5', '"elapsed_s":'):
+            self.assertIn(needle, line)
+
+    def test_a_timeout_writes_one_stats_line_with_its_outcome(self):
+        ns = _load(self.rec, lambda u, b, n: FakeTimeoutException("read timeout"))
+        with self.assertRaises(RuntimeError):
+            asyncio.run(ns[_FUNCTION]("p"))
+        self.assertIn('"outcome": "timeout"', self._stats_line())
+
+    def test_an_http_error_writes_one_stats_line_with_its_outcome(self):
+        ns = _load(self.rec,
+                   lambda u, b, n: FakeResponse(500, text="boom", is_error=True))
+        with self.assertRaises(RuntimeError):
+            asyncio.run(ns[_FUNCTION]("p"))
+        line = self._stats_line()
+        self.assertIn('"outcome": "http_error"', line)
+        self.assertIn('"status": 500', line)
 
 
 class ContentLoggingTests(unittest.TestCase):

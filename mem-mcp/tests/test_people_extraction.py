@@ -2579,5 +2579,104 @@ class FormatWiringTests(unittest.TestCase):
         self.assertEqual(calls[0].get("model"), "judgement-model")
 
 
+class ScopeEvidenceLoggingTests(unittest.TestCase):
+    """A failed scope-evidence read must be visible at production log level.
+
+    ``_capture_scope_snapshot`` exists so reclassification sees the scope the
+    graph had before the run cleared it. Its failure used to be DEBUG, and
+    production runs at WARNING, so a driver error was indistinguishable from an
+    empty graph: the links were cleared, no evidence was captured, and nothing
+    was written down. The enrichers and the stamp have the same failure shape.
+    """
+
+    MODULE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                          "src/mem_mcp/domain/migrate_client_context.py")
+
+    class _BoomDriver:
+        def session(self):
+            raise RuntimeError("neo4j is down")
+
+    def _lift(self, name, recorder, **overrides):
+        with open(self.MODULE, "r", encoding="utf-8") as handle:
+            source = handle.read()
+        target = next(
+            node for node in ast.walk(ast.parse(source))
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name == name
+        )
+        namespace = {
+            "logger": recorder,
+            "_snippet": lambda text, limit=80: (text or "")[:limit],
+            "_scope_tag": lambda is_person, client_name: f" [{client_name}]",
+        }
+        namespace.update(overrides)
+        exec(ast.get_source_segment(source, target), namespace)  # noqa: S102
+        return namespace[name]
+
+    def test_a_snapshot_failure_is_a_warning_not_debug(self):
+        rec = _Recorder()
+        fn = self._lift("_capture_scope_snapshot", rec)
+        self.assertEqual(fn("alice", self._BoomDriver()), {})
+        self.assertTrue(rec.warnings, "a failed evidence snapshot was silent")
+        self.assertEqual(rec.debugs, [])
+
+    def test_a_neighbor_fetch_failure_is_a_warning(self):
+        rec = _Recorder()
+        fn = self._lift("_enriched_fact_text", rec)
+        fn({"id": "f1", "text": "body"}, self._BoomDriver(), "alice")
+        self.assertTrue(rec.warnings, "a failed RELATED fetch was silent")
+
+    def test_a_mentions_fetch_failure_is_a_warning(self):
+        rec = _Recorder()
+        fn = self._lift("_enriched_diary_text", rec)
+        fn({"id": "d1", "content": "body"}, self._BoomDriver(), "alice")
+        self.assertTrue(rec.warnings, "a failed MENTIONS fetch was silent")
+
+    def test_a_stamp_failure_is_a_warning(self):
+        rec = _Recorder()
+        fn = self._lift("_stamp_scope_checked", rec)
+        fn("f1", "Fact", "alice", self._BoomDriver(), "sig")
+        self.assertTrue(rec.warnings, "a failed scope stamp was silent")
+
+
+class FactMetadataLoggingTests(unittest.TestCase):
+    """An unparseable stored metadata blob must not vanish without a record.
+
+    ``db_update_memory`` reads the old payload's metadata string and, on a
+    parse error, replaced it with ``{}``: the caller's new keys survived and
+    every old key was dropped silently. The function needs the DB drivers, so
+    the handler itself is pinned in the AST.
+    """
+
+    FACT_MANAGER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                                "src/mem_mcp/domain/fact_manager.py")
+
+    def test_the_metadata_parse_handler_warns(self):
+        with open(self.FACT_MANAGER, "r", encoding="utf-8") as handle:
+            source = handle.read()
+        target = next(
+            node for node in ast.walk(ast.parse(source))
+            if isinstance(node, ast.AsyncFunctionDef) and node.name == "db_update_memory"
+        )
+        handler_nodes = []
+        for node in ast.walk(target):
+            if isinstance(node, ast.Try) and "json.loads(current_meta)" in (
+                    ast.get_source_segment(source, node) or ""):
+                for handler in node.handlers:
+                    handler_nodes.extend(ast.walk(handler))
+        self.assertTrue(handler_nodes, "the metadata parse handler is gone")
+        warned = any(
+            isinstance(n, ast.Call)
+            and isinstance(n.func, ast.Attribute) and n.func.attr == "warning"
+            and isinstance(n.func.value, ast.Name) and n.func.value.id == "logger"
+            for n in handler_nodes
+        )
+        self.assertTrue(
+            warned,
+            "metadata that failed to parse is dropped with no WARNING; the old "
+            "keys disappear and nothing says so",
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -172,6 +172,15 @@ class PasswordHashingTests(unittest.TestCase):
             with self.subTest(stored=stored):
                 self.assertFalse(sessions.verify_password("anything at all", stored))
 
+    def test_a_corrupt_hash_is_logged_as_damage_not_just_refused(self):
+        # A damaged row and a wrong password both return False, so without a
+        # log line an operator cannot tell "this account's hash is broken" from
+        # "someone typed the wrong password" -- and the first is unfixable by
+        # the person trying to log in.
+        with self.assertLogs("memory-vault.sessions", level="WARNING") as caught:
+            self.assertFalse(sessions.verify_password("anything at all", "scrypt$1$2$3"))
+        self.assertIn("password verification", "\n".join(caught.output))
+
     def test_a_digest_that_disagrees_with_its_claimed_length_does_not_verify(self):
         # The first implementation derived dklen from the stored digest, so it
         # computed a digest of that same length and compared equal: anyone able
