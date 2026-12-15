@@ -5,6 +5,32 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Extraction replay on real diary texts: keep granite3.3:2b
+
+**Why.** The coded bench showed Gemma-4 QAT dominating granite3.3:2b
+on keywords/people. Before any extraction swap, the same offline
+replay pattern as the scope trial (read-only extraction, production
+prompts verbatim, local results only) was run on real diary texts.
+
+**What shipped.** Replay executed and recorded in
+`docs/tiny-model-tests.md` ("Extraction replay on real diary texts"):
+32 keyword-stamped entries stratified by length (43 windows), both
+models 86 calls with 0 errors/fallbacks. QAT was ~1.4x faster
+(6.45s vs 8.78s/item) at 1.53GB vs 2.34GB resident, recovered more
+linked people (recall 0.79 vs 0.72), but keyword stamp-overlap was
+worse (micro precision 0.31 vs 0.42; it returns more terms) with
+~zero intrinsic inventions for both. Verdict: mixed accuracy — no
+extraction swap. Stamp caveats recorded: keyword stamps are the
+incumbent's own pre-schema outputs; people stamps are link-filtered
+MENTIONS, so precision against them is meaningless.
+
+**The one thing to rediscover later.** Coded-bench dominance did not
+transfer to real-text keyword selection (model-vs-model Jaccard
+0.29, never identical sets) — replay before swapping extraction,
+ideally against post-schema stamps.
+
+---
+
 # In-prod shadow scope removed: no challenger model loaded in production
 
 **Why.** The operator chose removal over fire-and-forget for the in-prod

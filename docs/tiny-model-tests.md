@@ -252,3 +252,46 @@ Fixed example (0.9 + same-person instruction) plus
 9/11 -> 10/11 accepted-correct. Its one remaining-style failure is a
 no-match case confidently bound at exactly 0.9 under the fixed prompt;
 the 0.8 gate and candidate-membership check stay as the defence.
+
+## Extraction replay on real diary texts (2026-12-15)
+
+The extraction counterpart of the scope replay above: does Gemma-4 QAT
+beat granite3.3:2b on real texts the way it did on the coded bench?
+Method mirrors the scope replay — read-only Neo4j extraction (650 diary
+entries, 632 keyword-stamped), stratified sample of 32 stamped entries
+(12 short / 12 medium / 8 long; 43 windows total), production
+`extract_diary_signals` lifted verbatim (same windows, preamble, tasks,
+schema `format`, extraction sampling and degenerate-retry; only the
+model swapped). Both models: 86 calls, 0 errors, 0 schema fallbacks.
+Scripts and results (real names) stay local under
+`/tmp/opencode/extract_*`.
+
+Two stamp caveats govern the reading. Keyword stamps are the incumbent
+granite's own save-time outputs (pre-schema vintage), so stamp-overlap
+favours granite — and granite itself only re-matches them at micro
+precision 0.42, so the stamps are noisy evidence. People stamps are
+MENTIONS links, i.e. extracted names that resolved to an existing
+People fact, not raw extraction output — precision against that stamp
+is meaningless (both models return ~2x the linked names); recall
+against it is the usable signal. Intrinsic checks (no-token-overlap
+keywords, not-in-text names) are stamp-free.
+
+| Metric (32 items) | granite3.3:2b | Gemma-4 QAT |
+|---|---|---|
+| Speed mean s/item (short/med/long) | 8.78 (4.1/6.1/19.7) | 6.45 (3.8/4.7/13.1) |
+| Resident (`/api/ps`) | 2.34 GB | 1.53 GB |
+| Keywords vs stamp micro P/R (tp/got/want) | 0.42/0.47 (174/418/371) | 0.31/0.41 (152/492/371) |
+| Keywords invented (no token overlap) | 2/418 | 3/492 |
+| People vs linked stamp micro R (tp/want) | 0.72 (89/123) | 0.79 (97/123) |
+| People not-in-text (proxy hallucination) | 4/262 | 4/324 |
+
+Model-vs-model: keyword sets never identical (mean Jaccard 0.29 —
+term choice is genuinely variable), people sets identical on 5/32.
+
+**Verdict: keep granite3.3:2b on extraction.** QAT is ~1.4x faster
+with a smaller footprint and recovers slightly more linked people,
+but returns more keywords with lower stamp overlap and no fewer
+intrinsic inventions — mixed accuracy, unlike its coded-bench
+dominance. Not a swap on this evidence; the judgement swap to QAT
+(scope side) is unaffected. Revisit only if keyword quality becomes
+a concern, and then with fresher stamps (post-schema re-saves).
