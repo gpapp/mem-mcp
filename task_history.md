@@ -5,6 +5,28 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Ollama endpoints repointed to LAN server 192.168.0.30
+
+**Why.** A dedicated Ollama server was added on the LAN; the app's
+LLM and embedder endpoints should use it instead of the in-compose
+ollama service.
+
+**What shipped.** `MEM_LLM_URL` and `MEM_EMBEDDER_URL` now default
+to `http://192.168.0.30:11434` in `.env.example`, in
+`docker-compose.yml` (as `${VAR:-...}` interpolation, matching the
+other knobs), and in the deployment `.env`. The compose `ollama`
+service definition is retained (now unused by the app) as an easy
+revert path. Recorded in docs/critical-config.md.
+
+**The one thing to rediscover later.** At reconfig time the new
+host answered ping but refused :11434 -- Ollama's default bind is
+localhost-only, so the server must listen on 0.0.0.0:11434 and
+carry the configured models before any mem-mcp restart, or every
+LLM/embed call fails.
+
+---
+
+
 # Logging coverage review: LLM stats, auth refusals, silent handlers
 
 **Why.** After the source-layout move the operator asked whether
