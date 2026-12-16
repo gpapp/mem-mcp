@@ -39,12 +39,12 @@
 
 - **The live `.env` set all three chat models to `nemotron-3-nano:4b`** (now four roles across two models, above), and that replaced the `gemma3:4b-it-q4_K_M` recommendation below (superseded again 2026-12-15: the three judgement knobs now point at Gemma-4 QAT, see above). It was changed because of a measured defect, not a preference. `phi4-mini` (the interim value, never documented) returned `[]` from the people extractor for *every* window of a 6.3k-char entry that opens with a `## Participants` heading naming six people — the answer was in the first 100 characters. Short inputs worked, so the failure was length-dependent, not a parsing bug and not truncation (`prompt_eval_count=1571` proves the prompt was fully evaluated). On the same entry, same prompt, same request shape, `nemotron-3-nano:4b` returned 20 names including all six participants. Search rewrite (12.5 s warm, inside `MEM_SEARCH_LLM_TIMEOUT=45`) and scope classification (16.2 s, valid `{"client", "context", "related"}`) were both re-verified on nemotron. **The people-extraction prompt needed no change** — the model was the defect. Do not "fix" that prompt.
 - **A model swap is not free of re-verification.** The three chat roles have different contracts, and the one that was broken is not the one you would guess. Measure each role against the real input before declaring the swap good.
-- **Two chat-model candidates were measured live (2026-12) and rejected** (Nanbeige4.2-3B,
-  Tiny Aya Q4_K_M), each re-checked at vendor-recommended parameters, plus a full
+- **One chat-model candidate was measured live (2026-12) and rejected** (Tiny Aya Q4_K_M),
+  re-checked at vendor-recommended parameters, plus a full
   vendor-parameter rerun of every previously tested model and a fictional-sample rerun.
   The full measured record — parameters and their sources, residency/speed, probe
   outputs, verdicts, and the simplified-probe caveat — is in
-  [`docs/tiny-model-tests.md`](docs/tiny-model-tests.md). Neither candidate is a swap
+  [`docs/tiny-model-tests.md`](docs/tiny-model-tests.md). It is not a swap
   for any role; the arbiter for future candidates remains `model_bench.py` per role.
 - **Nemotron echoes the `(none)` context placeholder back as a context value.** This is the third string it (or its predecessor) has lifted out of the client list — see the list at `migrate_client_context.py:689-694`. The guard at `_classify_scope` drops an answered context when the client has no projects, so today this is harmless, but *only because all seven clients currently have zero contexts*. Give one client a project and that branch stops being a no-op.
 - **What is not a chat model: `MEM_EMBEDDER_MODEL`.** It must stay an embedding model (`nomic-embed-text`). "Use the new model for everything" is not a safe reading of the chat knobs — pointing the embedder at a chat model silently invalidates every vector already in Qdrant, and nothing errors. Verified in the running container's env, not just in `.env`.

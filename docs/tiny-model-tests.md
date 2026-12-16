@@ -28,7 +28,8 @@ matter are kept below, and the history remains in `task_history.md` and git.
 
 Every number in this file was recalculated from the test-log artifacts
 (not production runtime logs): the 36 `bench_big` bench.json files
-(18 models x vendor/--fixed x 90 calls = 3,240), `extract_results.json`
+(17 models x vendor/--fixed x 90 calls = 3,060; one candidate was dropped
+from this record on 2026-12-16 and its rows removed), `extract_results.json`
 + `extract_results_gemmas.json` + `extract_corpus.json` (32 entries,
 43 windows), `shadow_results.json` (36 items), and the local judged
 score files. Unified conventions: scope context is post-guard approx
@@ -43,9 +44,7 @@ counts 2); the err cell is errors / (empty-or-error runs); shadow
 pair agreement is (client, context), excluding related. Under these
 conventions 34/36 all-roles rows matched the previous table exactly;
 the phi4-mini rows were verified manually (alias), Ministral's
-rewrite filter-echo 3/3 stands under the sum-of-terms convention,
-and Nanbeige fixed err 46/46 stands under the empty-or-error
-convention.
+rewrite filter-echo 3/3 stands under the sum-of-terms convention.
 
 ## Protocol
 
@@ -102,7 +101,7 @@ convention.
 Completed 2026-12-15 (started 10:35:05, finished 13:16:55): all 18 pulled
 chat models × vendor-card sampling and `--fixed` × all seven bench roles,
 `think: False`, `num_ctx` 16332, one resident at a time, `bench.json`
-persisted after every call (3,240 calls). The two earlier stopped runs
+persisted after every call (3,060 calls in the table below). The two earlier stopped runs
 (scope/keywords/people only, on the previous labelled sample and then the
 renamed sample) were discarded; their preliminary chat-only reading —
 no switch justified, post-guard context gap ~1/16 — is what this table
@@ -150,9 +149,7 @@ conditions).
 | Falcon-H1-1.5B-Deep:Q4_K_M | fixed | 14/14/10 | 0.007 (1) | 1.00 (0/1) | 9 | 3/2 | 0.82 (0.57) | 3 | 0/0 |
 | Tiny Aya Global (NeonIH) | vendor | 12/14/10 | 0.016 (2) | 0.92 (5/1) | 8 | 3/0 | 0.68 (0.50) | 1 | 0/0 |
 | Tiny Aya Global (NeonIH) | fixed | 12/13/11 | 0.021 (3) | 1.00 (0/1) | 8 | 3/0 | 0.68 (0.50) | 4 | 0/0 |
-| Nanbeige4.2-3b | vendor | 15/15/11 | 0.013 (1) | 0.98 (1/1) | 11 | 4/0 | 0.79 (0.67) | 6 | 0/0 |
-| Nanbeige4.2-3b | fixed | 0/0/0 | 0.000 (0) | 0.00 (0/0) | 11 | 4/0 | 0.82 (0.71) | 8 | 46/46 |
-† People recall is the mean over scored cases with non-empty gold (n=14 per row unless noted); unscored (empty or unparseable) answers are excluded from the mean and from the miss/hallucinated totals. Exceptions: granite3.3:2b fixed n=13 (1 unscored, gold 2; over all 14 gold cases with unscored = 0 it reads 0.86, missed 3); LFM2.5-2.6B-GGUF n=4 vendor / n=5 fixed (11/10 empty unscored; over all 14: 0.29/0.36); SmolLM3-3B vendor n=6 (9 unscored, gold 20; over all 14: 0.27, missed 29); Nanbeige4.2-3b fixed n=0 (all 15 error, shown 0.00). † Merge mean/worst for granite-4.2-3b vendor are over 9 scored runs (1 unscored); over 10 with unscored = 0 they are 0.72 (0.00).
+† People recall is the mean over scored cases with non-empty gold (n=14 per row unless noted); unscored (empty or unparseable) answers are excluded from the mean and from the miss/hallucinated totals. Exceptions: granite3.3:2b fixed n=13 (1 unscored, gold 2; over all 14 gold cases with unscored = 0 it reads 0.86, missed 3); LFM2.5-2.6B-GGUF n=4 vendor / n=5 fixed (11/10 empty unscored; over all 14: 0.29/0.36); SmolLM3-3B vendor n=6 (9 unscored, gold 20; over all 14: 0.27, missed 29). † Merge mean/worst for granite-4.2-3b vendor are over 9 scored runs (1 unscored); over 10 with unscored = 0 they are 0.72 (0.00).
 
 **Reading of the table.**
 
@@ -181,8 +178,7 @@ conditions).
 - **Bind is the incumbents' weakest shipped role.** granite3.3 scores
   1/12 in both conditions (malformed bind answers, 0 wrong binds — it
   abstains/breaks shape rather than misbinding); nemotron 4→6/12.
-  phi4-mini, both qwen3.5 sizes and batiai score 9–10/12; QAT and
-  Nanbeige 11/12. Any future extraction/judgement swap must be scoped
+  phi4-mini, both qwen3.5 sizes and batiai score 9–10/12; QAT 11/12. Any future extraction/judgement swap must be scoped
   per role, not per model.
 - **LFM2.5-2.6B fails on shipped token caps:** its always-think GGUF
   template burns the per-case `num_predict` budget before any visible
@@ -192,13 +188,6 @@ conditions).
   recall (1.00 / 1.00) is computed over only 4/5 scored answers (11/10
   empty/unscored); over all 14 gold cases it would be 0.29/0.36;
   treat the row as a failure except for that merge note.
-- **Nanbeige under `--fixed` reproduces the sampler-init failure on
-  shipped prompts:** all 46 schema-role calls error
-  (`Failed to initialize samplers`), the 44 unstructured-role calls run
-  (bind 11/12, merge 0.82). Vendor-condition Nanbeige scope is strong
-  (15/15/11) but residency/speed (~6.2 GB from the model inventory, ~4–5 tok/s
-  mean answer-token rate in this bench, think leakage)
-  remain disqualifying.
 - **Related discipline** is the weakest scope slot everywhere
   (granite4:micro 4/16 both conditions; LFM2.5-1.2B 2→1; Tiny Aya
   fixed context 8 raw/13 guard). Live smalltalk: nemotron 0/0 and
@@ -216,17 +205,16 @@ Raw tables: `bench.json` per model-condition under
   demanded.** `common.py` now sends `format` for scope, keywords, people
   and people_bind (schemas in `migrate_client_context.py` /
   `diary_manager.py`), and `get_llm_response` retries exactly once without
-  the schema on an HTTP error after logging a WARNING — the measured
-  Nanbeige sampler-init failure (schema GBNF alone, Ollama 0.40.22) is
+  the schema on an HTTP error after logging a WARNING — a measured
+  sampler-init failure of one tested GGUF (schema GBNF alone, Ollama 0.40.22) is
   exactly what the fallback absorbs. Schema constrains type, not
   membership — invented strings remain type-valid, so
   `context_named_in_text` stays load-bearing either way. The bench
   harness's `--fixed` mode mirrors this (its `people_bind` schema now
   matches production's).
 - **Retired candidates** (conclusions only; numbers from the table above):
-  Nanbeige4.2-3B — 6.2 GB resident at ~4–5 tok/s (bench answer-token rate)
-  plus think leakage, and broken by schema sampling. Tiny Aya Global —
-  scope discipline failures and derived/snake_case keywords. Neither is a
+  Tiny Aya Global —
+  scope discipline failures and derived/snake_case keywords. It is not a
   swap for any role.
 - No incumbent changes from this run. Any future role discussion for
   any model still requires its `model_bench.py` numbers per role — now
@@ -399,10 +387,10 @@ against linked stamps, and any swap should be rechecked on
 post-schema stamps with this same manual protocol.
 
 
-## Manual judgement of all 3240 bench answers (2026-12-15)
+## Manual judgement of all 3060 bench answers (2026-12-15)
 
 At the operator's direction, every answer from the full all-roles
-rerun (18 models x vendor/--fixed x 90 cases = 3,240) was judged
+rerun (17 models x vendor/--fixed x 90 cases = 3,060) was judged
 manually by the main assistant against the case prompt and gold,
 not by the bench metrics. Rubric per answer: 5 exact+clean,
 4 correct with a minor blemish (fence/`<think>`/headings that
@@ -455,8 +443,6 @@ search_rewrite 15, merge 10, live 7).
 | Falcon-H1-1.5B-Deep-Instruct-GGUF | fixed | 3.87 | C55P31W4E0Z0 | 3.38 | 3.60 | 4.80 | 4.08 | 3.00 | 4.70 | 3.86 |
 | SmolLM3-3B-GGUF | vendor | 3.71 | C58P29W3E0Z0 | 3.50 | 3.93 | 2.53 | 3.58 | 4.13 | 4.70 | 4.14 |
 | SmolLM3-3B-GGUF | fixed | 4.11 | C68P18W4E0Z0 | 3.88 | 4.00 | 4.07 | 3.58 | 4.20 | 4.70 | 4.86 |
-| Nanbeige4.2-3b | vendor | 3.81 | C77P11W2E0Z0 | 3.50 | 3.73 | 3.80 | 3.83 | 4.00 | 4.00 | 4.00 |
-| Nanbeige4.2-3b | fixed | 2.44 | C42P1W1E46Z0 | 1.00 | 1.00 | 1.00 | 3.83 | 4.00 | 4.00 | 4.00 |
 | nemotron-3-nano:4b (incumbent judgement) | vendor | 3.64 | C50P35W5E0Z0 | 3.00 | 3.00 | 4.33 | 2.83 | 4.00 | 4.50 | 4.43 |
 | nemotron-3-nano:4b (incumbent judgement) | fixed | 3.88 | C57P29W4E0Z0 | 3.38 | 3.07 | 4.27 | 3.25 | 4.33 | 4.80 | 4.71 |
 | phi4-mini | vendor | 3.49 | C53P30W7E0Z0 | 2.88 | 3.33 | 3.47 | 3.58 | 3.60 | 4.50 | 3.43 |
@@ -478,8 +464,7 @@ recommendation, acted on 2026-12-15 via the judgement env knobs
 in `.env.example` and the deployment `.env` (effective on the
 next mem-mcp rebuild/restart). Granite-4.2-3b is the best manual scope model
 (4.25/4.44) but its bind is the weakest of the serious
-challengers (2.67/2.83). Nanbeige fixed collapses to 2.44 (46
-schema sampler-init errors, verdict E). LFM2.5-2.6B is last
+challengers (2.67/2.83). LFM2.5-2.6B is last
 (1.69/1.66) on empty always-think answers. --fixed vs vendor is
 again a wash overall, with the same named exceptions as the
 metric table.

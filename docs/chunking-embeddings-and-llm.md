@@ -101,7 +101,7 @@ bare array), people (`PEOPLE_JSON_SCHEMA` — bare string array) and the people
 binder (`PEOPLE_BIND_JSON_SCHEMA` — `matches[{fact_id, confidence}]`).
 
 The fallback is load-bearing, not decorative: measured live on Ollama
-0.40.22, Nanbeige's GGUF answers *any* `format` request with HTTP 400
+0.40.22, one tested GGUF answers *any* `format` request with HTTP 400
 "Failed to initialize samplers" while the identical request without it
 works (isolated by variable — schema alone breaks it, temperature/top_p do
 not). So on an HTTP error with a schema present, `get_llm_response` logs a

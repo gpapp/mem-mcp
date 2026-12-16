@@ -1203,7 +1203,7 @@ _FORMAT_SCHEMA = {
 class FormatSchemaTests(unittest.TestCase):
     """A schema that the model's sampler cannot initialise must not turn a
     working call into a failed one. Measured live on Ollama 0.40.22: the
-    Nanbeige GGUF answers a schema-constrained request with HTTP 400
+    one tested GGUF answers a schema-constrained request with HTTP 400
     'Failed to initialize samplers' while the identical request without
     `format` works. The fallback retry is what makes adopting schemas in
     production safe against that class of model."""

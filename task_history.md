@@ -5,6 +5,24 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Dropped candidate removed from bench chain and tiny-model doc
+
+**Why.** The operator directed that one previously tested candidate
+be dropped altogether from tests and docs.
+
+**What shipped.** Removed it from the new-server pull list and the
+chained all-roles bench rerun; scrubbed its rows, bullets and
+passing mentions from docs/tiny-model-tests.md (counts restated as
+17 models / 3,060 calls), the rejected-candidates bullet in
+docs/critical-config.md and the schema-fallback caution in
+docs/chunking-embeddings-and-llm.md (both genericized, load-bearing
+caution retained), and one test docstring. Historical entries in
+this file are unchanged. The model remains pulled on the local
+Ollama; it was never pulled to the new server.
+
+---
+
+
 # In-compose Ollama disabled by default behind the local-ollama profile
 
 **Why.** Production Ollama endpoints are supplied by the deployment
