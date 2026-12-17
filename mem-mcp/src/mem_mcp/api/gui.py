@@ -3871,7 +3871,7 @@ async def _announce_gate_release(user_id: str, transcription_id: str) -> None:
     try:
         await mem.publish_db_event(user_id, "live_gate_released",
                                    {"transcriptionId": transcription_id})
-    except Exception as exc:  # noqa: BLE001 -- an announcement cannot fail a socket
+    except (asyncio.CancelledError, Exception) as exc:  # noqa: BLE001 -- an announcement cannot fail a socket
         mem.logger.warning(f"live notes: could not announce the gate release: {exc}")
 
 
@@ -4184,7 +4184,7 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
                     for frame in mem.pause_flush_frames():
                         await connection.send(frame)
                     flushed = True
-                except Exception as exc:  # noqa: BLE001 - close anyway
+                except (asyncio.CancelledError, Exception) as exc:  # noqa: BLE001 - close anyway
                     mem.logger.warning(
                         f"live notes: could not flush the tail of "
                         f"{transcription_id}: {type(exc).__name__}: {exc}"
@@ -4201,14 +4201,16 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
                 except asyncio.TimeoutError:
                     mem.logger.warning(
                         f"live notes: the tail of {transcription_id} did not arrive "
-                        f"within {_LIVE_TAIL_DRAIN_SECONDS}s -- pausing anyway"
+                        f"within {_LIVE_TAIL_DRAIN_SECONDS}s -- closing anyway"
                     )
+                except asyncio.CancelledError:
+                    pass
             if quiet is not None:
                 quiet["value"] = True
             if connection is not None:
                 try:
                     await connection.close()
-                except Exception:
+                except (asyncio.CancelledError, Exception):
                     pass
             if reader is not None:
                 try:
@@ -4216,11 +4218,11 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
                     # close handshake, so the reader gets a bounded chance to drain
                     # before it is cancelled.
                     await asyncio.wait_for(reader, timeout=6)
-                except Exception:
+                except (asyncio.CancelledError, Exception):
                     reader.cancel()
                     try:
                         await reader
-                    except Exception:
+                    except (asyncio.CancelledError, Exception):
                         pass
 
         writer_task = asyncio.create_task(writer_loop())
@@ -4333,12 +4335,15 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
     finally:
         stopping = True
         try:
-            await close_upstream(wait_tail=False)
-        except Exception:
+            # Stop is a tail boundary too: flush the open utterance and wait
+            # for its stats ack before closing upstream, exactly as a pause
+            # does. wait_tail=False used to strand the final utterance.
+            await close_upstream(wait_tail=True)
+        except (asyncio.CancelledError, Exception):
             pass
         try:
             await asyncio.wait_for(queue.join(), timeout=5)
-        except Exception:
+        except (asyncio.CancelledError, Exception):
             pass
         # Stopping ends the last thought too: the segments written by the tail
         # flush are already stored, and without this the final sentence joins
@@ -4347,29 +4352,29 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
             await asyncio.to_thread(
                 mem.db_set_segment_boundary, transcription_id, user_id,
             )
-        except Exception as exc:  # noqa: BLE001 -- stopping must still finish
+        except (asyncio.CancelledError, Exception) as exc:  # noqa: BLE001 -- stopping must still finish
             mem.logger.warning(
                 f"live notes: could not mark the final segment boundary for "
-                f"{transcription_id}: {exc}"
+                f"{transcription_id}: {type(exc).__name__}: {exc}"
             )
         if writer_task is not None:
             writer_task.cancel()
             try:
                 await writer_task
-            except Exception:
+            except (asyncio.CancelledError, Exception):
                 pass
         if audio_task is not None:
             audio_task.cancel()
             try:
                 await audio_task
-            except Exception:
+            except (asyncio.CancelledError, Exception):
                 pass
         try:
             await asyncio.to_thread(
                 mem.db_update_transcription, transcription_id, user_id,
                 None, None, "paused",
             )
-        except Exception:
+        except (asyncio.CancelledError, Exception):
             pass
         if gate_started:
             mem.LIVE_GATE.end_recording(user_id)
@@ -4380,7 +4385,7 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
         )
         try:
             await websocket.close()
-        except Exception:
+        except (asyncio.CancelledError, Exception):
             pass
 
 

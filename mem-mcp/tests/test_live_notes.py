@@ -2408,6 +2408,306 @@ class PauseTailTests(unittest.TestCase):
                           "its own tail had been transcribed")
 
 
+class StopCleanupTests(unittest.TestCase):
+    """Stop must flush the tail and always finish teardown.
+
+    The route's ``finally`` cancels the writer and watchdog tasks. In Python
+    3.11+ ``asyncio.CancelledError`` is a ``BaseException``, so an
+    ``except Exception`` around ``await task`` let the cancellation escape the
+    ``finally`` and skipped the status write, gate release, final log and
+    websocket close. The shared cleanup also closed upstream with
+    ``wait_tail=False``, dropping the open final utterance on Stop. These tests
+    drive the shipping route with a fake socket and upstream rather than
+    reading the source, so either regression fails behaviourally.
+    """
+
+    def _run_stop(self, *, fail_send=False, send_stats=True,
+                  cancel_reader=False, drain_timeout=0.5):
+        import asyncio
+        import json
+        import types
+        import urllib.parse
+
+        events = []
+        logs = []
+        status_writes = []
+        sent_frames = []
+        published = []
+        ws = None
+        upstream = None
+
+        class FakeLogger:
+            def info(self, msg):
+                logs.append(("info", msg))
+                events.append(("log", "info", msg))
+
+            def warning(self, msg):
+                logs.append(("warning", msg))
+                events.append(("log", "warning", msg))
+
+            def error(self, msg):
+                logs.append(("error", msg))
+                events.append(("log", "error", msg))
+
+        class FakeWebSocket:
+            def __init__(self):
+                self.headers = {}
+                self.sent_json = []
+                self.sent_text = []
+                self.closed = []
+
+            async def accept(self):
+                events.append(("ws_accept",))
+
+            async def send_json(self, payload):
+                events.append(("ws_send_json", payload))
+                self.sent_json.append(payload)
+
+            async def send_text(self, raw):
+                events.append(("ws_send_text", raw))
+                self.sent_text.append(raw)
+
+            async def send_bytes(self, raw):
+                events.append(("ws_send_bytes", raw))
+
+            async def receive(self):
+                events.append(("ws_receive",))
+                return {"type": "websocket.receive",
+                        "text": json.dumps({"type": "stop"})}
+
+            async def close(self, code=1000):
+                events.append(("ws_close",))
+                self.closed.append(code)
+
+        class FakeUpstream:
+            def __init__(self):
+                self.incoming = asyncio.Queue()
+                self.sent = []
+                self.closed = False
+
+            async def send(self, frame):
+                self.sent.append(frame)
+                sent_frames.append(frame)
+                events.append(("upstream_send", frame == ln.LIVE_FLUSH_FRAME))
+                if fail_send:
+                    raise RuntimeError("upstream gone")
+                if frame == ln.LIVE_FLUSH_FRAME and send_stats:
+                    await self.incoming.put(json.dumps({"type": "stats"}))
+
+            async def close(self):
+                self.closed = True
+                events.append(("upstream_close",))
+                if cancel_reader:
+                    await self.incoming.put(asyncio.CancelledError())
+                else:
+                    await self.incoming.put(None)
+
+            def __aiter__(self):
+                return self
+
+            async def __anext__(self):
+                item = await self.incoming.get()
+                if item is None:
+                    raise StopAsyncIteration
+                if isinstance(item, BaseException):
+                    raise item
+                return item
+
+        gate = ln.LivePriorityGate()
+
+        class TrackingGate:
+            def is_recording(self, user_id):
+                return gate.is_recording(user_id)
+
+            def begin_recording(self, user_id):
+                events.append(("gate_begin", user_id))
+                return gate.begin_recording(user_id)
+
+            def end_recording(self, user_id):
+                events.append(("gate_end", user_id))
+                gate.end_recording(user_id)
+
+        def db_get_transcription(transcription_id, user_id):
+            events.append(("db_get_transcription", transcription_id))
+            return {"clientId": None, "language": "auto"}
+
+        def db_update_transcription(transcription_id, user_id, a, b, status):
+            events.append(("db_status", status))
+            status_writes.append(status)
+
+        def db_client_correction_rules(user_id, client_id):
+            return []
+
+        def db_transcription_state(transcription_id, user_id):
+            return {"maxEndSec": 0.0, "segmentCount": 0, "unconsumedCount": 0}
+
+        def db_append_segment(*args, **kwargs):
+            events.append(("db_append_segment", args))
+
+        def db_set_segment_boundary(*args):
+            events.append(("db_set_boundary",))
+
+        async def notify_live_segments_stored(*args):
+            events.append(("notify",))
+
+        async def publish_db_event(user_id, event_type, payload):
+            events.append(("publish", event_type, payload))
+            published.append((user_id, event_type, payload))
+
+        async def no_op():
+            return None
+
+        async def ws_connect(url, **kwargs):
+            nonlocal upstream
+            upstream = FakeUpstream()
+            events.append(("upstream_connect", url))
+            return upstream
+
+        mem = types.SimpleNamespace(
+            LIVE_GATE=TrackingGate(),
+            logger=FakeLogger(),
+            BASE_URL="https://example.test",
+            ASR_WS_URL="ws://asr.invalid/api/asr/ws/stream",
+            LIVE_UNLOAD_ON_RECORD=False,
+            LIVE_BACKGROUND_SUMMARIZE=False,
+            LIVE_MODEL="test-model",
+            live_notes_origin_allowed=lambda *args: True,
+            db_get_transcription=db_get_transcription,
+            db_update_transcription=db_update_transcription,
+            db_client_correction_rules=db_client_correction_rules,
+            db_transcription_state=db_transcription_state,
+            db_append_segment=db_append_segment,
+            db_set_segment_boundary=db_set_segment_boundary,
+            notify_live_segments_stored=notify_live_segments_stored,
+            pause_flush_frames=ln.pause_flush_frames,
+            publish_db_event=publish_db_event,
+        )
+        namespace = {
+            "__builtins__": __builtins__,
+            "asyncio": asyncio,
+            "json": json,
+            "urllib": urllib.parse,
+            "mem": mem,
+            "vault_sessions": types.SimpleNamespace(
+                get_asr_token=lambda user_id: "test-token"),
+            "WebSocket": object,
+            "WebSocketDisconnect": type("WebSocketDisconnect", (Exception,), {}),
+            "_websocket_user": lambda websocket: "alice",
+            "_websocket_request_origin": lambda websocket: "",
+            "_ws_fail": no_op,
+            "_ws_connect": ws_connect,
+            "_WS_HEADER_KWARG": "additional_headers",
+            "_asr_url_with_language": lambda base, language: base,
+            "_unload_live_model": no_op,
+            "asr_segment": ln.asr_segment,
+            "apply_corrections": lambda text, rules: (text, []),
+            "_LIVE_AUDIO_WARN_SECONDS": 60,
+            "_LIVE_TAIL_DRAIN_SECONDS": drain_timeout,
+            "web_app": types.SimpleNamespace(
+                websocket=lambda *args, **kwargs: (lambda fn: fn)),
+        }
+        gui_functions({"live_stream", "_announce_gate_release"}, namespace)
+        ws = FakeWebSocket()
+        failure = None
+        try:
+            asyncio.run(namespace["live_stream"](ws, "tr-1"))
+        except BaseException as exc:  # noqa: BLE001 -- report what escaped
+            failure = exc
+        return types.SimpleNamespace(
+            failure=failure,
+            events=events,
+            logs=logs,
+            status_writes=status_writes,
+            sent_frames=sent_frames,
+            published=published,
+            ws=ws,
+            upstream=upstream,
+            gate_recording=gate.is_recording("alice"),
+        )
+
+    def _assert_cleanup_finished(self, result):
+        import asyncio
+        self.assertIsNone(
+            result.failure,
+            msg=f"stop cleanup leaked {type(result.failure).__name__}: "
+                f"{result.failure}; events={result.events}",
+        )
+        self.assertEqual(result.status_writes[-1:], ["paused"],
+                         msg=f"final status write missing: {result.status_writes}")
+        self.assertIn(("gate_end", "alice"), result.events)
+        self.assertFalse(result.gate_recording,
+                         msg="the in-memory live gate was not released")
+        self.assertIn(
+            ("publish", "live_gate_released", {"transcriptionId": "tr-1"}),
+            result.events,
+        )
+        self.assertTrue(
+            any(level == "info" and "recording stopped" in msg
+                for level, msg in result.logs),
+            msg=f"final stop log missing: {result.logs}",
+        )
+        self.assertTrue(result.ws.closed,
+                        msg="websocket.close() was skipped")
+        events = result.events
+        paused_at = events.index(("db_status", "paused"))
+        gate_at = events.index(("gate_end", "alice"))
+        publish_at = next(i for i, e in enumerate(events)
+                          if e[0] == "publish"
+                          and e[1] == "live_gate_released")
+        log_at = next(i for i, e in enumerate(events)
+                      if e[0] == "log" and "recording stopped" in e[2])
+        close_at = events.index(("ws_close",))
+        self.assertLess(paused_at, gate_at)
+        self.assertLess(gate_at, publish_at)
+        self.assertLess(publish_at, log_at)
+        self.assertLess(log_at, close_at)
+
+    def test_stop_cleanup_cancels_writer_and_watchdog_without_skipping_teardown(self):
+        result = self._run_stop()
+        self._assert_cleanup_finished(result)
+
+    def test_stop_flushes_the_upstream_tail_before_closing(self):
+        result = self._run_stop()
+        self.assertIsNone(result.failure,
+                          msg=f"stop cleanup leaked: {result.failure!r}")
+        expected = ln.pause_flush_frames()
+        self.assertEqual(result.sent_frames, expected,
+                         msg="Stop must send silence + MSG_FLUSH, not just close "
+                             "upstream")
+        events = result.events
+        flush_at = max(i for i, e in enumerate(events)
+                       if e == ("upstream_send", True))
+        stats_at = next(i for i, e in enumerate(events)
+                        if e[0] == "ws_send_text" and '"stats"' in e[1])
+        close_at = events.index(("upstream_close",))
+        self.assertLess(flush_at, stats_at,
+                        msg="the tail must be flushed before the stats ack")
+        self.assertLess(stats_at, close_at,
+                        msg="upstream must stay open until the stats ack arrives")
+        self.assertTrue(result.upstream.sent)
+
+    def test_stop_cleanup_survives_a_failed_tail_flush(self):
+        result = self._run_stop(fail_send=True)
+        self.assertTrue(result.sent_frames,
+                        msg="stop must attempt the tail flush even if it fails")
+        self._assert_cleanup_finished(result)
+
+    def test_stop_cleanup_survives_a_tail_drain_timeout(self):
+        result = self._run_stop(send_stats=False, drain_timeout=0.05)
+        self.assertEqual(result.sent_frames, ln.pause_flush_frames(),
+                         msg="stop must flush the tail before waiting for stats")
+        self.assertTrue(
+            any(level == "warning" and "tail of tr-1 did not arrive" in msg
+                for level, msg in result.logs),
+            msg=f"drain timeout was not reported: {result.logs}",
+        )
+        self._assert_cleanup_finished(result)
+
+    def test_stop_cleanup_survives_a_cancelled_upstream_reader(self):
+        result = self._run_stop(cancel_reader=True)
+        self._assert_cleanup_finished(result)
+
+
 class LiveGateRaceTests(unittest.TestCase):
     """The gate the server holds outlives the browser's own pause/stop.
 

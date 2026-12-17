@@ -237,13 +237,34 @@ call site for the order the behavioural test cannot see: flush frames → await
 the ack → close. Both halves were mutation-checked (closing first, and deleting
 `drained.set()` from the `stats` branch alone).
 
+### Stop flushes the tail and always finishes cleanup
+
+Stop uses the same tail sequence as pause: the shared `finally` calls
+`close_upstream(wait_tail=True)`, so the open final utterance gets the silence,
+`MSG_FLUSH` and bounded `stats` wait before upstream closes (not a bare close
+that discards it). A failed flush or drain timeout is logged and cleanup still
+proceeds; the drain is bounded by `_LIVE_TAIL_DRAIN_SECONDS` and `queue.join()`
+by 5 s.
+
+Cleanup also cannot be skipped by task cancellation. In Python 3.11+
+`asyncio.CancelledError` is a `BaseException`, not an `Exception`, so awaiting
+a cancelled `writer_task`/`audio_task` (or a cancelled upstream reader) with
+only `except Exception` escaped the `finally` before the final writes. Those
+waits, and each cleanup step, catch `(asyncio.CancelledError, Exception)`, so
+`db_update_transcription(..., "paused")`, `LIVE_GATE.end_recording()`, the
+`live_gate_released` announcement, the `recording stopped` log line
+(`audioBlocks=`) and `websocket.close()` always run. `StopCleanupTests` drives
+the shipping route with a fake socket/upstream and pins both regressions
+(writer/watchdog cancellation and `wait_tail=False`) by mutation.
+
 ### The gate closes on audio, so the buttons must ask rather than assume
 
 That pause sequence has a consequence the UI had to learn: **the server keeps the
 audio gate closed for seconds after the browser thinks it is paused.** The pause
-acks only once the tail is stored, and the stop path runs its `finally` behind a
-5 s `queue.join()`, so `LIVE_GATE.is_recording()` is still true while the pane
-already says "Paused" — and both note routes answer `409` for that whole window.
+acks only once the tail is stored, and the stop path's `finally` now flushes the
+tail (up to `_LIVE_TAIL_DRAIN_SECONDS`) and joins the writer (5 s), so
+`LIVE_GATE.is_recording()` is still true while the pane already says "Paused" —
+and both note routes answer `409` for that whole window.
 Reported as a pair of 409s on `/summarize` and `/reprocess` from clicks in it.
 
 The browser's `liveRecording` / `livePaused` are a guess made a second early;
@@ -921,6 +942,9 @@ Two consequences worth keeping:
   matters lives at one call site and is read from it — flush frames, then await
   the ack, then close. A behavioural test of the builder cannot see a swapped
   pair of `await`s in `close_upstream`, and that swap is the whole bug.
+- `test_live_notes.StopCleanupTests` executes the shipping `live_stream` route
+  against a fake socket/upstream to pin Stop teardown under writer/watchdog
+  cancellation, tail flush failure, drain timeout and a cancelled reader.
 - New classes in `test_live_notes.py` pin the continuous contract:
   `LiveContinuationTests` (canonical assistant turn, history char count,
   budget incl. history, system-prompt authority sentence, exported debounce
