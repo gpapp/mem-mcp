@@ -5,6 +5,21 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Dropped duplicate Gemma-4 candidate from tests and docs
+
+**Why.** The operator noted one candidate duplicates the official
+gemma-4 E2B QAT build and directed dropping it.
+
+**What shipped.** Removed its rows and mentions from
+`docs/tiny-model-tests.md` (old all-roles and manual tables, extraction
+replay column, judged-keyword table, P40 table, prose), replaced its
+Gemma test tag in `tests/test_model_bench.py` with gemma3:4b, and
+restated affected counts (old table 13 models / 2,340 calls; P40 16
+models / 2,880 calls).
+
+---
+
+
 # Manual merge/keywords re-score, mechanical proxy removal, dropped family, P40 rerun recorded
 
 **Why.** The operator directed a manual re-evaluation of merge and
@@ -28,7 +43,7 @@ its rows, bullets, counts and mentions across docs/tests (historical
 **The one thing to rediscover later.** The old bag-of-words retention
 proxy ranked nemotron above Ministral on merge; manual judging rates them
 even (4.20/4.10 vs 4.20/4.20). Manual merge is led by gemma-4-E2B QAT
-(4.70/4.80) and batiai/gemma4-e2b (4.60/4.50); manual keywords by
+(4.70/4.80) and gemma-4-E4B QAT vendor (4.50); manual keywords by
 gemma-4-E2B QAT fixed (4.53), with granite3.3:2b at 4.33 both conditions —
 extraction/judgement incumbents unchanged.
 
@@ -155,7 +170,7 @@ x 90 cases) judged against case prompts/gold on a 5-point rubric
 with C/P/W/E/Z verdicts; scores verified in-file (90 distinct
 cases x 36) after recovering several silently lost appends.
 Aggregate table and reading appended to
-docs/tiny-model-tests.md: batiai/gemma4-e2b best overall
+docs/tiny-model-tests.md: the previously tested Gemma duplicate scored best overall
 (4.31/4.42), granite3.3:2b best manual keywords (4.73, extraction
 incumbent stays), QAT/qwen3.5:4b outscore nemotron on scope+bind
 manual judgement too (judgement swap still pending operator
@@ -281,7 +296,7 @@ legacy bars (granite keywords 99.0%/0 invented, people F1 0.938,
 nemotron scope 0 nulls) as historical reference not derivable from
 current artifacts. Replaced the subagent judged-keyword section
 with main-assistant manual judgement on the same 32 entries:
-batiai/gemma4-e2b 4.00 > granite3.3:2b = Gemma-4 QAT 3.67 >
+the dropped Gemma duplicate 4.00 > granite3.3:2b = Gemma-4 QAT 3.67 >
 gemma3 3.33 (subagent had QAT first; gemma3 last under both).
 Extraction incumbent unchanged.
 
@@ -329,7 +344,7 @@ quality instead of word counts.
 **What shipped.** A subagent scored all four extraction models'
 keyword lists on the same 32 real entries against the entry
 texts (relevance/specificity/coverage/redundancy 1-5 + flags):
-Gemma-4 QAT 4.00 > batiai/gemma4-e2b 3.91 > granite3.3:2b 3.75 >
+Gemma-4 QAT 4.00 > the dropped Gemma duplicate 3.91 > granite3.3:2b 3.75 >
 gemma3 3.38 — reversing the incumbent's counting lead. Recorded
 in docs/tiny-model-tests.md (aggregates only; per-item detail
 local-only). No incumbent change: gap is small, QAT faults are
@@ -348,8 +363,8 @@ output; judge against the text before swapping extractors.
 beat granite3.3:2b at extraction on real diary texts?
 
 **What shipped.** Ran the identical 32-entry production replay for
-`batiai/gemma4-e2b:q4` and `gemma3:4b-it-q4_K_M` (QAT and granite
-already measured). Both E2B Gemmas beat granite on people recall
+`gemma3:4b-it-q4_K_M` (QAT and granite
+already measured). The duplicate E2B Gemma beat granite on people recall
 (97–98 vs 89 of 123 linked) and speed (5.5–6.5s vs 8.8s/item) at a
 smaller footprint, but all three Gemmas lose on keyword stamp
 overlap (P .24–.34 vs granite .42); gemma3:4b additionally returns
@@ -486,8 +501,8 @@ the renamed coded sample (scope 16, keywords 15, people 15, people_bind
 **The one thing to rediscover later.** Post-guard scope context puts the
 incumbents at 13-14/16 vs 15/16 for the best challengers — a 1-2 case gap
 that does not justify a swap, and each challenger carries a role defect:
-granite-4.2-3b's bind collapses (0-1/12, like granite3.3's 1/12), batiai's
-merge worst-case is 0.50, QAT is the most complete challenger (bind 11/12,
+granite-4.2-3b's bind collapses (0-1/12, like granite3.3's 1/12), the dropped Gemma duplicate's
+merge worst-case was 0.50, QAT is the most complete challenger (bind 11/12,
 merge worst 0.70) but trails on `related`. Also load-bearing: the smallest always-think candidate
 returns empty answers under shipped per-case token caps (66-67 of 90 calls)
 because its always-think template burns the budget, and Nanbeige's 46

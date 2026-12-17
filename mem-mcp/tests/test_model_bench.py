@@ -39,7 +39,7 @@ class SamplingTests(unittest.TestCase):
         for think in (True, False):
             self.assertEqual(mb.sampling_for("granite3.3:2b", think),
                              {"temperature": 0.0})
-        for model in ("nemotron-3-nano:4b", "batiai/gemma4-e2b:q4",
+        for model in ("nemotron-3-nano:4b", "gemma3:4b-it-q4_K_M",
                       "openbmb/minicpm5-2b:latest"):
             for think in (True, False):
                 with self.subTest(model=model, think=think):
@@ -334,7 +334,7 @@ class RoleSamplingTests(unittest.TestCase):
                          {"temperature": 0.6, "top_p": 0.95})
 
     def test_gemma_carries_the_top_k_its_card_asks_for(self):
-        options = mb.sampling_for("batiai/gemma4-e2b:q4", False, "keywords")
+        options = mb.sampling_for("gemma3:4b-it-q4_K_M", False, "keywords")
         self.assertEqual(options["temperature"], 1.0)
         self.assertEqual(options["top_p"], 0.95)
         self.assertEqual(options["top_k"], 64)
@@ -344,7 +344,7 @@ class RoleSamplingTests(unittest.TestCase):
         expected = {
             "openbmb/minicpm5-2b:latest": "minicpm",
             "nemotron-3-nano:4b": "nemotron",
-            "batiai/gemma4-e2b:q4": "gemma",
+            "gemma3:4b-it-q4_K_M": "gemma",
             "hf.co/ibm-granite/granite-4.2-3b-GGUF:Q4_K_M": "granite-4",
             "granite3.3:2b": "default",
         }
@@ -382,7 +382,7 @@ class RoleSamplingTests(unittest.TestCase):
 
     def test_every_family_keeps_the_card_independent_bonus(self):
         for model in ("granite3.3:2b", "nemotron-3-nano:4b",
-                      "batiai/gemma4-e2b:q4"):
+                      "gemma3:4b-it-q4_K_M"):
             with self.subTest(model=model):
                 self.assertEqual(mb.think_bonus_for(model), mb.THINK_BUDGET_BONUS)
 
@@ -784,7 +784,7 @@ class FixedPipelineTests(unittest.TestCase):
 
     def test_fixed_sampling_overrides_vendor_everywhere(self):
         models = ("granite3.3:2b", "nemotron-3-nano:4b",
-                  "batiai/gemma4-e2b:q4",
+                  "gemma3:4b-it-q4_K_M",
                   "openbmb/minicpm5-2b:latest")
         for model in models:
             for think in (False, True):

@@ -28,9 +28,8 @@ matter are kept below, and the history remains in `task_history.md` and git.
 
 Every number in this file was recalculated from the test-log artifacts
 (not production runtime logs): the 36 `bench_big` bench.json files
-(14 models x vendor/--fixed x 90 calls = 2,520; one candidate was dropped
-from this record on 2026-12-16 and three earlier candidates on 2026-12-17,
-with their rows removed), `extract_results.json`
+(13 models x vendor/--fixed x 90 calls = 2,340; candidates were dropped
+from this record on 2026-12-16/17 with their rows removed), `extract_results.json`
 + `extract_results_gemmas.json` + `extract_corpus.json` (32 entries,
 43 windows), `shadow_results.json` (36 items), and the local judged
 score files. Unified conventions: scope context is post-guard approx
@@ -107,10 +106,10 @@ rewrite filter-echo 3/3 stands under the sum-of-terms convention.
 
 ## Full all-roles rerun results (2026-12-15)
 
-Completed 2026-12-15 (started 10:35:05, finished 13:16:55): all 14
+Completed 2026-12-15 (started 10:35:05, finished 13:16:55): all 13
 remaining pulled chat models × vendor-card sampling and `--fixed` × all
 seven bench roles, `think: False`, `num_ctx` 16332, one resident at a time,
-`bench.json` persisted after every call (2,520 calls in the table below). The two earlier stopped runs
+`bench.json` persisted after every call (2,340 calls in the table below). The two earlier stopped runs
 (scope/keywords/people only, on the previous labelled sample and then the
 renamed sample) were discarded; their preliminary chat-only reading —
 no switch justified, post-guard context gap ~1/16 — is what this table
@@ -136,8 +135,6 @@ conditions).
 | qwen3.5:2b-q4_K_M | fixed | 14/14/13 | 0.047 (5) | 1.00 (0/4) | 9 | 1/1 | 0.74 (0.41) | 4 | 0/0 |
 | gemma3:4b-it-q4_K_M | vendor | 13/15/15 | 0.023 (3) | 0.95 (4/1) | 5 | 4/0 | 0.76 (0.50) | 0 | 0/0 |
 | gemma3:4b-it-q4_K_M | fixed | 13/15/14 | 0.016 (2) | 0.95 (4/1) | 6 | 4/0 | 0.75 (0.50) | 0 | 0/0 |
-| batiai/gemma4-e2b:q4 | vendor | 15/15/11 | 0.000 (0) | 1.00 (0/1) | 9 | 4/0 | 0.79 (0.50) | 0 | 0/0 |
-| batiai/gemma4-e2b:q4 | fixed | 15/15/12 | 0.000 (0) | 1.00 (0/1) | 10 | 4/0 | 0.79 (0.50) | 0 | 0/0 |
 | granite4:micro | vendor | 12/14/4 | 0.000 (0) | 0.89 (6/1) | 9 | 3/3 | 0.66 (0.50) | 0 | 0/0 |
 | granite4:micro | fixed | 12/14/4 | 0.000 (0) | 0.95 (4/1) | 9 | 3/3 | 0.66 (0.50) | 1 | 0/0 |
 | granite-4.2-3b-GGUF:Q4_K_M | vendor | 15/15/13 | 0.023 (2) | 0.93 (1/0) | 1 | 4/3 | 0.80† (0.61) | 0 | 0/0 |
@@ -162,10 +159,7 @@ conditions).
   row (fixed: 15/15/13, kw 0.023, people 0.93 with 0 hallucinated) but
   its people_bind collapses (1/12 vendor, 0/12 fixed — the same shape
   failure as the granite3.3 incumbent's 1/12 both conditions);
-  batiai/gemma4-e2b is disciplined everywhere (kw 0 invented, people
-  1.00 both, bind 9→10) but trails on merge retention (0.79 mean, worst
-  0.50) and is the same family that missed the client outright on the
-  simplified fictional probe; the official Gemma-4 QAT build has the
+  the official Gemma-4 QAT build has the
   joint-best bind (11/12 in both conditions) and best merge worst-case
   among non-degenerate rows (0.70–0.71) with clean people (1.00, 0 missed) — the most complete challenger, held
   back mainly by scope related (9–12/16) and the schema-adoption
@@ -181,12 +175,12 @@ conditions).
 - **Bind is the incumbents' weakest shipped role.** granite3.3 scores
   1/12 in both conditions (malformed bind answers, 0 wrong binds — it
   abstains/breaks shape rather than misbinding); nemotron 4→6/12.
-  phi4-mini, both qwen3.5 sizes and batiai score 9–10/12; QAT 11/12. Any future extraction/judgement swap must be scoped
+  phi4-mini and both qwen3.5 sizes score 9–10/12; QAT 11/12. Any future extraction/judgement swap must be scoped
   per role, not per model.
 - **Related discipline** is the weakest scope slot everywhere
   (granite4:micro 4/16 both conditions; Tiny Aya
   fixed context 8 raw/13 guard). Live smalltalk: nemotron 0/0 and
-  QAT/batiai/granite-4.2/Ministral 0 both conditions; incumbents'
+  QAT/granite-4.2/Ministral 0 both conditions; incumbents'
   granite leaks 3→5.
 
 Raw tables: `bench.json` per model-condition under
@@ -312,26 +306,25 @@ a concern, and then with fresher stamps (post-schema re-saves).
 ## Gemma-family extraction replay (2026-12-15, follow-up)
 
 Same protocol and identical 32-entry sample as the extraction replay
-above, for the other pulled Gemmas — `batiai/gemma4-e2b:q4` and
-`gemma3:4b-it-q4_K_M` — production sampling for all. All four models
-recomputed with one aggregation script (the previous section's
-proxy counts have been corrected to these unified values). 0 errors
-for every model.
+above, for the other pulled Gemma — `gemma3:4b-it-q4_K_M` — production
+sampling. All three models recomputed with one aggregation script (the
+previous section's proxy counts have been corrected to these unified
+values). 0 errors for every model.
 
-| | granite3.3:2b | Gemma-4 QAT | batiai/gemma4-e2b:q4 | gemma3:4b-it-q4_K_M |
-|---|---|---|---|---|
-| Mean s/item (short/med/long) | 8.78 (4.1/6.1/19.7) | 6.45 (3.8/4.7/13.1) | 5.45 (5.4/3.2/8.9) | 27.26 (15.3/20.6/55.1) |
-| Resident | 2.34GB all-VRAM | 1.53GB | 1.60GB | 2.94GB, 1.82GB VRAM (spills) |
-| Keywords P/R (hits/returned of 371) | .42/.47 (174/418) | .31/.41 (152/492) | .34/.39 (145/422) | .24/.39 (143/599) |
-| Invented (no token overlap) | 3 | 3 | 3 | 20 |
-| People recall (of 123 linked) | 89 | 97 | 98 | 88 |
-| People not-in-text proxy | 5/262 | 5/324 | 4/327 | 4/288 |
+| | granite3.3:2b | Gemma-4 QAT | gemma3:4b-it-q4_K_M |
+|---|---|---|---|
+| Mean s/item (short/med/long) | 8.78 (4.1/6.1/19.7) | 6.45 (3.8/4.7/13.1) | 27.26 (15.3/20.6/55.1) |
+| Resident | 2.34GB all-VRAM | 1.53GB | 2.94GB, 1.82GB VRAM (spills) |
+| Keywords P/R (hits/returned of 371) | .42/.47 (174/418) | .31/.41 (152/492) | .24/.39 (143/599) |
+| Invented (no token overlap) | 3 | 3 | 20 |
+| People recall (of 123 linked) | 89 | 97 | 88 |
+| People not-in-text proxy | 5/262 | 5/324 | 4/288 |
 
-**No Gemma beats granite on real-text keywords.** Both E2B Gemmas
-beat it on people recall and speed at a smaller footprint, but
-return more terms with fewer stamp hits — the coded bench's
-invented-share edge measures term *validity*, not term *selection*
-against real stamps. gemma3:4b is poor on every axis: it hits
+**No Gemma beats granite on real-text keywords.** QAT beats it on
+people recall and speed at a smaller footprint, but returns more terms
+with fewer stamp hits — the coded bench's invented-share edge measures
+term *validity*, not term *selection* against real stamps. gemma3:4b
+is poor on every axis: it hits
 the 20-per-item keyword cap on 23/32 items (599 terms; per-item
 range 6–20), invents 20, and
 runs 3–5x slower with GPU spill. Extraction incumbent unchanged.
@@ -360,30 +353,22 @@ content is in this repo.
 
 | Model | Overall | Relevance | Specificity | Coverage | Redundancy | Inv | Filler | Dup | Missed |
 |---|---|---|---|---|---|---|---|---|---|
-| batiai/gemma4-e2b:q4 | **4.00** | 4.00 | 4.00 | 4.67 | 3.33 | 0 | 1 | 3 | 0 |
 | granite3.3:2b (incumbent) | 3.67 | 4.33 | 3.67 | 4.67 | 2.67 | 1 | 1 | 5 | 0 |
 | Gemma-4 QAT official | 3.67 | 3.67 | 3.67 | 4.67 | 2.67 | 1 | 2 | 5 | 0 |
 | gemma3:4b-it-q4_K_M | 3.33 | 3.33 | 2.67 | 4.33 | 3.33 | 2 | 3 | 0 | 0 |
 
-**Manual judgement differs from the subagent's ordering** (which
-had QAT first, 4.00): manually, batiai/gemma4-e2b leads on
-specificity and redundancy, granite and QAT tie overall (granite
-cleanest relevance and fewest inventions, but name-loading and
-duplicate restatement drag it; QAT matches coverage but distorted
-spellings hurt relevance), and gemma3 is last under both judgements
+**Manual judgement** places granite3.3:2b and Gemma-4 QAT in a tie
+overall (3.67 each), with granite cleanest on relevance and QAT
+matching coverage but hurt by distorted spellings; gemma3 is last
 (fragmented single-word terms, spaced/distorted variants).
-Coverage is a wash among the top three (4.67 each); the separation
-is specificity/redundancy/relevance. **Extraction still stays
-granite3.3:2b for now**: the manual gap to batiai is 0.33 on a
-5-point scale, batiai's people recall edge (98 vs 89) is measured
-against linked stamps, and any swap should be rechecked on
-post-schema stamps with this same manual protocol.
+**Extraction still stays granite3.3:2b for now**: any swap should
+be rechecked on post-schema stamps with this same manual protocol.
 
 
-## Manual judgement of all 2520 bench answers (2026-12-15)
+## Manual judgement of all 2340 bench answers (2026-12-15)
 
 At the operator's direction, every answer from the full all-roles
-rerun (14 models x vendor/--fixed x 90 cases = 2,520) was judged
+rerun (13 models x vendor/--fixed x 90 cases = 2,340) was judged
 manually by the main assistant against the case prompt and gold,
 not by the bench metrics. Rubric per answer: 5 exact+clean,
 4 correct with a minor blemish (fence/`<think>`/headings that
@@ -412,8 +397,6 @@ search_rewrite 15, merge 10, live 7).
 |---|---|---|---|---|---|---|---|---|---|---|
 | Tiny Aya (NeonIH/tiny-aya-global-tools) | vendor | 3.93 | C63P21W6E0Z0 | 3.06 | 3.80 | 4.53 | 3.33 | 4.07 | 4.40 | 5.00 |
 | Tiny Aya (NeonIH/tiny-aya-global-tools) | fixed | 4.06 | C64P20W6E0Z0 | 3.25 | 4.67 | 4.87 | 3.33 | 4.07 | 4.20 | 3.86 |
-| batiai/gemma4-e2b:q4 | vendor | 4.31 | C76P12W2E0Z0 | 4.12 | 4.00 | 4.80 | 4.25 | 4.20 | 4.80 | 4.00 |
-| batiai/gemma4-e2b:q4 | fixed | 4.42 | C75P13W2E0Z0 | 4.31 | 4.47 | 4.80 | 4.50 | 4.07 | 4.80 | 3.86 |
 | gemma3:4b-it-q4_K_M | vendor | 3.60 | C64P18W8E0Z0 | 3.19 | 3.93 | 3.73 | 2.58 | 4.00 | 3.90 | 4.00 |
 | gemma3:4b-it-q4_K_M | fixed | 3.93 | C64P18W8E0Z0 | 3.50 | 4.53 | 4.67 | 2.58 | 4.00 | 4.10 | 4.00 |
 | granite3.3:2b (incumbent extraction) | vendor | 4.04 | C58P25W7E0Z0 | 3.12 | 4.73 | 4.47 | 3.17 | 3.93 | 4.80 | 4.43 |
@@ -442,9 +425,9 @@ search_rewrite 15, merge 10, live 7).
 Reading: manual judgement broadly confirms the metric table.
 Extraction stays granite3.3:2b -- it has the best manual keyword
 score in either condition (4.73) despite the incumbents' weak
-scope (3.12) and bind (3.17). On the judgement side, batiai
-(4.31/4.42 overall; scope 4.12/4.31), qwen3.5:4b (4.18/4.28;
-bind 4.42, merge 5.00) and Gemma-4 QAT (4.00/4.27; bind 4.33)
+scope (3.12) and bind (3.17). On the judgement side, qwen3.5:4b
+(4.18/4.28; bind 4.42, merge 5.00) and Gemma-4 QAT (4.00/4.27;
+bind 4.33)
 outscore nemotron-3-nano:4b (3.64/3.88) manually as well as
 metrically, consistent with the QAT judgement-swap
 recommendation, acted on 2026-12-15 via the judgement env knobs
@@ -463,14 +446,14 @@ server (`192.168.0.30`, Ollama 0.40.22, Tesla P40 24GB) on the expanded
 next-size candidate list, after the local-card comparison showed roughly a
 12× speedup on identical granite3.3:2b settings (57.2 s vs 697.7 s for the
 90-case vendor run; 682 vs 56 prompt tok/s and 66.6 vs 5.4 answer tok/s).
-The final set contains 17 chat models (the previous 13 candidates
+The final set contains 16 chat models (the previous 12 candidates
 plus gemma-4-E4B QAT, Falcon-H1-3B, granite3.3:8b, granite4:tiny-h and Aya
-Expanse 8B; the earlier Falcon-1.5B/SmolLM3 pair and the dropped families were
+Expanse 8B; the earlier Falcon-1.5B/SmolLM3 pair and the dropped candidates were
 left out of the chain), each at vendor-card sampling and `--fixed`, 90
 cases, `think: False`, `num_ctx` 16332, one resident at a time and
 `keep_alive: 0` between models. Two runs are the valid 2026-12-16
 granite3.3:2b runs; the other 38 were rerun 2026-12-17 after the server
-went down. All 3,060 runs are non-error and non-empty.
+went down. All 2,880 runs are non-error and non-empty.
 
 Scoring now keeps only objective contract checks; keyword and merge quality
 are judged manually per answer against the entry text / source records
@@ -488,8 +471,6 @@ source fact.
 | Tiny Aya | fixed | 12/9/11 | 4.33 | 0 | 1.00 (0/1) | 8 | 3/0 | 4.00 | 0 | 3 | 0/0 |
 | Aya Expanse 8B | vendor | 12/8/7 | 4.40 | 0 | 1.00 (0/1) | 9 | 3/4 | 3.90 | 0 | 0 | 0/0 |
 | Aya Expanse 8B | fixed | 12/8/8 | 4.20 | 0 | 1.00 (0/1) | 8 | 3/4 | 3.90 | 0 | 0 | 0/0 |
-| batiai/gemma4-e2b | vendor | 15/14/12 | 4.07 | 0 | 1.00 (0/1) | 10 | 4/0 | 4.60 | 0 | 0 | 0/0 |
-| batiai/gemma4-e2b | fixed | 15/14/12 | 4.27 | 0 | 1.00 (0/1) | 10 | 4/0 | 4.50 | 0 | 0 | 0/0 |
 | gemma3:4b | vendor | 13/10/14 | 4.40 | 0 | 0.95 (4/1) | 6 | 4/0 | 4.30 | 0 | 0 | 0/0 |
 | gemma3:4b | fixed | 13/10/14 | 4.40 | 0 | 0.95 (4/1) | 8 | 4/0 | 4.30 | 0 | 0 | 0/0 |
 | granite3.3:2b | vendor | 11/9/14 | 4.33 | 0 | 0.93 (1/2) | 1 | 3/0 | 4.00 | 0 | 4 | 0/0 |
@@ -528,8 +509,8 @@ source fact.
   (391 prompt tok/s, 36.0 answer tok/s). The P40 is bandwidth-rich and
   compute-poor on prefill, so prompt-heavy roles still dominate total time.
 - **Scope.** granite-4.2-3b has the best vendor scope (16/16/12; fixed
-  14/14/13), with batiai/gemma4-e2b, gemma-4-E2B QAT and gemma-4-E4B QAT
-  next (15/14/12 or 15/14/11 vendor). granite3.3:2b is weak on scope
+  14/14/13), with gemma-4-E2B QAT and gemma-4-E4B QAT next
+  (15/14/12 or 15/14/11 vendor). granite3.3:2b is weak on scope
   (11/9/14 both conditions), its known permanent-null risk. The bigger
   models did not improve related discipline enough to justify a swap:
   granite3.3:8b is 13/12/15 both conditions, Aya Expanse 8B only 12/8/7-8.
@@ -543,8 +524,7 @@ source fact.
   stays granite3.3:2b.
 - **Merge (manual).** gemma-4-E2B QAT is the best merger in both
   conditions (4.70 vendor, 4.80 fixed; one conflict case preserved both
-  values), followed by batiai/gemma4-e2b (4.60/4.50) and gemma-4-E4B QAT
-  vendor (4.50). The old retention proxy had made nemotron look stronger
+  values), followed by gemma-4-E4B QAT vendor (4.50). The old retention proxy had made nemotron look stronger
   than Ministral; manual scoring shows no such gap (nemotron 4.20/4.10,
   Ministral-3-3B 4.20/4.20), since the proxy rewarded copied source words
   rather than keeping the facts. The weakest manual mergers are
@@ -557,7 +537,7 @@ source fact.
   reaches 11/12 and 12/12 with zero wrong binds, while granite3.3:2b's
   bind remains the incumbent's weak slot (1/12 vendor, 8/12 fixed).
   Rewrite echoes are 1-5 per row; live smalltalk leaks are rare (0-4 cases
-  of 7, granite3.3:2b worst at 4/3 with Tiny Aya fixed at 3). All 3,060
+  of 7, granite3.3:2b worst at 4/3 with Tiny Aya fixed at 3). All 2,880
   runs are error-free and empty-free.
 - **Historical-selection caution.** The removed mechanical tests
   (`invented_share`, `retention`/`retention_min`) could favour models that
