@@ -2285,8 +2285,8 @@ class NoteCallRetryTests(unittest.TestCase):
 
     PATH = "mem-mcp/src/mem_mcp/api/live_manager.py"
 
-    def _lift(self, replies, warnings=None):
-        """`_call_live_llm` with a scripted `get_llm_response`."""
+    def _exec_with_fake(self, fake_llm, warnings=None):
+        """Lift `_call_live_llm` with the given `get_llm_response` fake."""
         import ast
         import asyncio
         import json
@@ -2299,33 +2299,6 @@ class NoteCallRetryTests(unittest.TestCase):
                     and n.name == "_call_live_llm")
         module = ast.Module(body=[node], type_ignores=[])
         ast.fix_missing_locations(module)
-
-        calls = []
-        scripted = list(replies)
-
-        async def fake_llm(prompt, system="", model="", num_predict=0,
-                           timeout=0.0, options=None, tools=None,
-                           history=None, return_message=False):
-            calls.append(dict(options or {}))
-            if not scripted:
-                # A missing retry must read as the property under test, not as
-                # an IndexError from the harness.
-                raise AssertionError(
-                    f"unexpected call {len(calls)}: the scripted replies are used up"
-                )
-            value = scripted.pop(0)
-            if isinstance(value, BaseException):
-                raise value
-            if isinstance(value, dict):
-                # A scripted tool turn: this is the whole message shape, which
-                # a string reply cannot express.
-                return value
-            # The tool loop asks for the whole message; a plain string is what
-            # every other caller gets, so the two shapes are both real.
-            if return_message:
-                return {"role": "assistant", "content": value,
-                        "tool_calls": []}
-            return value
 
         class NoteJobDeferred(RuntimeError):
             pass
@@ -2353,7 +2326,47 @@ class NoteCallRetryTests(unittest.TestCase):
             ),
         }
         exec(compile(module, self.PATH, "exec"), namespace)
-        return namespace["_call_live_llm"], calls
+        return namespace["_call_live_llm"]
+
+    def _lift(self, replies, warnings=None):
+        """`_call_live_llm` with a scripted `get_llm_response`."""
+        scripted = list(replies)
+
+        class CallLog(list):
+            pass
+
+        calls = CallLog()
+        calls.histories = []
+        calls.labels = []
+
+        async def fake_llm(prompt, system="", model="", num_predict=0,
+                           timeout=0.0, options=None, tools=None,
+                           history=None, return_message=False,
+                           label="", **kwargs):
+            calls.append(dict(options or {}))
+            calls.histories.append([dict(message) for message in (history or [])])
+            calls.labels.append(label)
+            if not scripted:
+                # A missing retry must read as the property under test, not as
+                # an IndexError from the harness.
+                raise AssertionError(
+                    f"unexpected call {len(calls)}: the scripted replies are used up"
+                )
+            value = scripted.pop(0)
+            if isinstance(value, BaseException):
+                raise value
+            if isinstance(value, dict):
+                # A scripted tool turn: this is the whole message shape, which
+                # a string reply cannot express.
+                return value
+            # The tool loop asks for the whole message; a plain string is what
+            # every other caller gets, so the two shapes are both real.
+            if return_message:
+                return {"role": "assistant", "content": value,
+                        "tool_calls": []}
+            return value
+
+        return self._exec_with_fake(fake_llm, warnings), calls
 
     def run_call(self, replies, parse=None):
         import asyncio
@@ -2478,7 +2491,8 @@ class NoteCallRetryTests(unittest.TestCase):
 
         async def fake_llm(prompt, system="", model="", num_predict=0,
                            timeout=0.0, options=None, tools=None,
-                           history=None, return_message=False):
+                           history=None, return_message=False,
+                           label="", **kwargs):
             calls.append(dict(options or {}))
             if not scripted:
                 raise AssertionError(
@@ -2573,6 +2587,102 @@ class NoteCallRetryTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     asyncio.run(call({"userId": "alice"}, "p", "s", 900))
                 self.assertEqual(len(calls), expected_calls)
+
+    # -- continuation history & labels ------------------------------------
+
+    def test_history_seed_is_prepended_after_system_before_new_prompt(self):
+        import asyncio
+        seed = [{"role": "user", "content": "old prompt"},
+                {"role": "assistant", "content": "old note"}]
+        call, calls = self._lift(["ok"])
+        answer = asyncio.run(call(
+            {"userId": "alice"}, "new prompt", "system", 900,
+            history_seed=seed))
+        self.assertEqual(answer, "ok")
+        self.assertEqual(calls.histories[0], [
+            {"role": "system", "content": "system"},
+            {"role": "user", "content": "old prompt"},
+            {"role": "assistant", "content": "old note"},
+            {"role": "user", "content": "new prompt"},
+        ])
+        self.assertEqual(seed, [
+            {"role": "user", "content": "old prompt"},
+            {"role": "assistant", "content": "old note"},
+        ], msg="the caller's cached continuation list must not be mutated")
+
+    def test_a_retry_rebuilds_from_the_same_seed_without_failed_tool_turns(self):
+        import asyncio
+        seed = [{"role": "user", "content": "old prompt"},
+                {"role": "assistant", "content": "old note"}]
+        call, calls = self._lift([self._tool_turn(), "", "good"])
+
+        async def run_tool(name, args):
+            return "appended"
+
+        answer = asyncio.run(call(
+            {"userId": "alice"}, "new prompt", "system", 900,
+            history_seed=seed, tools=ln.LIVE_TOOLS, run_tool=run_tool,
+            refresh_prompt=lambda: "refreshed"))
+        self.assertEqual(answer, "good")
+        self.assertEqual(len(calls.histories), 3)
+        self.assertEqual(calls.histories[2], [
+            {"role": "system", "content": "system"},
+            {"role": "user", "content": "old prompt"},
+            {"role": "assistant", "content": "old note"},
+            {"role": "user", "content": "new prompt"},
+        ], msg="a retry starts from the same seed, not the failed attempt")
+        self.assertFalse(any(m.get("role") == "tool"
+                             for m in calls.histories[2]))
+
+    def test_a_tool_refresh_replaces_the_newest_user_message_in_seeded_history(self):
+        import asyncio
+        seed = [
+            {"role": "user", "content": "seed prompt 1"},
+            {"role": "assistant", "content": "seed note 1"},
+            {"role": "user", "content": "seed prompt 2"},
+            {"role": "assistant", "content": "seed note 2"},
+        ]
+        call, calls = self._lift([self._tool_turn(), "done"])
+
+        async def run_tool(name, args):
+            return "appended"
+
+        answer = asyncio.run(call(
+            {"userId": "alice"}, "new prompt", "system", 900,
+            history_seed=seed, tools=ln.LIVE_TOOLS, run_tool=run_tool,
+            refresh_prompt=lambda: "refreshed"))
+        self.assertEqual(answer, "done")
+        self.assertEqual(calls.histories[0], [
+            {"role": "system", "content": "system"},
+            *seed,
+            {"role": "user", "content": "new prompt"},
+        ])
+        second = calls.histories[1]
+        self.assertEqual(second[:5],
+                         [{"role": "system", "content": "system"}, *seed],
+                         msg="seeded turns must stay byte-identical")
+        self.assertEqual(second[5], {"role": "user", "content": "refreshed"},
+                         msg="only the newest user message is replaced")
+        self.assertNotIn("new prompt", [m.get("content") for m in second])
+
+    def test_label_is_forwarded_only_when_present(self):
+        import asyncio
+        call, calls = self._lift(["ok"])
+        answer = asyncio.run(call(
+            {"userId": "alice"}, "p", "s", 900, label="live_note t1 w1/1"))
+        self.assertEqual(answer, "ok")
+        self.assertEqual(calls.labels, ["live_note t1 w1/1"])
+
+        async def strict_fake_llm(prompt, system="", model="", num_predict=0,
+                                  timeout=0.0, options=None, tools=None,
+                                  history=None, return_message=False):
+            return {"role": "assistant", "content": "ok", "tool_calls": []}
+
+        strict_call = self._exec_with_fake(strict_fake_llm)
+        answer = asyncio.run(strict_call({"userId": "alice"}, "p", "s", 900))
+        self.assertEqual(answer, "ok",
+                         msg="a fake without a label parameter must keep "
+                             "working when no label is passed")
 
 
 class LiveJobEventTests(unittest.TestCase):

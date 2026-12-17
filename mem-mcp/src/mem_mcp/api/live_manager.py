@@ -1729,7 +1729,8 @@ def note_job_status(transcription_id: str, user_id: str) -> Optional[dict]:
 
 async def _call_live_llm(job: dict, prompt: str, system: str,
                          num_predict: int, parse=None, tools=None,
-                         run_tool=None, refresh_prompt=None):
+                         run_tool=None, refresh_prompt=None,
+                         history_seed=None, label: str = ""):
     """One model call whose LLM phase the priority gate can cancel.
 
     The cancellation hook is registered **only around this call** and cleared
@@ -1812,6 +1813,7 @@ async def _call_live_llm(job: dict, prompt: str, system: str,
         edit on the wrong thought.
         """
         rounds = max(0, LIVE_TOOL_ROUNDS)
+        current_user_index = len(history) - 1
         for round_index in range(rounds + 1):
             message = await get_llm_response(
                 prompt,
@@ -1821,6 +1823,7 @@ async def _call_live_llm(job: dict, prompt: str, system: str,
                 tools=tools or None,
                 history=history,
                 return_message=True,
+                **({"label": label} if label else {}),
             )
             calls = message.get("tool_calls") or []
             if calls and run_tool is not None and round_index < rounds:
@@ -1833,7 +1836,7 @@ async def _call_live_llm(job: dict, prompt: str, system: str,
                     history.append({"role": "tool",
                                     "content": await _run_tool_call(call)})
                 if refresh_prompt is not None:
-                    history[1 if system else 0] = {
+                    history[current_user_index] = {
                         "role": "user", "content": refresh_prompt()}
                 continue
             return message.get("content") or "", history
@@ -1858,12 +1861,16 @@ async def _call_live_llm(job: dict, prompt: str, system: str,
         # first attempt, because being asked twice does not improve it.
         for attempt, sampling in enumerate((LIVE_SAMPLING, LIVE_SAMPLING_RETRY)):
             try:
-                # A fresh conversation per attempt: a retry that inherited the
-                # failed attempt's tool turns would answer against a transcript
-                # of a call that is not the one being judged.
+                # A fresh conversation per attempt, rebuilt from the same
+                # continuation seed: a retry that inherited the failed
+                # attempt's tool turns would answer against a transcript of a
+                # call that is not the one being judged. Each message is
+                # copied so the caller's cached history is never mutated.
                 history = []
                 if system:
                     history.append({"role": "system", "content": system})
+                for seeded in (history_seed or ()):
+                    history.append(dict(seeded))
                 history.append({"role": "user", "content": prompt})
                 answer, _history = await _turns(
                     history, sampling, max(1, int(num_predict)),
