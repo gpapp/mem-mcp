@@ -27,6 +27,8 @@ a cycle. The one import is function-local, where it is needed.
 """
 
 import asyncio
+import copy
+import hashlib
 import json
 import threading
 import uuid
@@ -58,10 +60,12 @@ from live_notes import (
     RecordingActiveError,
     append_note_block,
     asr_unload_url,
+    assistant_note_turn,
     build_compaction_prompt,
     build_live_prompt,
     build_structure_prompt,
     is_repeat_abort,
+    live_history_chars,
     live_output_budget,
     note_blocks,
     note_reference_fallback,
@@ -363,6 +367,7 @@ async def db_delete_transcription(transcription_id: str, user_id: str,
     if not row:
         return None
 
+    clear_note_history(transcription_id)
     note_id = row["noteId"]
     note_deleted = False
     if note_id and delete_note:
@@ -1258,14 +1263,18 @@ def release_note_segments(note_id: str, user_id: str) -> int:
             """,
             noteId=note_id, userId=user_id,
         ).single()
-        s.run(
+        linked = s.run(
             """
             MATCH (t:Transcription {noteId: $noteId, userId: $userId})
             REMOVE t.noteId
             SET t.updatedAt = datetime()
+            RETURN t.id AS id
             """,
             noteId=note_id, userId=user_id,
-        )
+        ).data()
+    for linked_row in linked:
+        if linked_row.get("id"):
+            clear_note_history(linked_row["id"])
     return int(row["released"] or 0) if row else 0
 
 
@@ -1379,6 +1388,91 @@ _NOTE_JOBS = {}
 _NOTE_USER_LOCKS = {}
 _NOTE_LOCKS_GUARD = threading.Lock()
 _TERMINAL_JOB_STATUSES = ("done", "error", "deferred")
+
+# In-memory continuation conversation per transcription. The graph remains the
+# authority: every entry carries the scope and digest of the committed note it
+# ended on, and any mismatch drops it rather than risking a model that restores
+# a paragraph the user removed between updates.
+_NOTE_HISTORY = {}
+_HISTORY_LOCK = threading.Lock()
+
+
+def _note_fingerprint(note, referenced_ids) -> str:
+    """Stable digest of the committed graph note: title, text, sorted refs."""
+    data = note if isinstance(note, dict) else {}
+    refs = []
+    for value in referenced_ids or ():
+        if isinstance(value, dict):
+            value = value.get("id")
+        if value:
+            refs.append(str(value))
+    payload = {
+        "name": data.get("name") or "",
+        "text": data.get("text") or "",
+        "referencedIds": sorted(refs),
+    }
+    encoded = json.dumps(
+        payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _history_messages_for_job(transcription_id: str, user_id: str,
+                              transcription: dict, note, referenced_ids,
+                              rebuilding: bool) -> list:
+    """Return a copy of valid prior user/assistant turns, else [].
+
+    Drops the cache when rebuilding, or when user, model, note id, scope
+    (clientId/contextId and their resolved names), or note fingerprint differ.
+    """
+    data = transcription if isinstance(transcription, dict) else {}
+    scope = [
+        data.get("clientId"), data.get("contextId"),
+        data.get("clientName"), data.get("contextName"),
+    ]
+    with _HISTORY_LOCK:
+        entry = _NOTE_HISTORY.get(transcription_id)
+        if not entry:
+            return []
+        valid = (
+            not rebuilding
+            and entry.get("userId") == user_id
+            and entry.get("model") == LIVE_MODEL
+            and entry.get("noteId") == (note or {}).get("id")
+            and entry.get("scope") == scope
+            and entry.get("fingerprint")
+            == _note_fingerprint(note, referenced_ids)
+        )
+        if not valid:
+            _NOTE_HISTORY.pop(transcription_id, None)
+            return []
+        return copy.deepcopy(entry.get("messages") or [])
+
+
+def _remember_note_history(transcription_id: str, user_id: str,
+                           transcription: dict, note, referenced_ids,
+                           messages: list) -> None:
+    """Store the continuation messages and the fingerprint they committed."""
+    data = transcription if isinstance(transcription, dict) else {}
+    entry = {
+        "userId": user_id,
+        "model": LIVE_MODEL,
+        "noteId": (note or {}).get("id"),
+        "scope": [
+            data.get("clientId"), data.get("contextId"),
+            data.get("clientName"), data.get("contextName"),
+        ],
+        "fingerprint": _note_fingerprint(note, referenced_ids),
+        "messages": copy.deepcopy(list(messages or [])),
+    }
+    with _HISTORY_LOCK:
+        _NOTE_HISTORY[transcription_id] = entry
+
+
+def clear_note_history(transcription_id: str) -> None:
+    """Drop continuation cache for one transcription (delete/rebuild)."""
+    with _HISTORY_LOCK:
+        _NOTE_HISTORY.pop(transcription_id, None)
 
 
 class NoteJobDeferred(RuntimeError):
@@ -2089,6 +2183,11 @@ async def _refresh_note(job: dict) -> None:
         working = ({"name": existing.get("name") or "",
                     "text": existing.get("text") or ""} if existing else None)
 
+    history = _history_messages_for_job(
+        transcription_id, user_id, transcription, existing, referenced,
+        rebuilding,
+    )
+
     segments = db_list_segments(
         transcription_id, user_id, only_unconsumed=not rebuilding,
     )
@@ -2096,7 +2195,9 @@ async def _refresh_note(job: dict) -> None:
     if not windows:
         raise ValueError("there is no speech to summarise")
 
+    window_index = 0
     for window in windows:
+        window_index += 1
         if not _still_current(job):
             raise NoteJobDeferred("recording started between note windows")
         _set_job(job, phase="summarising", recording=False)
@@ -2130,7 +2231,22 @@ async def _refresh_note(job: dict) -> None:
             client=transcription.get("clientName") or "",
             context=transcription.get("contextName") or "",
         )
-        budget = live_output_budget(len(prompt))
+        budget = live_output_budget(
+            len(prompt) + len(LIVE_SYSTEM_PROMPT),
+            history_chars=live_history_chars(history),
+        )
+        if not budget["ok"] and history:
+            logger.info(
+                "live notes: resetting continuation history for %s "
+                "(%d history chars do not fit the context window)",
+                transcription_id, live_history_chars(history),
+            )
+            history = []
+            clear_note_history(transcription_id)
+            budget = live_output_budget(
+                len(prompt) + len(LIVE_SYSTEM_PROMPT),
+                history_chars=0,
+            )
         if not budget["ok"]:
             raise LiveNoteTooLong(
                 f"{len(window)} segment(s) do not fit the live note window: "
@@ -2216,6 +2332,8 @@ async def _refresh_note(job: dict) -> None:
             parse=parse_answer,
             tools=LIVE_TOOLS, run_tool=run_tool,
             refresh_prompt=refresh_prompt,
+            history_seed=history,
+            label=f"live_note {transcription_id} w{window_index}/{len(windows)}",
         )
         if (note_state["edited"]
                 and result["text"].strip() == note_before_tools.strip()):
@@ -2270,10 +2388,19 @@ async def _refresh_note(job: dict) -> None:
                 (working or {}).get("name") or "",
                 (working or {}).get("text") or ""):
             job["changed"] = True
-        working = {"name": result["title"], "text": result["text"]}
+        working = {"id": note_id, "name": result["title"],
+                   "text": result["text"]}
         referenced = [
             {"id": cid, "name": ""} for cid in result["referencedFactIds"]
         ]
+        history = list(history) + [
+            {"role": "user", "content": prompt},
+            assistant_note_turn(result),
+        ]
+        _remember_note_history(
+            transcription_id, user_id, transcription,
+            working, result["referencedFactIds"], history,
+        )
     _set_job(job, phase="done")
 
 

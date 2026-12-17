@@ -1819,6 +1819,70 @@ class JobContractTests(unittest.TestCase):
         commit = body.index("_commit_note_window")
         self.assertLess(fallback, commit)
 
+    def test_refresh_note_loads_history_before_the_window_loop(self):
+        body = self._segment("_refresh_note")
+        self.assertIn("_history_messages_for_job(", body)
+        self.assertIn("for window in windows:", body)
+        self.assertLess(body.index("_history_messages_for_job("),
+                        body.index("for window in windows:"))
+
+    def test_refresh_note_passes_history_seed_and_a_live_note_label(self):
+        body = self._segment("_refresh_note")
+        call = body[body.index("_call_live_llm("):]
+        self.assertIn("history_seed=history", call)
+        self.assertIn(
+            'label=f"live_note {transcription_id} w{window_index}/{len(windows)}"',
+            call,
+        )
+        self.assertIn("window_index = 0", body)
+        self.assertIn("window_index += 1", body)
+
+    def test_refresh_note_counts_history_and_resets_before_refusing(self):
+        body = self._segment("_refresh_note")
+        self.assertIn("len(prompt) + len(LIVE_SYSTEM_PROMPT)", body)
+        self.assertIn("history_chars=live_history_chars(history)", body)
+        self.assertIn('if not budget["ok"] and history:', body)
+        budget_idx = body.index("history_chars=live_history_chars(history)")
+        reset_idx = body.index("clear_note_history(transcription_id)")
+        raise_idx = body.index("raise LiveNoteTooLong(")
+        self.assertLess(budget_idx, reset_idx,
+                        msg="history must be counted before any reset decision")
+        self.assertLess(reset_idx, raise_idx,
+                        msg="history must be reset before refusing the window")
+        reset_slice = body[budget_idx:reset_idx]
+        self.assertIn("logger.info(", reset_slice)
+        self.assertIn("live_history_chars(history)", reset_slice)
+        self.assertIn("history = []", reset_slice)
+        recomputed = body.index("history_chars=0")
+        self.assertGreater(recomputed, reset_idx)
+        self.assertLess(recomputed, raise_idx)
+
+    def test_refresh_note_remembers_history_only_after_commit(self):
+        body = self._segment("_refresh_note")
+        self.assertIn("assistant_note_turn(result)", body)
+        self.assertIn('{"role": "user", "content": prompt}', body)
+        commit = body.index("_commit_note_window")
+        appended = body.index("assistant_note_turn(result)")
+        remember = body.index("_remember_note_history(")
+        self.assertLess(commit, appended,
+                        msg="a failed turn must never enter history")
+        self.assertLess(appended, remember)
+        remember_block = body[remember:remember + 400]
+        self.assertIn("working", remember_block)
+        self.assertIn('result["referencedFactIds"]', remember_block)
+
+    def test_deleting_a_transcription_clears_history_before_graph_deletes(self):
+        body = self._segment("db_delete_transcription")
+        self.assertIn("clear_note_history(transcription_id)", body)
+        self.assertLess(body.index("clear_note_history(transcription_id)"),
+                        body.index("DETACH DELETE"))
+
+    def test_releasing_a_note_clears_history_for_its_transcriptions(self):
+        body = self._segment("release_note_segments")
+        self.assertIn("RETURN t.id AS id", body)
+        self.assertIn(".data()", body)
+        self.assertIn("clear_note_history(", body)
+
 
 class AudioWatchdogTests(unittest.TestCase):
     """An open recorder that sends nothing must leave a line in the log.
@@ -3114,6 +3178,168 @@ class LiveContinuationTests(unittest.TestCase):
         self.assertTrue(hasattr(ln, "LIVE_CONTINUOUS_DEBOUNCE_MS"))
         self.assertIsInstance(ln.LIVE_CONTINUOUS_DEBOUNCE_MS, int)
         self.assertGreaterEqual(ln.LIVE_CONTINUOUS_DEBOUNCE_MS, 0)
+
+
+class LiveContinuationCacheTests(unittest.TestCase):
+    """Lifted cache helpers keep continuation history tied to the graph note."""
+
+    PATH = "mem-mcp/src/mem_mcp/api/live_manager.py"
+    TRANSCRIPTION = {
+        "clientId": "c1", "contextId": "p1",
+        "clientName": "Acme", "contextName": "Rollout",
+    }
+    NOTE = {"id": "n1", "name": "Kickoff", "text": "## Decisions\n- Ship"}
+    REFS = [{"id": "f1", "name": "One"}, {"id": "f2", "name": "Two"}]
+    MESSAGES = [
+        {"role": "user", "content": "first prompt"},
+        {"role": "assistant", "content": '{"title":"Kickoff","text":"x",'
+                                         '"referencedFactIds":[]}'},
+    ]
+
+    def _lift(self):
+        import ast
+        import copy
+        import hashlib
+        import json
+        import threading
+        import test_share_endpoints
+
+        source = test_share_endpoints._read(self.PATH)
+        tree = ast.parse(source)
+        names = {
+            "_note_fingerprint", "_history_messages_for_job",
+            "_remember_note_history", "clear_note_history",
+        }
+        wanted = [n for n in tree.body
+                  if isinstance(n, ast.FunctionDef) and n.name in names]
+        missing = names - {n.name for n in wanted}
+        if missing:
+            self.fail(f"live_manager.py has no top-level {sorted(missing)}")
+        module = ast.Module(body=wanted, type_ignores=[])
+        ast.fix_missing_locations(module)
+        namespace = {
+            "LIVE_MODEL": "granite3.3:2b",
+            "_NOTE_HISTORY": {},
+            "_HISTORY_LOCK": threading.Lock(),
+            "hashlib": hashlib,
+            "json": json,
+            "copy": copy,
+            "threading": threading,
+        }
+        exec(compile(module, self.PATH, "exec"), namespace)
+        return namespace
+
+    def _remember(self, lib, **overrides):
+        values = {
+            "transcription_id": "t1",
+            "user_id": "alice",
+            "transcription": self.TRANSCRIPTION,
+            "note": self.NOTE,
+            "referenced_ids": self.REFS,
+            "messages": self.MESSAGES,
+        }
+        values.update(overrides)
+        lib["_remember_note_history"](
+            values["transcription_id"], values["user_id"],
+            values["transcription"], values["note"],
+            values["referenced_ids"], values["messages"],
+        )
+
+    def test_fingerprint_ignores_reference_order(self):
+        fp = self._lift()["_note_fingerprint"]
+        note = {"name": "Kickoff", "text": "Body"}
+        a = fp(note, ["f1", "f2"])
+        b = fp(note, ["f2", "f1"])
+        self.assertEqual(a, b)
+        self.assertEqual(a, fp(note, [{"id": "f2"}, {"id": "f1"}]),
+                         msg="reference rows and raw ids must fingerprint alike")
+
+    def test_fingerprint_changes_with_title_text_and_references(self):
+        fp = self._lift()["_note_fingerprint"]
+        base = fp({"name": "Kickoff", "text": "Body"}, ["f1", "f2"])
+        self.assertNotEqual(base, fp({"name": "Other", "text": "Body"},
+                                     ["f1", "f2"]))
+        self.assertNotEqual(base, fp({"name": "Kickoff", "text": "Other"},
+                                     ["f1", "f2"]))
+        self.assertNotEqual(base, fp({"name": "Kickoff", "text": "Body"}, ["f1"]))
+        self.assertNotEqual(base, fp({"name": "Kickoff", "text": "Body"},
+                                     ["f1", "f2", "f3"]))
+
+    def test_fingerprint_handles_none_and_empty_note_deterministically(self):
+        fp = self._lift()["_note_fingerprint"]
+        none_value = fp(None, [])
+        self.assertEqual(none_value, fp({}, []))
+        self.assertEqual(none_value, fp({"name": "", "text": ""}, []))
+        self.assertEqual(len(none_value), 64)
+
+    def test_valid_state_returns_a_copy_that_cannot_mutate_the_cache(self):
+        lib = self._lift()
+        self._remember(lib)
+        got = lib["_history_messages_for_job"](
+            "t1", "alice", self.TRANSCRIPTION, self.NOTE, self.REFS, False,
+        )
+        self.assertEqual(got, self.MESSAGES)
+        self.assertIsNot(got, self.MESSAGES)
+        self.assertIsNot(got[0], self.MESSAGES[0])
+        got.append({"role": "user", "content": "extra"})
+        got[0]["content"] = "mutated"
+        again = lib["_history_messages_for_job"](
+            "t1", "alice", self.TRANSCRIPTION, self.NOTE, self.REFS, False,
+        )
+        self.assertEqual(again, self.MESSAGES)
+
+    def test_every_mismatch_returns_empty_and_drops_the_stale_entry(self):
+        cases = [
+            ("wrong user", {}, {"user_id": "bob"}),
+            ("wrong model", {"LIVE_MODEL": "other:1b"}, {}),
+            ("wrong note id", {}, {"note": {**self.NOTE, "id": "n2"}}),
+            ("changed client id", {}, {"transcription": {
+                **self.TRANSCRIPTION, "clientId": "c2"}}),
+            ("changed context id", {}, {"transcription": {
+                **self.TRANSCRIPTION, "contextId": "p2"}}),
+            ("changed client name", {}, {"transcription": {
+                **self.TRANSCRIPTION, "clientName": "Other"}}),
+            ("changed context name", {}, {"transcription": {
+                **self.TRANSCRIPTION, "contextName": "Other"}}),
+            ("changed note title", {}, {"note": {
+                **self.NOTE, "name": "Other"}}),
+            ("changed note text", {}, {"note": {
+                **self.NOTE, "text": "Other"}}),
+            ("changed references", {}, {"referenced_ids": [{"id": "f1"}]}),
+            ("rebuilding", {}, {"rebuilding": True}),
+        ]
+        for label, lib_changes, call_changes in cases:
+            with self.subTest(label):
+                lib = self._lift()
+                self._remember(lib)
+                lib.update(lib_changes)
+                call = {
+                    "transcription_id": "t1",
+                    "user_id": "alice",
+                    "transcription": self.TRANSCRIPTION,
+                    "note": self.NOTE,
+                    "referenced_ids": self.REFS,
+                    "rebuilding": False,
+                }
+                call.update(call_changes)
+                got = lib["_history_messages_for_job"](
+                    call["transcription_id"], call["user_id"],
+                    call["transcription"], call["note"],
+                    call["referenced_ids"], call["rebuilding"],
+                )
+                self.assertEqual(got, [], label)
+                self.assertNotIn("t1", lib["_NOTE_HISTORY"], label)
+
+    def test_clear_removes_only_one_transcription(self):
+        lib = self._lift()
+        self._remember(lib)
+        self._remember(lib, transcription_id="t2")
+        lib["clear_note_history"]("t1")
+        self.assertNotIn("t1", lib["_NOTE_HISTORY"])
+        self.assertIn("t2", lib["_NOTE_HISTORY"])
+        self.assertEqual(lib["_history_messages_for_job"](
+            "t2", "alice", self.TRANSCRIPTION, self.NOTE, self.REFS, False,
+        ), self.MESSAGES)
 
 
 class ContinuousConfigTests(unittest.TestCase):
