@@ -360,8 +360,10 @@ that fits a 4 GB card, and it has the best measured live-note quality where
 it can stay resident (16-24 GB). Q6_K Gemma variants (E2B and E4B) were
 also tested in December 2026; neither earned a swap (E2B Q6 was heavier/slower
 with lower vendor scope and bind; E4B Q6 was slower with a fixed-sampling
-merge collapse). Keep `MEM_EMBEDDER_MODEL` on `nomic-embed-text` regardless
-of card size.
+merge collapse). Larger 8B candidates `granite4.2:8b` and `Ministral-3-8B`
+also failed to displace QAT in 2026-12-17 tests (slower; weaker manual
+merge, and Ministral's bind/conflict handling was unstable). Keep
+`MEM_EMBEDDER_MODEL` on `nomic-embed-text` regardless of card size.
 
 ## Testing
 

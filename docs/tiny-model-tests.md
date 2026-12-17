@@ -438,14 +438,16 @@ server (`192.168.0.30`, Ollama 0.40.22, Tesla P40 24GB) on the expanded
 next-size candidate list, after the local-card comparison showed roughly a
 12× speedup on identical granite3.3:2b settings (57.2 s vs 697.7 s for the
 90-case vendor run; 682 vs 56 prompt tok/s and 66.6 vs 5.4 answer tok/s).
-The final set contains 18 chat models (the previous 12 candidates plus
-gemma-4-E4B QAT, Falcon-H1-3B, granite3.3:8b, granite4:tiny-h, Aya Expanse 8B
-and the two Gemma-4 Q6_K builds from unsloth; the earlier Falcon-1.5B/SmolLM3
-pair and the dropped candidates were left out of the chain), each at vendor-card sampling and `--fixed`, 90
+The final set contains 20 chat models (the previous 12 candidates plus
+gemma-4-E4B QAT, Falcon-H1-3B, granite3.3:8b, granite4:tiny-h, Aya Expanse 8B,
+the two Gemma-4 Q6_K builds from unsloth, granite4.2:8b and
+Ministral-3-8B; the earlier Falcon-1.5B/SmolLM3 pair and dropped candidates
+were left out of the chain), each at vendor-card sampling and `--fixed`, 90
 cases, `think: False`, `num_ctx` 16332, one resident at a time and
 `keep_alive: 0` between models. Two runs are the valid 2026-12-16
 granite3.3:2b runs; the other 38 were rerun 2026-12-17 after the server
-went down, and the two Q6_K Gemma runs were added on 2026-12-17. All 3,240 runs are non-error and non-empty.
+went down, the two Q6_K Gemma runs and the two 8B candidates (granite4.2:8b,
+Ministral-3-8B) were added on 2026-12-17. All 3,600 runs are non-error and non-empty.
 
 Scoring now keeps only objective contract checks; keyword and merge quality
 are judged manually per answer against the entry text / source records
@@ -486,8 +488,12 @@ row, and the bench summary reports the same rates.
 | granite4:tiny-h | fixed | 4.23 | 13/14/12 | 3.67 | 0 | 0.94 (2/1) | 9 | 4/3 | 4.00 | 1 | 4 | 0/0 | 443 | 53.6 |
 | granite-4.2-3b | vendor | 2.24 | 16/16/12 | 3.80 | 0 | 0.93 (1/0) | 5 | 2/1 | 3.50 | 0 | 0 | 0/0 | 484 | 53.2 |
 | granite-4.2-3b | fixed | 2.24 | 14/14/13 | 4.00 | 0 | 0.93 (1/0) | 9 | 3/3 | 4.20 | 0 | 0 | 0/0 | 540 | 59.5 |
+| granite4.2:8b | vendor | 5.35 | 15/14/14 | 3.93 | 0 | 1.00 (0/1) | 9 | 4/0 | 4.50 | 0 | 0 | 0/0 | 280 | 26.6 |
+| granite4.2:8b | fixed | 5.35 | 15/14/14 | 3.73 | 0 | 1.00 (0/1) | 9 | 4/0 | 4.50 | 0 | 1 | 0/0 | 308 | 29.6 |
 | Ministral-3-3B | vendor | 2.99 | 13/14/16 | 4.33 | 1 | 0.50 (16/0) | 11 | 3/3 | 4.20 | 2 | 0 | 0/0 | 436 | 57.2 |
 | Ministral-3-3B | fixed | 2.99 | 13/14/16 | 4.27 | 0 | 1.00 (0/0) | 12 | 3/3 | 4.20 | 2 | 0 | 0/0 | 478 | 64.6 |
+| Ministral-3-8B | vendor | 6.02 | 13/13/11 | 4.67 | 0 | 1.00 (0/1) | 6 | 4/1 | 3.80 | 1 | 0 | 0/0 | 217 | 30.0 |
+| Ministral-3-8B | fixed | 6.02 | 15/14/12 | 4.67 | 0 | 1.00 (0/1) | 10 | 4/1 | 3.80 | 1 | 0 | 0/0 | 248 | 32.9 |
 | nemotron-3-nano:4b | vendor | 2.84 | 14/10/10 | 3.67 | 0 | 0.90 (6/0) | 11 | 4/0 | 4.20 | 0 | 1 | 0/0 | 412 | 41.4 |
 | nemotron-3-nano:4b | fixed | 2.84 | 14/10/12 | 3.53 | 0 | 0.88 (5/1) | 11 | 3/0 | 4.10 | 0 | 0 | 0/0 | 491 | 42.6 |
 | phi4-mini | vendor | 2.49 | 12/9/12 | 3.53 | 1 | 0.77 (8/0) | 7 | 4/1 | 3.50 | 2 | 1 | 0/0 | 478 | 49.1 |
@@ -538,7 +544,7 @@ VRAM is the pulled tag size (weights in GB); resident VRAM adds KV-cache and Oll
   reaches 11/12 and 12/12 with zero wrong binds, while granite3.3:2b's
   bind remains the incumbent's weak slot (1/12 vendor, 8/12 fixed).
   Rewrite echoes are 1-5 per row; live smalltalk leaks are rare (0-4 cases
-  of 7, granite3.3:2b worst at 4/3 with Tiny Aya fixed at 3). All 3,240
+  of 7, granite3.3:2b worst at 4/3 with Tiny Aya fixed at 3). All 3,600
   runs are error-free and empty-free.
 - **Q6_K Gemma variants (unsloth GGUF, tested 2026-12-17).** E2B Q6_K
   scores slightly higher manual merge (4.70/4.90 vs QAT 4.70/4.80) and
@@ -550,6 +556,16 @@ VRAM is the pulled tag size (weights in GB); resident VRAM adds KV-cache and Oll
   under fixed sampling (4.10, 1 invented answer, 8 missing facts) and it
   is much slower (34.8/35.8 answer tok/s, 8.07 GB). Neither earns a swap;
   both Q6 test models were dropped from the server after evaluation.
+- **Larger 8B candidates (granite4.2:8b, Ministral-3-8B, tested 2026-12-17).**
+  granite4.2:8b has strong, consistent scope (15/14/14 both conditions; best
+  related at 14/14) but trails QAT on manual keywords (3.93/3.73 vs
+  4.13/4.53), merge (4.50 vs 4.70/4.80) and speed (280/308 vs 519/631
+  prompt tok/s; 26.6/29.6 vs 58.4/74.1 answer tok/s; 5.35 GB). Ministral-3-8B
+  ties the top manual keyword score (4.67/4.67) but its merge is weak and
+  unstable (3.80 both, one invented answer and 7 missing facts, conflict not
+  preserved), bind swings 6→10/12 and scope is 13/13/11 vendor; it is also
+  slower (217/248 prompt tok/s; 30.0/32.9 answer tok/s; 6.02 GB). Neither
+  earns a swap; both were removed from the server after evaluation.
 - **Historical-selection caution.** The removed mechanical tests
   (`invented_share`, `retention`/`retention_min`) could favour models that
   copied or repeated source wording over models that accurately
