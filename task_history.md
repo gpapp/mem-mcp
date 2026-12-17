@@ -5,6 +5,33 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Local Ollama moved out of docker-compose.yml into docker-compose.ollama.yml
+
+**Why.** Production Ollama runs on the external LAN server, and the operator
+asked why the optional local Ollama service still lived in the base compose
+file; moving it to a separate compose file keeps the default stack to app
+dependencies only and makes the local fallback explicit.
+
+**What shipped.** Created `docker-compose.ollama.yml` containing the pinned
+`ollama/ollama:0.40.22` service, its GPU reservation/devices, environment and
+`ollama_data` mount, attached to the external `mem-mcp_memory-net` network.
+Removed the service and `local-ollama` profile from `docker-compose.yml`;
+default services are now `qdrant`, `neo4j`, `mem-mcp`. Updated
+`docker-compose.cpu.yml` to overlay `docker-compose.ollama.yml`; updated
+`tests.test_env_wiring` to pin the reservation in the new file and assert
+base has no Ollama/dependency; updated README quick start, AGENTS.md,
+docs/critical-config.md, docs/features.md, .env.example, and ops docs/comments
+to use the new file and commands.
+
+**The one thing to rediscover later.** Start base stack first so
+`mem-mcp_memory-net` exists, then `docker compose -f docker-compose.ollama.yml
+up -d` when local Ollama is wanted; CPU-only local uses `-f
+docker-compose.ollama.yml -f docker-compose.cpu.yml up -d` with
+`MEM_GPU_EXPECTED=0`.
+
+---
+
+
 # Larger 8B candidates tested and documented (no swap)
 
 **Why.** The operator requested bench + documentation of granite4.2:8b and

@@ -1,0 +1,129 @@
+# Local Ollama fallback.
+#
+# This service is deliberately NOT in docker-compose.yml: production points
+# at an external LAN Ollama via MEM_LLM_URL / MEM_EMBEDDER_URL in the
+# deployment .env. Start this only if you want the optional local container
+# (the base stack must be up first so the external mem-mcp_memory-net exists):
+#
+#   docker compose -f docker-compose.ollama.yml up -d
+#
+# CPU-only local fallback (Compose >= 2.24, resets the device reservation):
+#
+#   docker compose -f docker-compose.ollama.yml -f docker-compose.cpu.yml up -d
+#   # set MEM_GPU_EXPECTED=0 in .env
+services:
+
+  ollama:
+    # Pinned, like neo4j. `latest` moves between deploys and the embed/chat
+    # route surface has shifted across versions — the app now tries both
+    # /api/embeddings and /api/embed, but pinning means an unexpected Ollama
+    # upgrade is a deliberate change here rather than a side effect of
+    # `docker-compose up -d --build`. This tag is what `latest` resolved to.
+    image: ollama/ollama:0.40.22
+    container_name: ollama
+    # Local fallback only: production Ollama endpoints are supplied by the
+    # deployment .env. Start this file explicitly with
+    # `docker compose -f docker-compose.ollama.yml up -d`.
+    restart: always
+    healthcheck:
+      test: ["CMD-SHELL", "grep -q ':2CAA ' /proc/net/tcp /proc/net/tcp6 || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+    volumes:
+      - ./ollama_data:/root/.ollama
+    networks:
+      - memory-net
+    environment:
+      # Sized against the one path that is NOT windowed. The extractors all
+      # send a single window (MEM_*_WINDOW are measured in chars, ~3.6 per
+      # token), so a 30k-char diary entry costs ~2000 tokens per call no matter
+      # how long the entry is. The merge draft is the exception: it json.dumps
+      # the full text of every selected record with no cap, so its prompt is
+      # max_cluster x the record length. Measured: facts average 489 chars and
+      # top out at 3055 (~853 tokens), and max_cluster may be up to 20 --
+      # which is already over 16332. Cutting this to 8192 moved the break point
+      # from ~18 clusters to ~8, in exchange for 3 percentage points of GPU
+      # residency (80% -> 83%). Not a trade worth making; if the merge path
+      # ever needs a guarantee, cap it in code rather than shrinking this.
+      - OLLAMA_CONTEXT_LENGTH=16332
+      - OLLAMA_FLASH_ATTENTION=True
+      - OLLAMA_KV_CACHE_TYPE=q8_0
+      # A cold load of the chat model measured 9-20s, paid on the first call
+      # after any idle gap. 30m keeps it warm for a working session and still
+      # releases it overnight -- the card is 4 GB shared with ASR (1.25 GB), so
+      # holding a 3.3 GB model resident indefinitely starves the transcriber.
+      - OLLAMA_KEEP_ALIVE=5m
+      # Two knobs that exist because of a crash, not a preference. On
+      # 2026-10-27 a note rewrite (2422-token prompt) died with
+      # `ggml_vulkan: device lost on Vulkan0`, Ollama fell back to its CPU
+      # runner, that runner hit a llama.cpp assertion
+      # (`GGML_ASSERT(batch.slot_batched || batch.size() == 0)`) and the
+      # process dumped core -- so every later call failed too, including
+      # searches. The card is 4 GB and shared with ASR (1.25 GB); Ollama's
+      # defaults are what over-committed it:
+      #   MAX_LOADED_MODELS defaults to 3 x GPU count, so granite 2.34 +
+      #   nemotron 2.63 + the embedder could all be resident at once (5.2 GB).
+      #   NUM_PARALLEL defaults to auto, which multiplies the KV cache by the
+      #   number of slots -- 16332 context is already sized for the merge path.
+      # 2 keeps the embedder warm next to one chat model, which is the most
+      # this card holds; 1 if the device is lost again.
+      - OLLAMA_MAX_LOADED_MODELS=${OLLAMA_MAX_LOADED_MODELS:-2}
+      - OLLAMA_NUM_PARALLEL=${OLLAMA_NUM_PARALLEL:-1}
+      # GPU passthrough. This used to live in a second file,
+      # `docker-compose.gpu.yml`, merged in with `-f`, and it is here now on
+      # purpose. The failure that arrangement caused -- twice -- was a bare
+      # `docker compose up -d` silently recreating ollama with no reservation:
+      # every model still answers, on the CPU, at plausible-looking latency,
+      # and nothing says so. With the reservation in the base file that mistake
+      # is no longer possible on a GPU host, and a host with no NVIDIA driver
+      # fails at create time instead (`could not select device driver` /
+      # `error gathering device information ... /dev/nvidia0: no such file`),
+      # which is the safe direction for the mistake to happen in.
+      #
+      # A CPU-only host is still a supported deployment, and it is the one that
+      # carries the overlay now:
+      #   docker compose -f docker-compose.yml -f docker-compose.cpu.yml up -d
+      # Ollama's own CPU fallback happens after the container exists; compose
+      # refuses to create a container whose reservation names a device the host
+      # does not have, and it cannot omit a field conditionally, so the
+      # reservation has to be removed rather than left to fail at runtime.
+      #
+      # OLLAMA_VULKAN=1 and OLLAMA_IGPU_ENABLE=1 together make the Intel iGPU
+      # usable *alongside* CUDA, not instead of it. Verified: both devices are
+      # enumerated (CUDA0 compute=7.5 GTX 1650, Vulkan0 compute=0.0 HD 630), and
+      # OLLAMA_IGPU_ENABLE is required -- without it Ollama logs
+      # "dropping integrated GPU; to enable, set OLLAMA_IGPU_ENABLE=1" and the
+      # device is invisible.
+      #
+      # OLLAMA_LLM_LIBRARY is deliberately NOT set to vulkan. It forces the
+      # backend rather than offering a second one: measured with it, nemotron
+      # loaded on Vulkan0 and nvidia-smi reported 1 MiB used and no processes,
+      # i.e. the GTX 1650 was bypassed entirely. Leave it unset so each model
+      # lands on a device by its own fit.
+      - OLLAMA_VULKAN=1
+      - OLLAMA_IGPU_ENABLE=0
+      - NVIDIA_DRIVER_CAPABILITIES=all
+    # The reservation is what makes the card *visible*. Without it Ollama
+    # reports `100% CPU` and runs every call on the processor -- and with it,
+    # `gpu=0 library=CUDA total="3.6 GiB"` in the ollama log means the card was
+    # seen, which is a different fault from this one (see "Critical Config").
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu, utility, compute]
+    # Direct device nodes for the iGPU. The whole DRM directory rather than one
+    # render node, because render node numbering is not stable across reboots.
+    devices:
+      - "/dev/dri:/dev/dri"
+      - "/dev/nvidia0:/dev/nvidia0"
+      - "/dev/nvidiactl:/dev/nvidiactl"
+      - "/dev/nvidia-modeset:/dev/nvidia-modeset"
+
+networks:
+  memory-net:
+    external: true
+    name: mem-mcp_memory-net

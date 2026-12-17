@@ -62,7 +62,7 @@ asks the one question that has a single meaning:
 
 | observation | conclusion |
 |---|---|
-| `/dev/nvidia0` absent inside `ollama` | the reservation does not cover this container. Two causes: this host has no NVIDIA driver (a deliberate CPU-only deployment — add `-f docker-compose.cpu.yml` and set `GPU_WATCHDOG_EXPECT_GPU=0`), or the reservation did not take. `docker exec ollama ls -l /dev/nvidia*` is the manual form |
+| `/dev/nvidia0` absent inside `ollama` | the reservation does not cover this container. Two causes: this host has no NVIDIA driver (a deliberate CPU-only deployment — add `-f docker-compose.ollama.yml -f docker-compose.cpu.yml` and set `GPU_WATCHDOG_EXPECT_GPU=0`), or the reservation did not take. `docker exec ollama ls -l /dev/nvidia*` is the manual form |
 | `/dev/nvidia0` present but `/dev/nvidia-uvm` absent | CUDA initialises through `nvidia-uvm`, so `cuInit` fails with the same `unknown error` as a wedged card. Warned, not failed: the load below is the real verdict, and this note explains it. `docker exec ollama ls -l /dev/nvidia*` is the manual form of both checks |
 | a resident model prints `… GPU` | healthy |
 | a resident model prints `… CPU` | **CPU fallback** — confirmed once more after `RECHECK_SECONDS`, because a model still being placed can briefly report 0 VRAM |
@@ -81,8 +81,8 @@ is worse than not installing it: every run would report a correct deployment as
 degraded, and a watchdog that alerts on the intended state is one an operator
 learns to ignore.
 
-- Deploy with `docker compose -f docker-compose.yml -f docker-compose.cpu.yml up -d`.
-  The GPU reservation lives in the base file now, and compose cannot omit a
+- Deploy local Ollama with `docker compose -f docker-compose.ollama.yml -f docker-compose.cpu.yml up -d`.
+  The GPU reservation lives in `docker-compose.ollama.yml` now, and compose cannot omit a
   field conditionally, so a host with no NVIDIA driver has to remove it —
   otherwise the container is never created (`could not select device driver`,
   or `error gathering device information ... /dev/nvidia0`). Ollama's own CPU

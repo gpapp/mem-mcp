@@ -437,17 +437,19 @@ def _declares_gpu_reservation(document):
 class ComposeGpuDeploymentTests(unittest.TestCase):
     """One GPU statement, in the base file, and a CPU host that removes it.
 
-    The reservation used to be a second file merged with `-f`, and the failure
-    that arrangement caused -- twice -- was a bare `docker compose up -d`
-    silently recreating ollama without it: every model still answered, on the
-    CPU, at a plausible-looking latency. Moving it into the base file inverts
-    that, because a host with no NVIDIA driver now refuses to create the
-    container instead of starting it quietly on the processor.
+    Local Ollama lives in its own optional compose file. The reservation used
+    to be a second file merged with `-f`, and the failure that arrangement
+    caused -- twice -- was a bare `docker compose up -d` silently recreating
+    ollama without it: every model still answered, on the CPU, at a
+    plausible-looking latency. Keeping the reservation in the single optional
+    Ollama compose file means the base stack carries no Ollama at all, and a
+    GPU host starting that file refuses to create the container instead of
+    starting it quietly on the processor.
 
     Three properties, none of which can be asked of docker here (there is no
     daemon on this box) and each of which regresses silently:
 
-      * the reservation is present in the base file at all;
+      * the reservation is present in docker-compose.ollama.yml at all;
       * no other compose file declares one, because a second GPU statement is
         exactly the drift the old arrangement invited;
       * the CPU overlay *resets* both keys rather than restating them, because
@@ -457,8 +459,8 @@ class ComposeGpuDeploymentTests(unittest.TestCase):
         key that is present without it passes a naive check and does nothing.
     """
 
-    def test_the_gpu_reservation_is_in_the_base_file(self):
-        ollama = _load_compose("docker-compose.yml")["services"]["ollama"]
+    def test_the_gpu_reservation_is_in_the_ollama_compose_file(self):
+        ollama = _load_compose("docker-compose.ollama.yml")["services"]["ollama"]
         devices = ollama["deploy"]["resources"]["reservations"]["devices"]
         self.assertTrue(devices, msg="the ollama service requests no device")
         self.assertEqual(devices[0]["driver"], "nvidia",
@@ -478,8 +480,9 @@ class ComposeGpuDeploymentTests(unittest.TestCase):
         declaring = [name for name in _compose_files()
                      if _declares_gpu_reservation(_load_compose(name))]
         self.assertEqual(
-            declaring, ["docker-compose.yml"],
-            msg="the GPU reservation must be stated once. A second declaration is "
+            declaring, ["docker-compose.ollama.yml"],
+            msg="the GPU reservation must be stated once, in the optional "
+                "docker-compose.ollama.yml. A second declaration is "
                 "the drift the old two-file split invited: the copies disagree, and "
                 "the one that is not used is the one somebody reads.",
         )
@@ -498,19 +501,23 @@ class ComposeGpuDeploymentTests(unittest.TestCase):
                 )
 
 
-class ComposeLocalOllamaProfileTests(unittest.TestCase):
-    """The in-compose Ollama is a fallback, not part of the default stack."""
+class ComposeLocalOllamaSplitTests(unittest.TestCase):
+    """Local Ollama lives in its own compose file, not the default stack."""
 
-    def test_local_ollama_is_disabled_by_default_and_not_a_dependency(self):
+    def test_local_ollama_is_not_in_the_base_stack_and_not_a_dependency(self):
         services = _load_compose("docker-compose.yml")["services"]
-        self.assertEqual(
-            services["ollama"].get("profiles"), ["local-ollama"],
-            msg="the local ollama service must stay behind the local-ollama "
-                "profile so a default compose up does not start it")
+        self.assertNotIn(
+            "ollama", services,
+            msg="the local ollama fallback must not be in the base compose file; "
+                "start it from docker-compose.ollama.yml when needed")
         self.assertNotIn(
             "ollama", services["mem-mcp"].get("depends_on") or {},
-            msg="mem-mcp must not depend on the profile-disabled local ollama; "
-                "that dependency would pull it back into a default startup")
+            msg="mem-mcp must not depend on the optional local ollama; that "
+                "would pull it back into a default startup")
+        ollama_services = _load_compose("docker-compose.ollama.yml")["services"]
+        self.assertIn(
+            "ollama", ollama_services,
+            msg="docker-compose.ollama.yml must define the optional ollama service")
 
 
 if __name__ == "__main__":

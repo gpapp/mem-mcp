@@ -1148,7 +1148,7 @@ per caught name so "which one runs first" has one answer.
 - The char/token ratio **drifts**: 3.21 at 6.7k chars, 3.31 at 43.5k. A ratio that is safe on a
   small prompt is not safe on a large one, so `MERGE_PROMPT_CHARS_PER_TOKEN` is 3.0 — rounded
   down, because the guard must over-estimate tokens, not under-estimate them.
-- `MERGE_CONTEXT_TOKENS` must track `OLLAMA_CONTEXT_LENGTH` in `docker-compose.yml`. They are
+- `MERGE_CONTEXT_TOKENS` must track `OLLAMA_CONTEXT_LENGTH` in `docker-compose.ollama.yml`. They are
   separate knobs because one is read by Ollama and the other by the app, and a silent divergence
   means the guard protects a context window that is not the real one.
 - `MERGE_MAX_CLUSTER` reaches the template via `ctx["MERGE_MAX_CLUSTER"]` in `get_gui`, so the

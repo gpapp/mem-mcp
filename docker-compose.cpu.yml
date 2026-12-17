@@ -1,6 +1,6 @@
 # CPU-only deployment overlay.
 #
-# The base file requests the NVIDIA device and binds the DRM/nvidia nodes,
+# The local-Ollama compose file (docker-compose.ollama.yml) requests the NVIDIA device and binds the DRM/nvidia nodes,
 # which is right for a host with a GPU and is a hard failure on one without:
 # compose refuses to create the container ("could not select device driver ""
 # with capabilities: [[gpu]]", or "error gathering device information while
@@ -14,15 +14,15 @@
 # and cannot lose the card by forgetting a flag, which is the mistake that
 # actually happened (2026-09-29 and 2026-10-27, both silent).
 #
-#   docker compose -f docker-compose.yml -f docker-compose.cpu.yml up -d
+#   docker compose -f docker-compose.ollama.yml -f docker-compose.cpu.yml up -d
 #
 # Also set MEM_GPU_EXPECTED=0 in `.env`: the status strip otherwise warns about
 # a resident model with no VRAM, which on this host is the correct and expected
 # state. Leave OLLAMA_VULKAN / OLLAMA_IGPU_ENABLE alone -- they are inert with
 # no device nodes to bind, and overriding them here would be a second copy of
-# the base file to keep in step.
+# docker-compose.ollama.yml to keep in step.
 #
-# `!reset` (Compose >= 2.24) discards the value inherited from the base file;
+# `!reset` (Compose >= 2.24) discards the value inherited from docker-compose.ollama.yml;
 # without it the merge would keep the reservation, because compose appends and
 # overrides rather than removes.
 services:

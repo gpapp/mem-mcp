@@ -272,10 +272,10 @@ identity itself as `X-Vault-User` after stripping any inbound copy.
 ## Quick Start (Docker)
 
 1. **Configure secrets**: `cp .env.example .env` and set `MEM_NEO4J_PASSWORD`.
-2. **Launch (GPU host — the default)**: `docker compose up -d`. The base file requests the NVIDIA device, so this needs an NVIDIA driver and the NVIDIA Container Toolkit.
-3. **Launch (CPU-only host)**: `docker compose -f docker-compose.yml -f docker-compose.cpu.yml up -d`, and set `MEM_GPU_EXPECTED=0` in `.env` so the status strip does not warn about the expected state. Ollama does fall back to the CPU by itself, but only once its container exists — compose refuses to create one whose device reservation names a device the host does not have — so on a machine with no NVIDIA driver the reservation is removed rather than left to fail at runtime. That overlay needs Compose ≥ 2.24 (`!reset`) and costs roughly tens of times the latency of the GPU path.
-4. **Verify Ollama actually got the card** (GPU hosts): `docker exec ollama ls /dev/nvidia0` must succeed and `docker exec ollama ollama ps` must say `100% GPU`. `100% CPU` on a GPU host means the model loaded with no GPU layers; see "Critical Config" in `AGENTS.md`, because that has two causes and only one of them is a deploy mistake.
-5. **Initialize Embedder**: `docker exec ollama ollama pull nomic-embed-text`
+2. **Launch the base stack**: `docker compose up -d` starts Qdrant, Neo4j and `mem-mcp`. Ollama is not in the base file — production points `MEM_LLM_URL`/`MEM_EMBEDDER_URL` at an external server.
+3. **Optional local Ollama fallback** (skip when using an external Ollama): start the base stack first (it creates `mem-mcp_memory-net`), then run `docker compose -f docker-compose.ollama.yml up -d`. On a CPU-only host use `docker compose -f docker-compose.ollama.yml -f docker-compose.cpu.yml up -d` and set `MEM_GPU_EXPECTED=0` in `.env`; that overlay needs Compose ≥ 2.24 (`!reset`) and costs roughly tens of times the latency of the GPU path.
+4. **Verify local Ollama actually got the card** (GPU hosts using the local container): `docker exec ollama ls /dev/nvidia0` must succeed and `docker exec ollama ollama ps` must say `100% GPU`. `100% CPU` on a GPU host means the model loaded with no GPU layers; see "Critical Config" in `AGENTS.md`, because that has two causes and only one of them is a deploy mistake.
+5. **Initialize the embedder**: `docker exec ollama ollama pull nomic-embed-text` for a local container, or pull `nomic-embed-text` on the external Ollama server.
 6. **Initialize the chat models**: the four roles are split across two models, and
    the split is deliberate — see the model table below.
    ```bash

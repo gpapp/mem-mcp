@@ -215,14 +215,14 @@ fi
 # The documented recurring failure, and a different remedy from a wedged card:
 # the reservation used to live in a SEPARATE compose file, so a bare
 # `docker compose up -d` recreated ollama with no device and it looked identical
-# from the API (models answer, on the CPU). It is in docker-compose.yml now, so
+# from the API (models answer, on the CPU). It is in docker-compose.ollama.yml now, so
 # this message has two plausible causes, and the second one is not a fault:
 # either the host has no NVIDIA driver (a deliberate CPU-only deployment --
-# deploy with `-f docker-compose.cpu.yml` and set GPU_WATCHDOG_EXPECT_GPU=0), or
+# deploy with `-f docker-compose.ollama.yml -f docker-compose.cpu.yml` and set GPU_WATCHDOG_EXPECT_GPU=0), or
 # the reservation did not take.
 if ! docker exec "$OLLAMA_CONTAINER" test -e /dev/nvidia0 2>/dev/null; then
     increment_strikes
-    remedy "no /dev/nvidia0 in $OLLAMA_CONTAINER -- either this host has no NVIDIA driver (CPU-only deployment: add -f docker-compose.cpu.yml and set GPU_WATCHDOG_EXPECT_GPU=0) or the device reservation did not take" \
+    remedy "no /dev/nvidia0 in $OLLAMA_CONTAINER -- either this host has no NVIDIA driver (CPU-only deployment: add -f docker-compose.ollama.yml -f docker-compose.cpu.yml and set GPU_WATCHDOG_EXPECT_GPU=0) or the device reservation did not take" \
         "$(read_count "$strikes_file")"
     exit 1
 fi
