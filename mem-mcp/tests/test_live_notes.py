@@ -2181,9 +2181,12 @@ class LiveGateRaceTests(unittest.TestCase):
                 self.assertIn("status === 409", body)
 
     def test_the_gate_is_read_from_the_server_not_assumed(self):
-        body = self._js("templates/dashboard.html", "settleLiveGate")
-        self.assertIn("data.recording === false", body,
+        state = self._js("templates/dashboard.html", "onLiveGateState")
+        self.assertIn("data.recording !== false", state,
                       msg="only the server knows when its writer and ASR tail are done")
+        settle = self._js("templates/dashboard.html", "settleLiveGate")
+        self.assertNotIn("/status", settle,
+                         msg="gate state arrives as an SSE message")
         stopped = self._js("templates/dashboard.html", "onLiveCaptureStopped")
         self.assertIn("liveGatePending = true", stopped)
         self.assertIn("awaitLiveGate(id)", stopped)
@@ -2691,12 +2694,9 @@ class LiveJobEventTests(unittest.TestCase):
 
 
 class LivePanelPushTests(unittest.TestCase):
-    """The Live panel reads the push, and polls only when the stream is down.
+    """The Live panel reads status from pushes only; no /status polling."""
 
-    `/api/events` is the app's write bus and the dashboard already subscribes to
-    it. The Live panel was the one place that polled a *running job*, which is
-    also why a note commit was invisible to every other tab.
-    """
+
 
     @classmethod
     def setUpClass(cls):
@@ -2751,20 +2751,19 @@ class LivePanelPushTests(unittest.TestCase):
                       + proc.stderr.strip()[:400])
         return json.loads(proc.stdout)
 
-    def test_the_panel_subscribes_to_both_live_events(self):
+    def test_the_panel_subscribes_to_live_events(self):
         body = self._body("initSSE")
         self.assertIn("'live_note_job'", body,
                       msg="without it a job that finished is only visible to a "
                           "poll that no longer runs")
         self.assertIn("'live_gate_released'", body)
+        self.assertIn("'live_gate_state'", body)
 
-    def test_the_poll_is_a_fallback_and_asks_the_stream_first(self):
-        body = self._body("scheduleLivePoll")
-        self.assertIn("sseOpen()", body,
-                      msg="a poll running while the push is alive is the request "
-                          "loop this change exists to remove")
-        self.assertLess(body.index("sseOpen()"), body.index("setTimeout("),
-                        msg="the stream check must be before the timer is armed")
+    def test_there_is_no_status_polling(self):
+        import re
+        self.assertIsNone(
+            re.search(r"live/transcriptions/[^\n]{0,160}/status", self.source),
+            msg="live status must arrive as SSE messages, not /status polling")
 
     def test_a_release_that_arrived_before_the_waiter_settles_it_at_once(self):
         # The server publishes `live_gate_released` when the gate opens, and
@@ -2784,11 +2783,10 @@ class LivePanelPushTests(unittest.TestCase):
         self.assertLess(elapsed, 1000,
                         msg="waiting means it fell through to the timeout")
 
-    def test_an_open_stream_is_never_bypassed_by_a_status_poll(self):
+    def test_settle_live_gate_never_calls_the_status_endpoint(self):
         out = self._run([("gate", """
 (async () => {
   liveGateReleased = null;
-  sseSource = { readyState: 1 };
   let calls = 0;
   const original = api.get;
   api.get = (url) => {
@@ -2797,15 +2795,13 @@ class LivePanelPushTests(unittest.TestCase):
   };
   const free = await settleLiveGate('t-open');
   api.get = original;
-  sseSource = null;
   return [free, calls];
 })()
 """)])
         free, calls = out["gate"]
         self.assertFalse(free)
         self.assertEqual(calls, 0,
-                         msg="a live stream answers this; /status is the "
-                             "dead-stream fallback and nothing else")
+                         msg="gate state arrives by SSE; never poll /status")
 
     def test_a_new_gate_cycle_forgets_the_previous_release(self):
         for name in ("pauseLiveRecording", "stopLiveRecording",
@@ -2822,8 +2818,7 @@ class LivePanelPushTests(unittest.TestCase):
         body = self._body("settleLiveGate")
         self.assertLess(body.index("liveGateReleased"), body.index("waitForLiveGate("),
                         msg="checking after the wait would still time out")
-        self.assertLess(body.index("sseOpen()"), body.index("live/transcriptions/"),
-                        msg="the poll must be behind the stream check")
+        self.assertNotIn("/status", body)
 
     def test_stop_settles_a_capture_that_never_became_active(self):
         # Reported as "recording seems to be on, but stop is not working".
@@ -2875,9 +2870,11 @@ class LivePanelPushTests(unittest.TestCase):
 
     def test_the_gate_wait_is_settled_by_the_push(self):
         body = self._body("settleLiveGate")
-        self.assertLess(body.index("waitForLiveGate("),
-                        body.index("data.recording === false"),
-                        msg="the poll is the fallback; the push settles it")
+        self.assertIn("waitForLiveGate(", body)
+        self.assertNotIn("/status", body)
+        state = self._body("onLiveGateState")
+        self.assertIn("data.recording !== false", state)
+        self.assertIn("liveGatePending = false", state)
 
     def test_a_gate_event_clears_the_flag_and_wakes_the_waiters(self):
         expr = ("(async () => {\n"
@@ -2897,6 +2894,31 @@ class LivePanelPushTests(unittest.TestCase):
                          msg="a click queued behind the gate waits on the waiter "
                              "list; not waking it holds the toolbar for 1.5 s and "
                              "then starts a poll that has nothing to ask")
+
+    def test_a_gate_state_message_clears_pending_and_wakes_waiters(self):
+        expr = ("(async () => {\n"
+                "  liveGatePending = true;\n"
+                "  liveDetail = null;\n"
+                "  activeLiveTranscriptionId = 't1';\n"
+                "  const waiting = waitForLiveGate(5000);\n"
+                "  onLiveGateState({ recording: false });\n"
+                "  const woken = await waiting;\n"
+                "  return { pending: liveGatePending, woken: woken };\n"
+                "})()")
+        result = self._run([("state", expr)])["state"]
+        self.assertNotIsInstance(result, str, msg=result)
+        self.assertFalse(result["pending"])
+        self.assertTrue(result["woken"])
+
+    def test_sse_connect_sends_initial_gate_state(self):
+        from pathlib import Path
+        source = (Path(__file__).resolve().parent.parent.parent /
+                  "mem-mcp/src/mem_mcp/api/gui.py").read_text()
+        # The SSE route yields the current gate state before its wait loop.
+        idx = source.index("async def event_generator", source.index('async def event_generator', source.index("/api/events")))
+        body = source[idx:idx+800]
+        self.assertIn("live_gate_state", body)
+        self.assertIn("LIVE_GATE.is_recording(user_id)", body)
 
     def test_an_event_for_another_transcription_is_ignored(self):
         expr = ("(async () => {\n"

@@ -5,6 +5,20 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Live panel status moved fully off /status polling to SSE push
+
+**Why.** The access log showed repeated `GET /api/live/transcriptions/{id}/status`
+requests; live job/gate state should arrive as async SSE messages instead.
+
+**What shipped.** `api/events` now sends an initial `live_gate_state` event on
+connect; dashboard handles it, subscribes to it, removed all `/status` GET
+polling (`scheduleLivePoll` no longer arms a timer; `settleLiveGate` relies on
+push/waiter only), and reconnects resync active job state via the normal detail
+read. Updated tests and `docs/live-notes.md`.
+
+---
+
+
 # Live notes background summarisation startup option
 
 **Why.** With enough GPU headroom, live notes no longer need to unload models

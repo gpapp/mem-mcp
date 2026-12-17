@@ -1934,8 +1934,7 @@
   let liveLoadedTranscriptionId = null;
   let livePollTimer = null;
   let livePollToken = 0;
-  // The `/api/events` stream, kept so `scheduleLivePoll` can tell whether the
-  // push path is alive. Polling is the fallback, never the first choice.
+  // The `/api/events` stream; live status arrives only as SSE messages.
   let sseSource = null;
   let liveRecording = false;
   let livePaused = false;
@@ -1957,8 +1956,8 @@
   // The last `live_gate_released` seen, cleared when a pause, stop or start is
   // asked for. The server ends the gate and publishes the release **before**
   // the browser's own `stopped`/`paused` handler runs, so the event arrived
-  // while no waiter existed: without remembering it, every stop fell through
-  // to a `/status` poll of a value the push had already delivered.
+  // while no waiter existed: without remembering it, a stop would wait for a
+  // push that had already been delivered.
   let liveGateReleased = null;
   let liveEditingSegmentId = null;
   let liveOffset = 0;
@@ -2599,11 +2598,16 @@
       catch (err) { console.warn('[SSE] bad live_note_job payload', err); }
     });
 
-    // The audio gate is a property of an open socket, not a row, so this is
-    // the only push that can say the summarise buttons may work again.
+    // The audio gate is a property of an open socket, not a row, so these
+    // pushes say whether the summarise buttons may work again. `live_gate_state`
+    // is sent once on connect so a reconnect never needs a `/status` poll.
     eventSource.addEventListener('live_gate_released', (e) => {
       try { onLiveGateReleased(JSON.parse(e.data)); }
       catch (err) { console.warn('[SSE] bad live_gate_released payload', err); }
+    });
+    eventSource.addEventListener('live_gate_state', (e) => {
+      try { onLiveGateState(JSON.parse(e.data)); }
+      catch (err) { console.warn('[SSE] bad live_gate_state payload', err); }
     });
 
     eventSource.addEventListener('memory_changed', async (e) => {
@@ -2722,17 +2726,15 @@
       } catch(_) { loadDiary(); }
     });
 
-    eventSource.onerror = (err) => {
+    eventSource.onerror = () => {
       console.warn("[SSE] Connection lost. EventSource will automatically reconnect.");
-      // The push path is what drives a running note job now, so a stream that
-      // dropped must hand the panel back to the poll -- otherwise the job's
-      // terminal event never arrives and the toolbar sits disabled forever.
-      // `readyState` is CONNECTING here, so `sseOpen()` is false and the timer
-      // arms; `onopen` below disarms it again.
-      if (liveJobActive(liveJob)) scheduleLivePoll();
     };
     eventSource.onopen = () => {
-      if (liveJobActive(liveJob)) scheduleLivePoll();
+      // A reconnect can miss the terminal `live_note_job` event. Resync the
+      // active panel with one detail read instead of polling `/status`.
+      if (activeLiveTranscriptionId && liveJobActive(liveJob)) {
+        openLiveTranscription(activeLiveTranscriptionId, {force: true, silent: true});
+      }
     };
 
     eventSource.addEventListener('reclassify_done', async (e) => {
@@ -3898,9 +3900,8 @@
   // sessions.db and is replayed by the WebSocket proxy. Start is disabled
   // until Setup reports a saved key, and the empty state says where to add it.
   //
-  // Polling is deliberately not a heartbeat: /status is requested once after
-  // a job is started and then only while its status is non-terminal, so an
-  // idle tab makes no requests.
+  // Live job and gate state arrive as SSE messages; there is no /status poll.
+  // An idle tab makes no requests.
 
   const LIVE_JOB_ACTIVE = ['queued', 'running', 'starting'];
 
@@ -4208,9 +4209,7 @@
     // and `renderLiveControls(null)` reads the record to label the state.
     if (liveDetail && liveDetail.transcription) renderLiveControls(liveDetail.transcription);
     if (liveJobActive(liveJob)) {
-      // Nothing to fetch while it runs; keep the fallback armed only if the
-      // stream is down, so a dropped SSE cannot freeze the panel.
-      scheduleLivePoll();
+      // The next push drives the panel; there is no HTTP status poll.
       return;
     }
     stopLivePoll();
@@ -4236,40 +4235,22 @@
     if (liveDetail && liveDetail.transcription) renderLiveControls(liveDetail.transcription);
   }
 
+  function onLiveGateState(data) {
+    if (!data || data.recording !== false || !liveGatePending) return;
+    liveGatePending = false;
+    if (activeLiveTranscriptionId) {
+      liveGateReleased = { id: activeLiveTranscriptionId, at: Date.now() };
+    }
+    const waiters = liveGateWaiters;
+    liveGateWaiters = [];
+    waiters.forEach(resolve => { try { resolve(true); } catch (e) {} });
+    if (liveDetail && liveDetail.transcription) renderLiveControls(liveDetail.transcription);
+  }
+
   function scheduleLivePoll() {
-    if (!liveJobActive(liveJob) || !activeLiveTranscriptionId) {
-      stopLivePoll();
-      return;
-    }
-    // The event bus is the transport; this timer only exists for a proxy that
-    // keeps dropping `/api/events`, the same rule the status widget follows.
-    if (sseOpen()) {
-      stopLivePoll();
-      return;
-    }
-    if (livePollTimer) return;
-    const token = ++livePollToken;
-    livePollTimer = setTimeout(async () => {
-      livePollTimer = null;
-      if (token !== livePollToken || !activeLiveTranscriptionId) return;
-      const id = activeLiveTranscriptionId;
-      try {
-        const data = await api.get('live/transcriptions/' + encodeURIComponent(id) + '/status');
-        if (token !== livePollToken || id !== activeLiveTranscriptionId) return;
-        liveJob = data.job || liveJob;
-        if (liveDetail && data.transcription) liveDetail.transcription = data.transcription;
-        renderLiveControls(liveDetail && liveDetail.transcription);
-        renderLiveJob();
-        if (liveJobActive(liveJob)) {
-          scheduleLivePoll();
-        } else {
-          stopLivePoll();
-          await openLiveTranscription(id, {force: true, silent: true});
-        }
-      } catch (e) {
-        stopLivePoll();
-      }
-    }, 1500);
+    // Live status is delivered as SSE messages (`live_note_job`,
+    // `live_gate_released`, `live_gate_state`), never by polling `/status`.
+    stopLivePoll();
   }
 
   async function createLiveTranscription() {
@@ -4393,9 +4374,9 @@
   // the local flags are a guess, and acting on the guess is what made a pause
   // answer 409 on its own summarise.
   //
-  // A push settles it: `live_gate_released` arrives the moment the gate opens.
-  // The poll below is the fallback for a dropped stream, and it is the only
-  // reason `/status` is still read from the client at all.
+  // A push settles it: `live_gate_released` arrives the moment the gate opens,
+  // and `live_gate_state` on SSE connect covers a reconnect. There is no
+  // `/status` poll.
   async function settleLiveGate(id, attempts) {
     // The push settles this, and it usually arrived before this was called.
     // `liveGateReleased` is the event we kept for exactly that ordering.
@@ -4403,25 +4384,7 @@
       liveGateReleased = null;
       return true;
     }
-    if (await waitForLiveGate(1500)) return true;
-    if (sseOpen()) {
-      // Asking `/status` here would poll a value the push carries. A gate that
-      // is genuinely still shut answers 409 on the next click, which re-arms
-      // this wait -- so giving up is safer than polling behind a live stream.
-      return false;
-    }
-    const tries = attempts || 12;
-    for (let i = 0; i < tries; i++) {
-      try {
-        const data = await api.get('live/transcriptions/' + encodeURIComponent(id) + '/status');
-        if (data && data.recording === false) return true;
-      } catch (e) {
-        // A failed probe is not a reason to stay disabled for ever; the next
-        // attempt is 700ms away.
-      }
-      await new Promise(resolve => setTimeout(resolve, 700));
-    }
-    return false;
+    return await waitForLiveGate(1500);
   }
 
   function waitForLiveGate(timeoutMs) {

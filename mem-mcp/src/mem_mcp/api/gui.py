@@ -4389,6 +4389,13 @@ async def sse_events(request: Request):
 
     async def event_generator():
         try:
+            # Initial async state: a tab that reconnects after missing a
+            # `live_gate_released` event learns the current gate state without
+            # polling `/api/live/transcriptions/{id}/status`.
+            yield {
+                "event": "live_gate_state",
+                "data": json.dumps({"recording": mem.LIVE_GATE.is_recording(user_id)}),
+            }
             while True:
                 if await request.is_disconnected():
                     break

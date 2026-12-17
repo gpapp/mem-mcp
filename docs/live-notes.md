@@ -204,8 +204,9 @@ The browser's `liveRecording` / `livePaused` are a guess made a second early;
 `liveGatePending` is the server's answer, and only the server can give it:
 
 - it is set when a pause is requested and when a stop arrives, and cleared by
-  the `paused` ack (sent after `end_recording`) or by `settleLiveGate()`, which
-  polls `GET /api/live/transcriptions/{id}/status` for `recording === false`;
+  the `paused` ack (sent after `end_recording`), by the `live_gate_released`
+  SSE push, or by the initial `live_gate_state` SSE message sent when
+  `/api/events` connects; there is no `/status` polling;
 - `renderLiveControls` disables Update / Rebuild / Delete on it and the state
   line says "Finishing the last seconds…", so the click that produced the 409 is
   not offered in the first place;
@@ -400,55 +401,47 @@ equal to the first, a retry temperature of 0.0, `pass` instead of `raise` for
 `LiveNoteTooLong`, and dropping the retry from the parse branch.
 
 
-### The panel is pushed to; the poll is a fallback
+### The panel is pushed to; there is no status polling
 
-The Live panel was the one place in the app that polled a *running job* — a
-`GET /status` every 1.5 s until it finished. The reason was structural, not a
-preference: **`publish_db_event` was only ever called from `gui.py` route
-handlers**, so a note job, which runs in `live_manager` below the HTTP layer,
-published nothing. Nothing was listening on the bus for it, and a note the job
-committed was invisible to Memories and Diary as well — the panel looked right
-only because it refetched when the poll went quiet.
+The Live panel originally polled `/api/live/transcriptions/{id}/status` every
+1.5 s while a job ran, and fell back to polling from `settleLiveGate` when the
+push path was down. Both request loops are gone: the panel now reads all live
+status as async SSE messages on `/api/events`.
 
-Three publishes fixed it, and each is at the layer that knows the fact:
+What is published, and by the layer that knows the fact:
 
 - **`live_note_job`** from `_announce()`, called at the end of `_set_job` and
   once in `start_note_job` before the task starts. It carries `_job_public()`, so
-  the browser gets the same snapshot the endpoint returns.
+  the browser gets the same snapshot the old status endpoint returned.
   `_announce` is fire-and-forget on purpose: `publish_db_event` awaits a put per
   subscriber, and a browser that stopped reading must not hold the coroutine
-  that owns the commit. It returns silently when there is no running loop, which
-  is what keeps `_set_job` callable from tools and tests.
+  that owns the commit. It returns silently when there is no running loop.
 - **`memory_changed`** from `_commit_note_window`, after the write and after the
-  consumption markers, with `action: add|update` decided by whether the note was
-  created. This is the piece that was actually missing: a note is an ordinary
-  fact, and every other fact write announces itself.
+  consumption markers (`action: add|update`). A note is an ordinary fact, so
+  every other fact consumer must hear about it too.
 - **`live_gate_released`** from `_announce_gate_release()` in `gui.py`, after
-  every `LIVE_GATE.end_recording`. The gate is a property of an open socket, not
-  a row, so nothing else could publish it — and without it the only way to learn
-  the release was the 700 ms `settleLiveGate` poll.
+  every `LIVE_GATE.end_recording`.
+- **`live_gate_state`** once at the start of `/api/events`, carrying
+  `{"recording": LIVE_GATE.is_recording(user_id)}`. A reconnecting tab that
+  missed a `live_gate_released` event learns the current gate state without
+  asking the server over HTTP.
 
-Client side: `initSSE` registers both listeners; `scheduleLivePoll` returns
-early when `sseOpen()` — a live stream means no timer at all — and the
-`onerror` handler re-arms it, because a dropped stream would otherwise leave the
-toolbar disabled for a job whose terminal event never arrives. `onopen` disarms
-it again.
+Client side: `initSSE` registers `live_note_job`, `live_gate_released`,
+`live_gate_state` and `memory_changed`. `scheduleLivePoll` just clears the old
+timer and never calls `/status`; `settleLiveGate` resolves from
+`liveGateReleased`, the waiter woken by a push, or times out cleanly when the
+stream is down (a later 409 re-arms it). On SSE `onopen`, if the active panel
+still has a job marked running, the client refreshes the transcription detail
+once (the normal detail read, not `/status`) so a terminal event missed during
+disconnect is recovered. `onerror` only leaves EventSource to reconnect; it
+does not start a poll.
 
 **The gate release is remembered, because the push arrives before the waiter
 exists.** The server ends the gate and publishes `live_gate_released` the moment
 the socket closes, while the browser's own `stopped` handler only asks 1.8 s
-later (`onLiveCaptureStopped` waits for the server's segment writer). So the
-event was delivered to **nobody** on every stop: `onLiveGateReleased` cleared
-`liveGatePending` and woke an empty resolver list, and `settleLiveGate` then
-timed out and polled `/status` up to twelve times — the request loop the user
-saw in the container log. `liveGateReleased` now keeps `{id, at}`, so a waiter
-that arrives afterwards settles at once, and it is cleared when a pause, stop or
-start is asked for, because a remembered release belongs to the previous gate
-cycle. `settleLiveGate` also returns without polling when `sseOpen()` — a live
-stream answers this, and a gate that is genuinely still shut answers 409 on the
-next click, which re-arms the wait. So with a healthy stream the panel makes
-**no `/status` request at all**; the poll survives only for a stream that is
-actually down.
+later (`onLiveCaptureStopped` waits for the server's segment writer).
+`liveGateReleased` keeps `{id, at}`, so a waiter that arrives afterwards settles
+at once, and it is cleared when a pause, stop or start is asked for.
 
 `onLiveJobEvent` and `onLiveGateReleased` guard their `renderLiveControls` call
 on an open transcription: an event can arrive before a pane is showing one, and
@@ -685,9 +678,10 @@ model will not call.
   the confirmation says. `mode:"unconsumed"` is the pause behaviour.
 - Deleting a summarised segment is allowed. The note keeps its text snapshot;
   deletion only changes what a future rebuild sees.
-- The Live tab polls `/api/live/transcriptions/{id}/status` once when a job
-  starts and then only while the status is non-terminal. An idle tab makes no
-  requests.
+- The Live tab receives job/gate status as SSE messages (`live_note_job`,
+  `live_gate_released`, `live_gate_state`) and refreshes the detail once when a
+  job reaches a terminal state or the SSE stream reconnects. It never polls
+  `/api/live/transcriptions/{id}/status`.
 
 ### Stale statuses repair themselves, and the boot resets the rest
 
@@ -822,7 +816,7 @@ Two consequences worth keeping:
 - `live_manager.py` owns transcription/segment CRUD, consumption markers, note
   links, candidates and the job runner.
 - `gui.py` owns the WebSocket proxy, worklet route and REST surface.
-- `templates/dashboard.html` owns `LiveCapture`, the tab, panes and polling;
+- `templates/dashboard.html` owns `LiveCapture`, the tab, panes and SSE-driven status;
   `templates/live-worklet.js` is vendored unchanged from asr-mcp and served by
   an authenticated route, not a `StaticFiles` mount.
 - `test_live_notes.LiveCaptureAudioOrderTests` drives the dashboard's own
