@@ -65,12 +65,11 @@ documented and forwarded), and `LivePanelPushTests` (note-update replacement,
 other-transcription ignore, no status polling).
 
 `test_docs_trees.py::DocTreeDriftTests` guards the lists nothing else guards:
-the module trees in `README.md` and `CLAUDE.md` and the suite count both
-documents claim. Every list in this repo that is maintained by hand drifts —
-a new module landed in neither tree, and both documents said 28 suites
-against 30 on disk — so the guard derives both sets from the directory
-(`mem-mcp/*.py`, `mem-mcp/test_*.py`) rather than carrying a third
-hand-written list to keep in sync with the other two, which would drift in
-exactly the same way.
+the module tree in `README.md` and the suite count the README claims. Every
+list in this repo that is maintained by hand drifts — a new module landed
+without being added to the tree, and the README claimed 28 suites against 30
+on disk — so the guard derives both sets from the directory
+(`mem-mcp/*.py`, `mem-mcp/test_*.py`) rather than carrying a hand-written
+list to keep in sync, which would drift in exactly the same way.
 
 ```bash

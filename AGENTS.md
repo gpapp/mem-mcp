@@ -6,7 +6,7 @@
 
 ## Dev Commands
 
-```powershell
+```bash
 # Setup
 cp .env.example .env
 # Edit .env: set MEM_NEO4J_PASSWORD and NEO_PASS, and the MEM_LLM_URL /
@@ -21,8 +21,8 @@ docker compose up -d
 # (nomic-embed-text, granite3.3:2b, and the judgement/live models).
 
 # Local dev (infra must be running)
-.\.venv\Scripts\Activate.ps1
-python mem-mcp\server.py
+source .venv/bin/activate
+python mem-mcp/server.py
 ```
 
 ## Code Quality
@@ -42,18 +42,15 @@ cd mem-mcp
 python3 -m unittest -v tests.test_matching_regressions tests.test_embedding_reliability tests.test_chunking tests.test_cypher_safety tests.test_backup_compression tests.test_people_extraction tests.test_graph_scope tests.test_mobile_layout tests.test_llm_reliability tests.test_env_wiring tests.test_status_monitor tests.test_sessions tests.test_auth_guard tests.test_google_auth tests.test_registration tests.test_vault_migration tests.test_sharing tests.test_share_endpoints tests.test_sharing_readpaths tests.test_live_notes tests.test_skill_catalogue tests.test_action_items tests.test_briefing tests.test_roster tests.test_model_bench tests.test_decision_log tests.test_timeline tests.test_deliverables tests.test_asr_corrections tests.test_docs_trees
 ```
 
-This was a Windows path (`C:/tools/miniconda3/python.exe`) with PowerShell `Push-Location`/`Pop-Location`, and it does not exist on the Linux host these files are edited from — every suite "failed" on an interpreter that is not there. Any `python`/`python3` on `PATH` runs all of them; none of them import a DB driver.
+Run `git -c core.whitespace=cr-at-eol diff --check` after documentation or code edits (the `cr-at-eol` avoids false positives on the CRLF files). The suites use pure helpers and fake callbacks so they do not require Neo4j, Qdrant, or Ollama, and none imports a DB driver.
 
-Run `git -c core.whitespace=cr-at-eol diff --check` after documentation or code edits (the `cr-at-eol` avoids false positives on the CRLF files). The suites use pure helpers and fake callbacks so they do not require Neo4j, Qdrant, or Ollama.
-
-
-**A test of a helper is not a test of its call site.** `OllamaModelMatchTests` covers `_ollama_model_matches` directly, and re-injecting the old `if model in installed` into `ensure_ollama_models` left all of them green — the download bug lived in the caller. Whenever a bug is a wrong call rather than a wrong function, pin the call. See [`docs/focused-tests.md`](docs/focused-tests.md).
+**A test of a helper is not a test of its call site.** Whenever a bug is a wrong call rather than a wrong function, pin the call. See [`docs/focused-tests.md`](docs/focused-tests.md).
 
 ### Image Build
 
-The three backing-service images are pinned to exact tags — `qdrant/qdrant:v1.19.1` and `neo4j:5.26.0` in `docker-compose.yml`, and `ollama/ollama:0.40.22` in the optional `docker-compose.ollama.yml`. They were all `:latest` at one point, which meant a rebuild/upgrade silently moved them. Two concrete consequences, not hypothetical ones: Ollama moved its embed route across versions (hence the dual `/api/embeddings` + `/api/embed` client), and `backup.py` depends on Qdrant's snapshot create/download/upload API, so an unpinned major bump there would make a savepoint unrestorable rather than fail visibly. When bumping, change the tag deliberately and expect to re-run the backup round trip.
+The three backing-service images are pinned to exact tags — `qdrant/qdrant:v1.19.1` and `neo4j:5.26.0` in `docker-compose.yml`, and `ollama/ollama:0.40.22` in the optional `docker-compose.ollama.yml`. An unpinned upgrade can silently move the Ollama embed route or Qdrant's snapshot API; `backup.py` depends on Qdrant's snapshot create/download/upload API, so an unpinned major bump could make a savepoint unrestorable rather than fail visibly. When bumping, change the tag deliberately and expect to re-run the backup round trip.
 
-`mem-mcp/Dockerfile` pins `# syntax=docker/dockerfile:1` and installs Python deps with `RUN --mount=type=cache,target=/root/.cache/pip`. Wheels live in a BuildKit cache that survives rebuilds, so a rebuild after a source-only change no longer re-downloads PyPI. Do not reintroduce `--no-cache-dir` — it disables the mount and is the reason the layer grew on every build. `mem-mcp/.dockerignore` keeps `__pycache__`, `logs/`, and `backup/` out of the build context, since `COPY . .` would otherwise ship them into the image.
+`mem-mcp/Dockerfile` pins `# syntax=docker/dockerfile:1` and installs Python deps with `RUN --mount=type=cache,target=/root/.cache/pip`. Do not reintroduce `--no-cache-dir` — it disables the BuildKit cache mount, so every source-only rebuild re-downloads PyPI. `mem-mcp/.dockerignore` keeps `__pycache__`, `logs/`, and `backup/` out of the build context, since `COPY . .` would otherwise ship them into the image.
 
 ## Task Tracking
 
@@ -110,7 +107,12 @@ AGENTS.md keeps only cross-cutting rules. Topic detail lives in `docs/`; each st
 | [`docs/server-status-widget.md`](docs/server-status-widget.md) | one SSE poller, wall-clock-free fingerprint, processor labels, CPU-fallback warnings, unload via `keep_alive: 0`, rail placement |
 | [`docs/gotchas.md`](docs/gotchas.md) | env-wiring, middleware order, credential parsing, substring-guard and Cypher traps, Python 3.11/3.14 annotation and CRLF hazards, JS validation, mobile layout traps |
 | [`docs/search.md`](docs/search.md) | matching/merge safety, `score` vs `confidence` vs `evidence`, scope-priority ranking (never filtering), narrowing filters (dates/people remove) |
-| [`docs/focused-tests.md`](docs/focused-tests.md) | per-suite accounts; [`docs/features.md`](docs/features.md) feature contracts; [`docs/live-notes.md`](docs/live-notes.md) live transcription; [`docs/asr-corrections.md`](docs/asr-corrections.md) mishear corrections; [`docs/vault-migration.md`](docs/vault-migration.md) vault moves; [`docs/tiny-model-tests.md`](docs/tiny-model-tests.md) measured model evaluations |
+| [`docs/focused-tests.md`](docs/focused-tests.md) | per-suite accounts |
+| [`docs/features.md`](docs/features.md) | feature contracts |
+| [`docs/live-notes.md`](docs/live-notes.md) | live transcription |
+| [`docs/asr-corrections.md`](docs/asr-corrections.md) | mishear corrections |
+| [`docs/vault-migration.md`](docs/vault-migration.md) | vault moves |
+| [`docs/tiny-model-tests.md`](docs/tiny-model-tests.md) | measured model evaluations |
 
 When a rule is topic-specific, write it in its subdocument and keep only the cross-cutting part here.
 
@@ -124,17 +126,16 @@ When a rule is topic-specific, write it in its subdocument and keep only the cro
   Live Notes → "The reverse proxy must forward the Upgrade headers")
 - `/mem-mcp/` → GUI/API (session auth via app, cookie passthrough)
 
-**Do not re-add `auth_basic` to the MCP location.** It used to be there, and
-removing it is what lets `Authorization: Bearer mvk_…` reach the app at all:
-nginx can only check a username and password against a file on the host, so it
-rejects a PSK before the request is ever forwarded. The app took that job over
-in `McpAuthGuard` (`mem-mcp/src/mem_mcp/api/gui.py`), which accepts an **access key and nothing else** —
+**Do not re-add `auth_basic` to the MCP location.** nginx can only check a
+username and password against a file on the host, so it rejects an access-key
+PSK before the request is ever forwarded. The app authenticates MCP requests in
+`McpAuthGuard` (`mem-mcp/src/mem_mcp/api/gui.py`), which accepts an **access key and nothing else** —
 not a session cookie, not `Basic`. Re-adding `auth_basic` silently breaks PSK
 support with nothing in the logs to say so.
 
-The MCP location also no longer sets `Remote-User`, because nothing sets
-`$remote_user` once `auth_basic` is gone, and a stale header is worse than
-none: `extract_user_from_headers` trusts it (see Authentication).
+The MCP location must not set `Remote-User`: with `auth_basic` absent nothing
+sets `$remote_user`, and a stale header is worse than none because
+`extract_user_from_headers` trusts it (see Authentication).
 
 ## Authentication
 
@@ -150,7 +151,7 @@ Two gates, different credentials: `/mcp` accepts **`Authorization: Bearer mvk_�
 
 ## Critical Config
 
-The knob list itself lives in `.env.example` (and must reach the compose `environment:` block — an unwired knob does not exist; `tests.test_env_wiring` derives the set and fails on drift). Hard rules kept here: local Ollama is the optional `docker-compose.ollama.yml` (not the base stack); its GPU reservation lives there, and CPU-only local Ollama hosts use the `!reset` overlay `docker-compose.cpu.yml` + `MEM_GPU_EXPECTED=0`; `OLLAMA_CONTEXT_LENGTH` is sized against the merge path (16332); the four chat roles split across two models (extraction `granite3.3:2b`, judgement `hf.co/google/gemma-4-E2B-it-qat-q4_0-gguf:latest` via `MEM_SCOPE_MODEL`/`LLM_QUERY_MODEL`/`MEM_MERGE_MODEL`) — do not collapse; **`MEM_EMBEDDER_MODEL` must stay an embedding model** (`nomic-embed-text`), pointing it at a chat model silently invalidates every Qdrant vector. Measured model evaluations: [`docs/tiny-model-tests.md`](docs/tiny-model-tests.md). Full account: [`docs/critical-config.md`](docs/critical-config.md) — every knob and why, GPU/`cuInit` diagnosis, VRAM pinning, model-role measurements, timeouts, admin surface, registration/SMTP/sharing/Google requirements.
+The knob list itself lives in `.env.example` (and must reach the compose `environment:` block — an unwired knob does not exist; `tests.test_env_wiring` derives the set and fails on drift). Hard rules kept here: local Ollama is the optional `docker-compose.ollama.yml` (not the base stack); its GPU reservation lives there, and CPU-only local Ollama hosts use the `!reset` overlay `docker-compose.cpu.yml` + `MEM_GPU_EXPECTED=0`; the four chat roles split across two models — do not collapse; **`MEM_EMBEDDER_MODEL` must stay an embedding model** (`nomic-embed-text`), pointing it at a chat model silently invalidates every Qdrant vector. Measured model evaluations: [`docs/tiny-model-tests.md`](docs/tiny-model-tests.md). Full account: [`docs/critical-config.md`](docs/critical-config.md) — every knob and why, current model assignments, `OLLAMA_CONTEXT_LENGTH` sizing, GPU/`cuInit` diagnosis, VRAM pinning, model-role measurements, timeouts, admin surface, registration/SMTP/sharing/Google requirements.
 
 ## Diary Consistency & Auto-Fix
 
