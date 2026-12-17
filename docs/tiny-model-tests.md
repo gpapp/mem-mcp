@@ -123,30 +123,30 @@ conditions).
 
 | Model | Cond | Scope client/ctx-guard/related (of 16) | Kw invented share (total) | People recall (miss/hall) | Bind (of 12) | Rewrite echo/filter-echo | Merge ret_min mean (worst) | Live smalltalk | Errors/empty |
 |---|---|---|---|---|---|---|---|---|---|
+| Falcon-H1-1.5B-Deep:Q4_K_M | vendor | 14/14/10 | 0.000 (0) | 1.00 (0/1) | 9 | 3/2 | 0.82 (0.57) | 2 | 0/0 |
+| Falcon-H1-1.5B-Deep:Q4_K_M | fixed | 14/14/10 | 0.007 (1) | 1.00 (0/1) | 9 | 3/2 | 0.82 (0.57) | 3 | 0/0 |
+| gemma-4-E2B-it-qat-q4_0 (official) | vendor | 14/15/9 | 0.013 (2) | 1.00 (0/1) | 11 | 3/3 | 0.80 (0.70) | 0 | 0/0 |
+| gemma-4-E2B-it-qat-q4_0 (official) | fixed | 14/15/12 | 0.007 (1) | 1.00 (0/1) | 11 | 4/1 | 0.81 (0.71) | 0 | 0/0 |
+| gemma3:4b-it-q4_K_M | vendor | 13/15/15 | 0.023 (3) | 0.95 (4/1) | 5 | 4/0 | 0.76 (0.50) | 0 | 0/0 |
+| gemma3:4b-it-q4_K_M | fixed | 13/15/14 | 0.016 (2) | 0.95 (4/1) | 6 | 4/0 | 0.75 (0.50) | 0 | 0/0 |
+| granite-4.2-3b-GGUF:Q4_K_M | vendor | 15/15/13 | 0.023 (2) | 0.93 (1/0) | 1 | 4/3 | 0.80† (0.61) | 0 | 0/0 |
+| granite-4.2-3b-GGUF:Q4_K_M | fixed | 15/15/13 | 0.023 (3) | 0.93 (1/0) | 0 | 3/3 | 0.73 (0.55) | 0 | 0/0 |
 | granite3.3:2b (extraction incumbent) | vendor | 11/13/12 | 0.030 (5) | 0.93 (1/2) | 1 | 3/0 | 0.72 (0.58) | 3 | 0/0 |
 | granite3.3:2b (extraction incumbent) | fixed | 11/13/12 | 0.026 (5) | 0.92† (1/9) | 1 | 3/0 | 0.72 (0.58) | 5 | 0/0 |
+| granite4:micro | vendor | 12/14/4 | 0.000 (0) | 0.89 (6/1) | 9 | 3/3 | 0.66 (0.50) | 0 | 0/0 |
+| granite4:micro | fixed | 12/14/4 | 0.000 (0) | 0.95 (4/1) | 9 | 3/3 | 0.66 (0.50) | 1 | 0/0 |
+| Ministral-3-3B:Q4_K_M | vendor | 13/15/15 | 0.010 (1) | 0.50 (16/0) | 9 | 3/3 | 0.68 (0.58) | 0 | 0/0 |
+| Ministral-3-3B:Q4_K_M | fixed | 13/15/15 | 0.013 (2) | 1.00 (0/0) | 9 | 3/3 | 0.68 (0.58) | 0 | 0/0 |
 | nemotron-3-nano:4b (judgement incumbent) | vendor | 12/13/12 | 0.047 (7) | 0.81 (9/0) | 4 | 3/0 | 0.74 (0.52) | 0 | 0/0 |
 | nemotron-3-nano:4b (judgement incumbent) | fixed | 14/14/12 | 0.027 (4) | 0.88 (5/1) | 6 | 3/0 | 0.80 (0.55) | 0 | 0/0 |
 | phi4-mini | vendor | 12/13/11 | 0.000 (0) | 0.79 (8/0) | 10 | 4/0 | 0.68 (0.50) | 1 | 0/0 |
 | phi4-mini | fixed | 12/13/11 | 0.013 (2) | 0.89 (2/1) | 10 | 4/0 | 0.68 (0.50) | 6 | 0/0 |
-| qwen3.5:4b | vendor | 15/15/12 | 0.055 (6) | 0.90 (3/2) | 10 | 4/0 | 0.73 (0.50) | 1 | 0/0 |
-| qwen3.5:4b | fixed | 15/15/12 | 0.038 (4) | 1.00 (0/1) | 10 | 4/0 | 0.73 (0.50) | 1 | 0/0 |
 | qwen3.5:2b-q4_K_M | vendor | 14/14/13 | 0.099 (10) | 0.86 (7/1) | 9 | 1/1 | 0.74 (0.41) | 0 | 0/0 |
 | qwen3.5:2b-q4_K_M | fixed | 14/14/13 | 0.047 (5) | 1.00 (0/4) | 9 | 1/1 | 0.74 (0.41) | 4 | 0/0 |
-| gemma3:4b-it-q4_K_M | vendor | 13/15/15 | 0.023 (3) | 0.95 (4/1) | 5 | 4/0 | 0.76 (0.50) | 0 | 0/0 |
-| gemma3:4b-it-q4_K_M | fixed | 13/15/14 | 0.016 (2) | 0.95 (4/1) | 6 | 4/0 | 0.75 (0.50) | 0 | 0/0 |
-| granite4:micro | vendor | 12/14/4 | 0.000 (0) | 0.89 (6/1) | 9 | 3/3 | 0.66 (0.50) | 0 | 0/0 |
-| granite4:micro | fixed | 12/14/4 | 0.000 (0) | 0.95 (4/1) | 9 | 3/3 | 0.66 (0.50) | 1 | 0/0 |
-| granite-4.2-3b-GGUF:Q4_K_M | vendor | 15/15/13 | 0.023 (2) | 0.93 (1/0) | 1 | 4/3 | 0.80† (0.61) | 0 | 0/0 |
-| granite-4.2-3b-GGUF:Q4_K_M | fixed | 15/15/13 | 0.023 (3) | 0.93 (1/0) | 0 | 3/3 | 0.73 (0.55) | 0 | 0/0 |
-| gemma-4-E2B-it-qat-q4_0 (official) | vendor | 14/15/9 | 0.013 (2) | 1.00 (0/1) | 11 | 3/3 | 0.80 (0.70) | 0 | 0/0 |
-| gemma-4-E2B-it-qat-q4_0 (official) | fixed | 14/15/12 | 0.007 (1) | 1.00 (0/1) | 11 | 4/1 | 0.81 (0.71) | 0 | 0/0 |
-| Ministral-3-3B:Q4_K_M | vendor | 13/15/15 | 0.010 (1) | 0.50 (16/0) | 9 | 3/3 | 0.68 (0.58) | 0 | 0/0 |
-| Ministral-3-3B:Q4_K_M | fixed | 13/15/15 | 0.013 (2) | 1.00 (0/0) | 9 | 3/3 | 0.68 (0.58) | 0 | 0/0 |
+| qwen3.5:4b | vendor | 15/15/12 | 0.055 (6) | 0.90 (3/2) | 10 | 4/0 | 0.73 (0.50) | 1 | 0/0 |
+| qwen3.5:4b | fixed | 15/15/12 | 0.038 (4) | 1.00 (0/1) | 10 | 4/0 | 0.73 (0.50) | 1 | 0/0 |
 | SmolLM3-3B:Q4_K_M | vendor | 14/14/15 | 0.015 (2) | 0.62† (9/0) | 9 | 4/0 | 0.87 (0.50) | 0 | 0/0 |
 | SmolLM3-3B:Q4_K_M | fixed | 14/14/15 | 0.053 (10) | 0.83 (8/5) | 9 | 4/0 | 0.87 (0.50) | 2 | 0/0 |
-| Falcon-H1-1.5B-Deep:Q4_K_M | vendor | 14/14/10 | 0.000 (0) | 1.00 (0/1) | 9 | 3/2 | 0.82 (0.57) | 2 | 0/0 |
-| Falcon-H1-1.5B-Deep:Q4_K_M | fixed | 14/14/10 | 0.007 (1) | 1.00 (0/1) | 9 | 3/2 | 0.82 (0.57) | 3 | 0/0 |
 | Tiny Aya Global (NeonIH) | vendor | 12/14/10 | 0.016 (2) | 0.92 (5/1) | 8 | 3/0 | 0.68 (0.50) | 1 | 0/0 |
 | Tiny Aya Global (NeonIH) | fixed | 12/13/11 | 0.021 (3) | 1.00 (0/1) | 8 | 3/0 | 0.68 (0.50) | 4 | 0/0 |
 † People recall is the mean over scored cases with non-empty gold (n=14 per row unless noted); unscored (empty or unparseable) answers are excluded from the mean and from the miss/hallucinated totals. Exceptions: granite3.3:2b fixed n=13 (1 unscored, gold 2; over all 14 gold cases with unscored = 0 it reads 0.86, missed 3); SmolLM3-3B vendor n=6 (9 unscored, gold 20; over all 14: 0.27, missed 29). † Merge mean/worst for granite-4.2-3b vendor are over 9 scored runs (1 unscored); over 10 with unscored = 0 they are 0.72 (0.00).
@@ -311,22 +311,14 @@ sampling. All three models recomputed with one aggregation script (the
 previous section's proxy counts have been corrected to these unified
 values). 0 errors for every model.
 
-| | granite3.3:2b | Gemma-4 QAT | gemma3:4b-it-q4_K_M |
-|---|---|---|---|
-| Mean s/item (short/med/long) | 8.78 (4.1/6.1/19.7) | 6.45 (3.8/4.7/13.1) | 27.26 (15.3/20.6/55.1) |
-| Resident | 2.34GB all-VRAM | 1.53GB | 2.94GB, 1.82GB VRAM (spills) |
-| Keywords P/R (hits/returned of 371) | .42/.47 (174/418) | .31/.41 (152/492) | .24/.39 (143/599) |
-| Invented (no token overlap) | 3 | 3 | 20 |
-| People recall (of 123 linked) | 89 | 97 | 88 |
-| People not-in-text proxy | 5/262 | 5/324 | 4/288 |
-
-**No Gemma beats granite on real-text keywords.** QAT beats it on
-people recall and speed at a smaller footprint, but returns more terms
-with fewer stamp hits — the coded bench's invented-share edge measures
-term *validity*, not term *selection* against real stamps. gemma3:4b
-is poor on every axis: it hits
-the 20-per-item keyword cap on 23/32 items (599 terms; per-item
-range 6–20), invents 20, and
+|  | Gemma-4 QAT | gemma3:4b-it-q4_K_M | granite3.3:2b |
+| --- | --- | --- | --- |
+| Mean s/item (short/med/long) | 6.45 (3.8/4.7/13.1) | 27.26 (15.3/20.6/55.1) | 8.78 (4.1/6.1/19.7) |
+| Resident | 1.53GB | 2.94GB, 1.82GB VRAM (spills) | 2.34GB all-VRAM |
+| Keywords P/R (hits/returned of 371) | .31/.41 (152/492) | .24/.39 (143/599) | .42/.47 (174/418) |
+| Invented (no token overlap) | 3 | 20 | 3 |
+| People recall (of 123 linked) | 97 | 88 | 89 |
+| People not-in-text proxy | 5/324 | 4/288 | 5/262 |
 runs 3–5x slower with GPU spill. Extraction incumbent unchanged.
 
 E4B note: `hf.co/google/gemma-4-E4B-it-qat-q4_0-gguf` (6.1GB) was
@@ -353,9 +345,9 @@ content is in this repo.
 
 | Model | Overall | Relevance | Specificity | Coverage | Redundancy | Inv | Filler | Dup | Missed |
 |---|---|---|---|---|---|---|---|---|---|
-| granite3.3:2b (incumbent) | 3.67 | 4.33 | 3.67 | 4.67 | 2.67 | 1 | 1 | 5 | 0 |
 | Gemma-4 QAT official | 3.67 | 3.67 | 3.67 | 4.67 | 2.67 | 1 | 2 | 5 | 0 |
 | gemma3:4b-it-q4_K_M | 3.33 | 3.33 | 2.67 | 4.33 | 3.33 | 2 | 3 | 0 | 0 |
+| granite3.3:2b (incumbent) | 3.67 | 4.33 | 3.67 | 4.67 | 2.67 | 1 | 1 | 5 | 0 |
 
 **Manual judgement** places granite3.3:2b and Gemma-4 QAT in a tie
 overall (3.67 each), with granite cleanest on relevance and QAT
@@ -395,24 +387,20 @@ search_rewrite 15, merge 10, live 7).
 
 | Model | Cond | Overall | C/P/W/E/Z | scope | keywords | people | people_bind | search_rewrite | merge | live |
 |---|---|---|---|---|---|---|---|---|---|---|
-| Tiny Aya (NeonIH/tiny-aya-global-tools) | vendor | 3.93 | C63P21W6E0Z0 | 3.06 | 3.80 | 4.53 | 3.33 | 4.07 | 4.40 | 5.00 |
-| Tiny Aya (NeonIH/tiny-aya-global-tools) | fixed | 4.06 | C64P20W6E0Z0 | 3.25 | 4.67 | 4.87 | 3.33 | 4.07 | 4.20 | 3.86 |
+| Falcon-H1-1.5B-Deep-Instruct-GGUF | vendor | 3.97 | C62P24W4E0Z0 | 3.38 | 3.87 | 4.80 | 4.08 | 3.07 | 4.90 | 4.14 |
+| Falcon-H1-1.5B-Deep-Instruct-GGUF | fixed | 3.87 | C55P31W4E0Z0 | 3.38 | 3.60 | 4.80 | 4.08 | 3.00 | 4.70 | 3.86 |
+| Gemma-4 E2B QAT (official) | vendor | 4.00 | C70P18W2E0Z0 | 3.44 | 4.00 | 4.80 | 4.33 | 3.47 | 4.10 | 4.00 |
+| Gemma-4 E2B QAT (official) | fixed | 4.27 | C78P10W2E0Z0 | 3.94 | 4.80 | 4.80 | 4.08 | 3.73 | 4.40 | 4.00 |
 | gemma3:4b-it-q4_K_M | vendor | 3.60 | C64P18W8E0Z0 | 3.19 | 3.93 | 3.73 | 2.58 | 4.00 | 3.90 | 4.00 |
 | gemma3:4b-it-q4_K_M | fixed | 3.93 | C64P18W8E0Z0 | 3.50 | 4.53 | 4.67 | 2.58 | 4.00 | 4.10 | 4.00 |
+| granite-4.2-3b-GGUF | vendor | 4.03 | C62P23W5E0Z0 | 4.25 | 3.73 | 4.60 | 2.67 | 3.73 | 4.80 | 4.86 |
+| granite-4.2-3b-GGUF | fixed | 4.17 | C65P21W4E0Z0 | 4.44 | 4.53 | 4.67 | 2.83 | 3.67 | 4.80 | 4.14 |
 | granite3.3:2b (incumbent extraction) | vendor | 4.04 | C58P25W7E0Z0 | 3.12 | 4.73 | 4.47 | 3.17 | 3.93 | 4.80 | 4.43 |
 | granite3.3:2b (incumbent extraction) | fixed | 3.97 | C56P27W7E0Z0 | 3.12 | 4.73 | 4.00 | 3.17 | 3.93 | 4.80 | 4.43 |
 | granite4:micro | vendor | 3.82 | C54P29W7E0Z0 | 3.00 | 3.53 | 4.40 | 3.42 | 3.67 | 4.80 | 4.71 |
 | granite4:micro | fixed | 3.93 | C61P22W7E0Z0 | 3.00 | 4.20 | 4.47 | 3.42 | 3.67 | 4.70 | 4.71 |
-| Gemma-4 E2B QAT (official) | vendor | 4.00 | C70P18W2E0Z0 | 3.44 | 4.00 | 4.80 | 4.33 | 3.47 | 4.10 | 4.00 |
-| Gemma-4 E2B QAT (official) | fixed | 4.27 | C78P10W2E0Z0 | 3.94 | 4.80 | 4.80 | 4.08 | 3.73 | 4.40 | 4.00 |
-| granite-4.2-3b-GGUF | vendor | 4.03 | C62P23W5E0Z0 | 4.25 | 3.73 | 4.60 | 2.67 | 3.73 | 4.80 | 4.86 |
-| granite-4.2-3b-GGUF | fixed | 4.17 | C65P21W4E0Z0 | 4.44 | 4.53 | 4.67 | 2.83 | 3.67 | 4.80 | 4.14 |
 | Ministral-3-3B-Instruct-2512-GGUF | vendor | 3.22 | C53P25W12E0Z0 | 3.44 | 3.67 | 2.60 | 3.67 | 2.20 | 3.90 | 3.57 |
 | Ministral-3-3B-Instruct-2512-GGUF | fixed | 3.80 | C61P24W5E0Z0 | 4.19 | 3.80 | 5.00 | 3.67 | 2.20 | 3.80 | 4.00 |
-| Falcon-H1-1.5B-Deep-Instruct-GGUF | vendor | 3.97 | C62P24W4E0Z0 | 3.38 | 3.87 | 4.80 | 4.08 | 3.07 | 4.90 | 4.14 |
-| Falcon-H1-1.5B-Deep-Instruct-GGUF | fixed | 3.87 | C55P31W4E0Z0 | 3.38 | 3.60 | 4.80 | 4.08 | 3.00 | 4.70 | 3.86 |
-| SmolLM3-3B-GGUF | vendor | 3.71 | C58P29W3E0Z0 | 3.50 | 3.93 | 2.53 | 3.58 | 4.13 | 4.70 | 4.14 |
-| SmolLM3-3B-GGUF | fixed | 4.11 | C68P18W4E0Z0 | 3.88 | 4.00 | 4.07 | 3.58 | 4.20 | 4.70 | 4.86 |
 | nemotron-3-nano:4b (incumbent judgement) | vendor | 3.64 | C50P35W5E0Z0 | 3.00 | 3.00 | 4.33 | 2.83 | 4.00 | 4.50 | 4.43 |
 | nemotron-3-nano:4b (incumbent judgement) | fixed | 3.88 | C57P29W4E0Z0 | 3.38 | 3.07 | 4.27 | 3.25 | 4.33 | 4.80 | 4.71 |
 | phi4-mini | vendor | 3.49 | C53P30W7E0Z0 | 2.88 | 3.33 | 3.47 | 3.58 | 3.60 | 4.50 | 3.43 |
@@ -421,6 +409,10 @@ search_rewrite 15, merge 10, live 7).
 | qwen3.5:2b-q4_K_M | fixed | 3.88 | C55P33W2E0Z0 | 3.62 | 3.60 | 4.73 | 3.50 | 3.00 | 4.80 | 4.43 |
 | qwen3.5:4b | vendor | 4.18 | C63P24W3E0Z0 | 4.19 | 3.00 | 4.47 | 4.42 | 4.07 | 5.00 | 4.71 |
 | qwen3.5:4b | fixed | 4.28 | C65P23W2E0Z0 | 4.19 | 3.20 | 4.87 | 4.42 | 4.07 | 5.00 | 4.71 |
+| SmolLM3-3B-GGUF | vendor | 3.71 | C58P29W3E0Z0 | 3.50 | 3.93 | 2.53 | 3.58 | 4.13 | 4.70 | 4.14 |
+| SmolLM3-3B-GGUF | fixed | 4.11 | C68P18W4E0Z0 | 3.88 | 4.00 | 4.07 | 3.58 | 4.20 | 4.70 | 4.86 |
+| Tiny Aya (NeonIH/tiny-aya-global-tools) | vendor | 3.93 | C63P21W6E0Z0 | 3.06 | 3.80 | 4.53 | 3.33 | 4.07 | 4.40 | 5.00 |
+| Tiny Aya (NeonIH/tiny-aya-global-tools) | fixed | 4.06 | C64P20W6E0Z0 | 3.25 | 4.67 | 4.87 | 3.33 | 4.07 | 4.20 | 3.86 |
 
 Reading: manual judgement broadly confirms the metric table.
 Extraction stays granite3.3:2b -- it has the best manual keyword
