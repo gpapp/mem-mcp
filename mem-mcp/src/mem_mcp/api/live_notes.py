@@ -786,7 +786,7 @@ def assistant_note_turn(result) -> dict:
     payload = {
         "title": str(title or ""),
         "text": str(text or ""),
-        "referencedFactIds": [str(value) for value in refs],
+        "referencedFactIds": [str(value) for value in refs if value],
     }
     content = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     return {"role": "assistant", "content": content}
@@ -795,9 +795,9 @@ def assistant_note_turn(result) -> dict:
 def live_history_chars(messages) -> int:
     """Conservative character count of a continuation message list.
 
-    Sums message content strings and any serialised tool_calls. Missing or
-    non-list input returns 0. Used with live_output_budget so history cannot
-    silently push the prompt past the context window.
+    Sums message content strings and any serialised tool_calls. Input that is
+    not a list or tuple (including None) returns 0. Used with live_output_budget
+    so history cannot silently push the prompt past the context window.
     """
     if not isinstance(messages, (list, tuple)):
         return 0

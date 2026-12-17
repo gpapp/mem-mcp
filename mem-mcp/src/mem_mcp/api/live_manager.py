@@ -369,6 +369,7 @@ async def db_delete_transcription(transcription_id: str, user_id: str,
         return None
 
     clear_note_history(transcription_id)
+    clear_continuous_state(transcription_id)
     note_id = row["noteId"]
     note_deleted = False
     if note_id and delete_note:
@@ -1849,9 +1850,11 @@ def _kick_continuous_job(transcription_id: str, user_id: str) -> None:
     """Start one unconsumed job if dirty and no job is active.
 
     If a queued/running job already exists, leave dirty=True so the job's
-    finally hook schedules the next pass. Clear dirty only when a job is
-    actually started; catch/log ValueError (no speech), LiveNoteTooLong, and
-    unexpected errors so a bad segment cannot crash the writer loop.
+    finally hook schedules the next pass. Otherwise clear dirty before calling
+    start_note_job: a failed start is logged and stays cleared, so the next
+    stored segment (which marks it dirty again) retries. Catch/log ValueError
+    (no speech), LiveNoteTooLong, and unexpected errors so a bad segment cannot
+    crash the writer loop.
     """
     with _CONTINUOUS_LOCK:
         entry = _CONTINUOUS.get(transcription_id)
@@ -1908,6 +1911,15 @@ def _schedule_continuous_if_dirty(transcription_id: str,
         entry["timer"] = loop.create_task(
             _continuous_after_debounce(transcription_id, user_id)
         )
+
+
+def clear_continuous_state(transcription_id: str) -> None:
+    """Drop continuous scheduling state and cancel any pending debounce timer."""
+    with _CONTINUOUS_LOCK:
+        entry = _CONTINUOUS.pop(transcription_id, None)
+        timer = entry.get("timer") if entry else None
+        if timer is not None and not timer.done():
+            timer.cancel()
 
 
 def note_job_status(transcription_id: str, user_id: str) -> Optional[dict]:
@@ -2284,9 +2296,18 @@ async def _commit_note_window(job: dict, note: dict, note_id,
                        writable_id, exc)
     # The note snapshot itself, so the open Live panel can replace the text in
     # place while continuous updates keep arriving. References are read back
-    # after replacement so the payload matches what the graph now holds.
-    references = db_get_note_references(writable_id, user_id)
+    # after replacement so the payload matches what the graph now holds; the
+    # entire snapshot path is guarded because the commit above is final and a
+    # read or publish failure must not report the job as failed.
     try:
+        try:
+            references = db_get_note_references(writable_id, user_id)
+        except Exception as exc:  # noqa: BLE001 -- the note is already written
+            logger.warning(
+                "live notes: could not read references for note %s: %s",
+                writable_id, exc,
+            )
+            references = []
         await publish_db_event(
             user_id, "live_note_updated",
             _note_update_payload(

@@ -837,6 +837,7 @@ class ContinuousSchedulerTests(unittest.TestCase):
             "_kick_continuous_job",
             "_schedule_continuous_if_dirty",
             "_run_note_job",
+            "clear_continuous_state",
         }
         wanted = [n for n in tree.body
                   if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
@@ -1032,6 +1033,29 @@ class ContinuousSchedulerTests(unittest.TestCase):
                 lib["_kick_continuous_job"]("t1", "alice")
                 self.assertTrue(lib["warnings"])
                 self.assertFalse(lib["_CONTINUOUS"]["t1"]["dirty"])
+
+    def test_clearing_continuous_state_drops_entry_and_cancels_timer(self):
+        import asyncio
+        started = []
+        lib = self._lift(
+            background=True, debounce=60000,
+            start_note_job=lambda *args: started.append(args),
+        )
+
+        async def scenario():
+            await lib["notify_live_segments_stored"]("t1", "alice")
+            timer = lib["_CONTINUOUS"]["t1"]["timer"]
+            self.assertIsNotNone(timer)
+            lib["clear_continuous_state"]("t1")
+            self.assertNotIn("t1", lib["_CONTINUOUS"])
+            try:
+                await timer
+            except asyncio.CancelledError:
+                pass
+            self.assertTrue(timer.cancelled())
+
+        asyncio.run(scenario())
+        self.assertEqual(started, [])
 
 
 class _FakeResult:
@@ -2112,6 +2136,12 @@ class JobContractTests(unittest.TestCase):
         body = self._segment("db_delete_transcription")
         self.assertIn("clear_note_history(transcription_id)", body)
         self.assertLess(body.index("clear_note_history(transcription_id)"),
+                        body.index("DETACH DELETE"))
+
+    def test_deleting_a_transcription_clears_continuous_state(self):
+        body = self._segment("db_delete_transcription")
+        self.assertIn("clear_continuous_state(transcription_id)", body)
+        self.assertLess(body.index("clear_continuous_state(transcription_id)"),
                         body.index("DETACH DELETE"))
 
     def test_releasing_a_note_clears_history_for_its_transcriptions(self):
@@ -3208,7 +3238,8 @@ class LiveNoteUpdateEventTests(unittest.TestCase):
                         msg="the SSE publish needs its own guarded try/except")
         self.assertIn("logger.warning", body[except_at:return_at])
 
-    def _run_commit(self, publish_db_event, events=None):
+    def _run_commit(self, publish_db_event, events=None,
+                    get_note_references=None):
         import asyncio
         import sys
         import types
@@ -3253,8 +3284,8 @@ class LiveNoteUpdateEventTests(unittest.TestCase):
                 "id": tid, "clientId": None, "contextId": None},
             "db_set_note_transcription": lambda *a, **k: True,
             "db_set_note_references": fake_set_refs,
-            "db_get_note_references": lambda note_id, uid: list(
-                stored_refs.get(note_id, [])),
+            "db_get_note_references": get_note_references or (
+                lambda note_id, uid: list(stored_refs.get(note_id, []))),
             "db_mark_segments_consumed": fake_mark,
             "publish_db_event": publish_db_event,
             "logger": types.SimpleNamespace(
@@ -3325,6 +3356,32 @@ class LiveNoteUpdateEventTests(unittest.TestCase):
         )
         self.assertTrue(warnings,
                         msg="a swallowed publish failure must leave a WARNING")
+
+    def test_a_failing_reference_read_does_not_fail_the_commit(self):
+        events = []
+
+        async def publish_db_event(user_id, event_type, payload=None):
+            events.append(("publish", user_id, event_type, payload))
+
+        def broken_references(note_id, uid):
+            raise RuntimeError("neo4j read failed")
+
+        result, _events, warnings = self._run_commit(
+            publish_db_event, events,
+            get_note_references=broken_references,
+        )
+        self.assertEqual(result, {"noteId": "n1", "marked": 2},
+                         msg="the note is already committed; a reference "
+                             "read failure must not turn the commit into an "
+                             "error")
+        published = [e for e in events if e[0] == "publish"]
+        self.assertEqual([e[2] for e in published],
+                         ["memory_changed", "live_note_updated"])
+        self.assertEqual(published[1][3]["note"]["references"], [],
+                         msg="a failed reference read degrades to an empty "
+                             "reference list")
+        self.assertTrue(warnings,
+                        msg="a swallowed read failure must leave a WARNING")
 
 
 class LivePanelPushTests(unittest.TestCase):
@@ -3676,6 +3733,16 @@ class LiveContinuationTests(unittest.TestCase):
             '{"title":"T","text":"## A\\n\\nBody",'
             '"referencedFactIds":["f2","f1"]}',
         )
+
+    def test_assistant_note_turn_drops_empty_references(self):
+        import json
+        turn = ln.assistant_note_turn({
+            "title": "T",
+            "text": "Body",
+            "referencedFactIds": ["f1", None, "", "f2"],
+        })
+        parsed = json.loads(turn["content"])
+        self.assertEqual(parsed["referencedFactIds"], ["f1", "f2"])
 
     def test_live_history_chars_counts_content_and_tool_calls(self):
         import json

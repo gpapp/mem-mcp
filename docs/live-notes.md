@@ -123,7 +123,7 @@ headroom for both the live and ASR models (recommended 16–24 GB cards).
   call's Ollama timing at INFO with `prompt_eval_count`, which is the
   prompt-cache receipt showing how much of the prefix Ollama reused.
 - **Invalidation/reset rules.** The cached history is dropped when the note
-  fingerprint (`title`/`text`/sorted reference ids), note id, scope
+  fingerprint (`name`/`text`/sorted reference ids), note id, scope
   (client/context ids and resolved names), model, or user changes, and on
   **Rebuild note**, note deletion (`release_note_segments`), transcription
   deletion (`db_delete_transcription`), or context-budget overflow. An overflow
