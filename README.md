@@ -279,9 +279,10 @@ identity itself as `X-Vault-User` after stripping any inbound copy.
 6. **Initialize the chat models**: the four roles are split across two models, and
    the split is deliberate — see the model table below.
    ```bash
-   docker exec ollama ollama pull nemotron-3-nano:4b   # scope + merge
-   docker exec ollama ollama pull granite3.3:2b        # extraction
+   docker exec ollama ollama pull hf.co/google/gemma-4-E2B-it-qat-q4_0-gguf:latest   # judgement: scope/query/merge
+   docker exec ollama ollama pull granite3.3:2b                                      # extraction
    ```
+   Other GPU sizes are covered in [Tiny-model recommendation](#tiny-model-recommendation-4gb--8gb--16gb--24gb-cards).
    `MEM_EXTRACT_MODEL` covers the high-volume extraction work (diary keywords,
    people names, search rewriting) and `LLM_QUERY_MODEL` / `MEM_SCOPE_MODEL` /
    `MEM_MERGE_MODEL` cover the judgement work. Do not collapse them onto one
@@ -303,9 +304,9 @@ asymmetry between an error you can repeat and one you cannot.
 | Role | Variable | `.env.example` | Job |
 |---|---|---|---|
 | Extraction | `MEM_EXTRACT_MODEL` | `granite3.3:2b` | Diary keywords, people names, search-query rewriting |
-| Query | `LLM_QUERY_MODEL` | `nemotron-3-nano:4b` | Fallback when no model is given for a role |
-| Scope | `MEM_SCOPE_MODEL` | `nemotron-3-nano:4b` | Classifying a record's client and project |
-| Merge | `MEM_MERGE_MODEL` | `nemotron-3-nano:4b` | Dashboard merge-draft generation |
+| Query | `LLM_QUERY_MODEL` | `hf.co/google/gemma-4-E2B-it-qat-q4_0-gguf:latest` | Fallback when no model is given for a role |
+| Scope | `MEM_SCOPE_MODEL` | `hf.co/google/gemma-4-E2B-it-qat-q4_0-gguf:latest` | Classifying a record's client and project |
+| Merge | `MEM_MERGE_MODEL` | `hf.co/google/gemma-4-E2B-it-qat-q4_0-gguf:latest` | Dashboard merge-draft generation |
 
 The **code defaults** are narrower: `LLM_QUERY_MODEL` falls back to
 `qwen3.5:0.8b`, `MERGE_MODEL` to `gemma4:e2b`, and `EXTRACT_MODEL`/`SCOPE_MODEL`
@@ -334,6 +335,30 @@ check that `MEM_SCOPE_MODEL` is the **reasoning** model. Putting it on
 `granite3.3:2b` is not a speed-up: that model answers quickly and confidently,
 and a scope verdict is stamped and never revisited, so every wrong one is
 permanent.
+
+### Tiny-model recommendation (4GB / 8GB / 16GB / 24GB cards)
+
+The measured defaults are the same quality choices wherever they fit; larger
+cards buy residency and headroom, not a different model. `nomic-embed-text`
+stays the embedder on every card. Sizes below are the pulled tag sizes
+(~weights); leave room for the KV cache, Ollama overhead, and ASR's ~1.25 GB
+when transcription shares the card.
+
+| Card | Extraction (`MEM_EXTRACT_MODEL`) | Judgement (`LLM_QUERY_MODEL`, `MEM_SCOPE_MODEL`, `MEM_MERGE_MODEL`) | Live (`MEM_LIVE_MODEL`) | Residency notes |
+|---|---|---|---|---|
+| **4 GB** | `granite3.3:2b` (1.55 GB) | `nemotron-3-nano:4b` (2.84 GB) | `granite3.3:2b` (inherits extraction; 1.55 GB) | QAT's 4.3 GB tag does not fit a 4 GB card; expect role switches to evict the other chat model (one resident at a time, cold-load on switch). `MEM_LIVE_MODEL` left unset defaults to extraction. |
+| **8 GB** | `granite3.3:2b` (1.55 GB) | `hf.co/google/gemma-4-E2B-it-qat-q4_0-gguf:latest` (4.34 GB) | `granite3.3:2b` (inherits extraction) | Extraction + QAT judgement + embedder fit together (~6.2 GB weights); leave live on extraction to preserve headroom. This is the `.env.example` split. |
+| **16 GB** | `granite3.3:2b` (1.55 GB) | `hf.co/google/gemma-4-E2B-it-qat-q4_0-gguf:latest` (4.34 GB) | `nemotron-3-nano:4b` (2.84 GB) | All three chat models + embedder + ASR fit resident (~10.3 GB); set `MEM_LIVE_MODEL=nemotron-3-nano:4b` for the best live-note quality. |
+| **24 GB** | `granite3.3:2b` (1.55 GB) | `hf.co/google/gemma-4-E2B-it-qat-q4_0-gguf:latest` (4.34 GB) | `nemotron-3-nano:4b` (2.84 GB) | Same model set as 16 GB, resident concurrently with parallel requests and ASR. Larger tested candidates did not earn a swap (granite3.3:8b is slower with weaker fixed-sampling keywords; E4B QAT is slower with weaker/inconsistent merge; granite-4.2-3b has weak bind/merge). |
+
+Why these defaults: `granite3.3:2b` is the fastest tested model and has the
+best manual keyword/extraction results (it also stays 100% GPU on small
+cards). Gemma-4 E2B QAT has the best manual merge score (4.70/4.80) with
+strong scope and clean people extraction, so it is the judgement default
+from 8 GB up. Nemotron-3-nano:4b is the only strong judgement/live model
+that fits a 4 GB card, and it has the best measured live-note quality where
+it can stay resident (16-24 GB). Keep `MEM_EMBEDDER_MODEL` on
+`nomic-embed-text` regardless of card size.
 
 ## Testing
 
@@ -601,7 +626,7 @@ naming the access-key header it needs.)*
 
 - **Frameworks**: FastAPI, FastMCP
 - **Databases**: Qdrant (Vector), Neo4j (Graph)
-- **AI/ML**: Ollama (`nomic-embed-text` for embeddings; `granite3.3:2b` for extraction, `nemotron-3-nano:4b` for scope/search/merge — see [Chat models](#chat-models))
+- **AI/ML**: Ollama (`nomic-embed-text` for embeddings; `granite3.3:2b` for extraction, `hf.co/google/gemma-4-E2B-it-qat-q4_0-gguf:latest` for scope/search/merge — see [Chat models](#chat-models) and [Tiny-model recommendation](#tiny-model-recommendation-4gb--8gb--16gb--24gb-cards))
 - **Frontend**: Vanilla JS, Modern CSS3
 
 ## Project/Context Sharing

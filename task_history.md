@@ -5,6 +5,29 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# README tiny-model recommendation by GPU VRAM; README defaults aligned
+
+**Why.** The operator asked for recommended tiny-model defaults for 4, 8,
+16 and 24 GB cards in the README, and the Chat models table still named
+the superseded nemotron default for judgement.
+
+**What shipped.** Added `README.md` -> "Tiny-model recommendation (4GB /
+8GB / 16GB / 24GB cards)": all cards use `granite3.3:2b` extraction and
+`nomic-embed-text` embeddings; judgement is `nemotron-3-nano:4b` on 4 GB
+(QAT's 4.3 GB tag does not fit) and Gemma-4 E2B QAT from 8 GB up; live is
+granite-extraction default on 4-8 GB and `nemotron-3-nano:4b` on 16-24 GB
+where all three fit resident. Updated README quick-start pull commands,
+Chat models `.env.example` column and Tech Stack to the current Gemma-4
+E2B QAT judgement tag.
+
+**The one thing to rediscover later.** The 4 GB recommendation differs
+from `.env.example` on purpose: the recommended QAT judgement model is
+4.34 GB on disk and spills on a 4 GB card; nemotron is the fitting
+judgement choice there. `.env.example` keeps the 8 GB+ split.
+
+---
+
+
 # Token throughput kept as objective speed metric in bench output
 
 **Why.** The operator clarified that token-count/throughput speed is
