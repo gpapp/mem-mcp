@@ -438,16 +438,18 @@ server (`192.168.0.30`, Ollama 0.40.22, Tesla P40 24GB) on the expanded
 next-size candidate list, after the local-card comparison showed roughly a
 12× speedup on identical granite3.3:2b settings (57.2 s vs 697.7 s for the
 90-case vendor run; 682 vs 56 prompt tok/s and 66.6 vs 5.4 answer tok/s).
-The final set contains 20 chat models (the previous 12 candidates plus
+The final set contains 23 chat models (the previous 12 candidates plus
 gemma-4-E4B QAT, Falcon-H1-3B, granite3.3:8b, granite4:tiny-h, Aya Expanse 8B,
-the two Gemma-4 Q6_K builds from unsloth, granite4.2:8b and
-Ministral-3-8B; the earlier Falcon-1.5B/SmolLM3 pair and dropped candidates
-were left out of the chain), each at vendor-card sampling and `--fixed`, 90
+the two Gemma-4 Q6_K builds from unsloth, granite4.2:8b, Ministral-3-8B and
+qwen3.5:9b, Falcon-H1-7B, rnj-1:8b; the earlier Falcon-1.5B/SmolLM3 pair and
+dropped candidates were left out of the chain), each at vendor-card sampling and `--fixed`, 90
 cases, `think: False`, `num_ctx` 16332, one resident at a time and
 `keep_alive: 0` between models. Two runs are the valid 2026-12-16
 granite3.3:2b runs; the other 38 were rerun 2026-12-17 after the server
-went down, the two Q6_K Gemma runs and the two 8B candidates (granite4.2:8b,
-Ministral-3-8B) were added on 2026-12-17. All 3,600 runs are non-error and non-empty.
+went down, the Q6_K Gemma runs, the two 8B candidates and the next-three candidates were
+added on 2026-12-17. All runs are non-error and non-empty except rnj-1:8b,
+which failed all 90 calls in each condition with llama-server
+`GGML_ASSERT(hparams.is_swa_any())` (HTTP 500).
 
 Scoring now keeps only objective contract checks; keyword and merge quality
 are judged manually per answer against the entry text / source records
@@ -468,6 +470,8 @@ row, and the bench summary reports the same rates.
 | Aya Expanse 8B | fixed | 5.06 | 12/8/8 | 4.20 | 0 | 1.00 (0/1) | 8 | 3/4 | 3.90 | 0 | 0 | 0/0 | 299 | 31.6 |
 | Falcon-H1-3B | vendor | 1.89 | 15/13/13 | 4.13 | 0 | 1.00 (0/1) | 7 | 2/0 | 3.90 | 1 | 0 | 0/0 | 378 | 45.7 |
 | Falcon-H1-3B | fixed | 1.89 | 15/13/13 | 3.53 | 0 | 1.00 (0/1) | 10 | 2/0 | 3.90 | 1 | 0 | 0/0 | 426 | 45.5 |
+| Falcon-H1-7B | vendor | 4.60 | 15/14/11 | 4.40 | 0 | 1.00 (0/1) | 10 | 1/0 | 4.50 | 0 | 0 | 0/0 | 278 | 25.1 |
+| Falcon-H1-7B | fixed | 4.60 | 15/14/11 | 4.80 | 0 | 1.00 (0/1) | 10 | 1/0 | 4.50 | 0 | 1 | 0/0 | 265 | 24.8 |
 | gemma3:4b | vendor | 3.35 | 13/10/14 | 4.40 | 0 | 0.95 (4/1) | 6 | 4/0 | 4.30 | 0 | 0 | 0/0 | 336 | 39.6 |
 | gemma3:4b | fixed | 3.35 | 13/10/14 | 4.40 | 0 | 0.95 (4/1) | 8 | 4/0 | 4.30 | 0 | 0 | 0/0 | 409 | 41.8 |
 | gemma-4-E2B Q6_K | vendor | 5.49 | 13/13/12 | 4.60 | 0 | 1.00 (0/1) | 8 | 4/0 | 4.70 | 0 | 0 | 0/0 | 496 | 59.3 |
@@ -502,6 +506,10 @@ row, and the bench summary reports the same rates.
 | qwen3.5:2b | fixed | 1.95 | 14/14/13 | 4.00 | 0 | 1.00 (0/4) | 8 | 1/1 | 4.40 | 0 | 2 | 0/0 | 563 | 58.6 |
 | qwen3.5:4b | vendor | 3.32 | 15/14/12 | 3.27 | 0 | 0.94 (2/1) | 10 | 4/0 | 4.20 | 0 | 0 | 0/0 | 362 | 31.4 |
 | qwen3.5:4b | fixed | 3.32 | 15/14/12 | 3.53 | 0 | 1.00 (0/1) | 10 | 4/0 | 4.20 | 0 | 0 | 0/0 | 390 | 32.9 |
+| qwen3.5:9b | vendor | 6.55 | 15/14/11 | 4.27 | 0 | 1.00 (0/1) | 10 | 3/0 | 4.40 | 0 | 0 | 0/0 | 240 | 23.0 |
+| qwen3.5:9b | fixed | 6.55 | 15/14/11 | 4.53 | 0 | 1.00 (0/1) | 10 | 3/0 | 4.40 | 0 | 1 | 0/0 | 237 | 22.3 |
+| rnj-1:8b | vendor | 5.11 | — | — | — | — | — | — | — | — | — | 90/90 | — | — |
+| rnj-1:8b | fixed | 5.11 | — | — | — | — | — | — | — | — | — | 90/90 | — | — |
 | Tiny Aya | vendor | 2.14 | 12/9/10 | 3.47 | 1 | 0.92 (5/1) | 8 | 3/0 | 4.00 | 0 | 0 | 0/0 | 802 | 41.5 |
 | Tiny Aya | fixed | 2.14 | 12/9/11 | 4.33 | 0 | 1.00 (0/1) | 8 | 3/0 | 4.00 | 0 | 3 | 0/0 | 862 | 45.8 |
 
@@ -544,8 +552,8 @@ VRAM is the pulled tag size (weights in GB); resident VRAM adds KV-cache and Oll
   reaches 11/12 and 12/12 with zero wrong binds, while granite3.3:2b's
   bind remains the incumbent's weak slot (1/12 vendor, 8/12 fixed).
   Rewrite echoes are 1-5 per row; live smalltalk leaks are rare (0-4 cases
-  of 7, granite3.3:2b worst at 4/3 with Tiny Aya fixed at 3). All 3,600
-  runs are error-free and empty-free.
+  of 7, granite3.3:2b worst at 4/3 with Tiny Aya fixed at 3). All
+  runs except the rnj-1:8b failure rows are error-free and empty-free.
 - **Q6_K Gemma variants (unsloth GGUF, tested 2026-12-17).** E2B Q6_K
   scores slightly higher manual merge (4.70/4.90 vs QAT 4.70/4.80) and
   keywords (4.60/4.53 vs 4.13/4.53) but lowers vendor scope
@@ -566,6 +574,18 @@ VRAM is the pulled tag size (weights in GB); resident VRAM adds KV-cache and Oll
   preserved), bind swings 6→10/12 and scope is 13/13/11 vendor; it is also
   slower (217/248 prompt tok/s; 30.0/32.9 answer tok/s; 6.02 GB). Neither
   earns a swap; both were removed from the server after evaluation.
+- **Next-three candidates (qwen3.5:9b, Falcon-H1-7B, rnj-1:8b; tested
+  2026-12-17).** qwen3.5:9b has scope 15/14/11 both conditions, manual
+  keywords 4.27/4.53 and merge 4.40 (conflict not preserved), bind 10/12,
+  but is slow (240/237 prompt tok/s, 23.0/22.3 answer tok/s) in 6.55 GB.
+  Falcon-H1-7B scores the best fixed-sampling manual keywords (4.80) and
+  4.40 vendor, merge 4.50, scope 15/14/11 and bind 10/12, but is slower
+  than QAT (278/265 prompt tok/s, 25.1/24.8 answer tok/s; 4.60 GB) and its
+  merge stays below QAT; extraction remains granite3.3:2b on speed and
+  real-text evidence. rnj-1:8b is unusable on Ollama 0.40.22: every call
+  fails with `GGML_ASSERT(hparams.is_swa_any()) failed`, so its metrics are
+  shown as — and it was removed. None earns a swap; all three were removed
+  from the server after evaluation.
 - **Historical-selection caution.** The removed mechanical tests
   (`invented_share`, `retention`/`retention_min`) could favour models that
   copied or repeated source wording over models that accurately

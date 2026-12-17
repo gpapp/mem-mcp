@@ -362,8 +362,11 @@ also tested in December 2026; neither earned a swap (E2B Q6 was heavier/slower
 with lower vendor scope and bind; E4B Q6 was slower with a fixed-sampling
 merge collapse). Larger 8B candidates `granite4.2:8b` and `Ministral-3-8B`
 also failed to displace QAT in 2026-12-17 tests (slower; weaker manual
-merge, and Ministral's bind/conflict handling was unstable). Keep
-`MEM_EMBEDDER_MODEL` on `nomic-embed-text` regardless of card size.
+merge, and Ministral's bind/conflict handling was unstable). The next
+follow-up `qwen3.5:9b`, `Falcon-H1-7B` and `rnj-1:8b` likewise did not
+earn a swap; `rnj-1:8b` additionally failed every call in the Ollama
+0.40.22 runner. Keep `MEM_EMBEDDER_MODEL` on `nomic-embed-text` regardless
+of card size.
 
 ## Testing
 

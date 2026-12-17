@@ -5,6 +5,24 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Next 8B candidates tested and documented (no swap; rnj-1 unusable)
+
+**Why.** The operator approved testing the next modern ~8-9B candidates
+(qwen3.5:9b, rnj-1:8b, Falcon-H1-7B) against the judgement default.
+
+**What shipped.** Pulled and benched all three (vendor/--fixed, 90 cases).
+qwen3.5:9b: scope 15/14/11 both, manual kw 4.27/4.53, merge 4.40, bind 10,
+slow (240/237 pt/s, 23.0/22.3 at/s, 6.55 GB). Falcon-H1-7B: manual kw
+4.40/4.80, merge 4.50, scope 15/14/11, bind 10, slower (278/265 pt/s,
+25.1/24.8 at/s, 4.60 GB). Neither beats QAT overall. rnj-1:8b failed all
+90 calls in both conditions with llama-server `GGML_ASSERT(hparams.is_swa_any())`
+(HTTP 500) on Ollama 0.40.22. Added sorted rows + reading to
+docs/tiny-model-tests.md (23 models / 4,140 entries), updated README and
+.env.example, and removed the three test models from the server.
+
+---
+
+
 # AGENTS.md Ollama references updated for split compose layout
 
 **Why.** Following the local-Ollama compose split, AGENTS.md still had the
