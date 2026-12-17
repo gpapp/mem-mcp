@@ -357,8 +357,11 @@ cards). Gemma-4 E2B QAT has the best manual merge score (4.70/4.80) with
 strong scope and clean people extraction, so it is the judgement default
 from 8 GB up. Nemotron-3-nano:4b is the only strong judgement/live model
 that fits a 4 GB card, and it has the best measured live-note quality where
-it can stay resident (16-24 GB). Keep `MEM_EMBEDDER_MODEL` on
-`nomic-embed-text` regardless of card size.
+it can stay resident (16-24 GB). Q6_K Gemma variants (E2B and E4B) were
+also tested in December 2026; neither earned a swap (E2B Q6 was heavier/slower
+with lower vendor scope and bind; E4B Q6 was slower with a fixed-sampling
+merge collapse). Keep `MEM_EMBEDDER_MODEL` on `nomic-embed-text` regardless
+of card size.
 
 ## Testing
 

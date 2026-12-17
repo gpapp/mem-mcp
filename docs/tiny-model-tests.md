@@ -446,14 +446,14 @@ server (`192.168.0.30`, Ollama 0.40.22, Tesla P40 24GB) on the expanded
 next-size candidate list, after the local-card comparison showed roughly a
 12× speedup on identical granite3.3:2b settings (57.2 s vs 697.7 s for the
 90-case vendor run; 682 vs 56 prompt tok/s and 66.6 vs 5.4 answer tok/s).
-The final set contains 16 chat models (the previous 12 candidates
-plus gemma-4-E4B QAT, Falcon-H1-3B, granite3.3:8b, granite4:tiny-h and Aya
-Expanse 8B; the earlier Falcon-1.5B/SmolLM3 pair and the dropped candidates were
-left out of the chain), each at vendor-card sampling and `--fixed`, 90
+The final set contains 18 chat models (the previous 12 candidates plus
+gemma-4-E4B QAT, Falcon-H1-3B, granite3.3:8b, granite4:tiny-h, Aya Expanse 8B
+and the two Gemma-4 Q6_K builds from unsloth; the earlier Falcon-1.5B/SmolLM3
+pair and the dropped candidates were left out of the chain), each at vendor-card sampling and `--fixed`, 90
 cases, `think: False`, `num_ctx` 16332, one resident at a time and
 `keep_alive: 0` between models. Two runs are the valid 2026-12-16
 granite3.3:2b runs; the other 38 were rerun 2026-12-17 after the server
-went down. All 2,880 runs are non-error and non-empty.
+went down, and the two Q6_K Gemma runs were added on 2026-12-17. All 3,240 runs are non-error and non-empty.
 
 Scoring now keeps only objective contract checks; keyword and merge quality
 are judged manually per answer against the entry text / source records
@@ -484,6 +484,10 @@ row, and the bench summary reports the same rates.
 | granite4:micro | fixed | 12/14/4 | 3.87 | 0 | 0.95 (4/1) | 10 | 3/3 | 3.30 | 0 | 0 | 0/0 | 606 | 57.7 |
 | granite4:tiny-h | vendor | 13/14/12 | 3.80 | 0 | 0.86 (8/1) | 9 | 4/3 | 4.00 | 1 | 3 | 0/0 | 440 | 50.6 |
 | granite4:tiny-h | fixed | 13/14/12 | 3.67 | 0 | 0.94 (2/1) | 9 | 4/3 | 4.00 | 1 | 4 | 0/0 | 443 | 53.6 |
+| gemma-4-E2B Q6_K | vendor | 13/13/12 | 4.60 | 0 | 1.00 (0/1) | 8 | 4/0 | 4.70 | 0 | 0 | 0/0 | 496 | 59.3 |
+| gemma-4-E2B Q6_K | fixed | 14/14/12 | 4.53 | 0 | 1.00 (0/1) | 10 | 4/0 | 4.90 | 0 | 0 | 0/0 | 551 | 62.3 |
+| gemma-4-E4B Q6_K | vendor | 16/15/10 | 4.60 | 0 | 1.00 (0/1) | 9 | 4/2 | 4.50 | 0 | 0 | 0/0 | 345 | 34.8 |
+| gemma-4-E4B Q6_K | fixed | 16/15/11 | 4.67 | 0 | 1.00 (0/1) | 10 | 4/2 | 4.10 | 1 | 0 | 0/0 | 328 | 35.8 |
 | gemma-4-E2B QAT | vendor | 15/14/12 | 4.13 | 0 | 1.00 (0/1) | 9 | 4/2 | 4.70 | 0 | 0 | 0/0 | 519 | 58.4 |
 | gemma-4-E2B QAT | fixed | 14/14/12 | 4.53 | 0 | 1.00 (0/1) | 10 | 4/0 | 4.80 | 0 | 0 | 0/0 | 631 | 74.1 |
 | gemma-4-E4B QAT | vendor | 15/14/11 | 3.67 | 0 | 1.00 (0/1) | 10 | 5/2 | 4.50 | 0 | 0 | 0/0 | 391 | 36.0 |
@@ -540,8 +544,18 @@ row, and the bench summary reports the same rates.
   reaches 11/12 and 12/12 with zero wrong binds, while granite3.3:2b's
   bind remains the incumbent's weak slot (1/12 vendor, 8/12 fixed).
   Rewrite echoes are 1-5 per row; live smalltalk leaks are rare (0-4 cases
-  of 7, granite3.3:2b worst at 4/3 with Tiny Aya fixed at 3). All 2,880
+  of 7, granite3.3:2b worst at 4/3 with Tiny Aya fixed at 3). All 3,240
   runs are error-free and empty-free.
+- **Q6_K Gemma variants (unsloth GGUF, tested 2026-12-17).** E2B Q6_K
+  scores slightly higher manual merge (4.70/4.90 vs QAT 4.70/4.80) and
+  keywords (4.60/4.53 vs 4.13/4.53) but lowers vendor scope
+  (13/13/12 vs 15/14/12), bind (8/10 vs 9/10), costs more VRAM
+  (5.49 vs 4.34 GB) and is slower (496/551 vs 519/631 prompt tok/s;
+  59.3/62.3 vs 58.4/74.1 answer tok/s). E4B Q6_K has the best scope
+  (16/15/10-11) and manual keywords (4.60/4.67) but its merge collapses
+  under fixed sampling (4.10, 1 invented answer, 8 missing facts) and it
+  is much slower (34.8/35.8 answer tok/s, 8.07 GB). Neither earns a swap;
+  both Q6 test models were dropped from the server after evaluation.
 - **Historical-selection caution.** The removed mechanical tests
   (`invented_share`, `retention`/`retention_min`) could favour models that
   copied or repeated source wording over models that accurately

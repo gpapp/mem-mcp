@@ -5,6 +5,23 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Gemma-4 Q6_K variants tested and dropped (no swap)
+
+**Why.** The operator asked to add Gemma Q6 tests after the QAT comparison.
+
+**What shipped.** Pulled `hf.co/unsloth/gemma-4-E2B-it-GGUF:Q6_K` and
+E4B Q6_K, ran vendor/--fixed 90-case benches (both error-free), and
+manually judged their keyword/merge answers on the same rubric. Recorded
+the two rows and reading in `docs/tiny-model-tests.md` (P40 table now 18
+models / 3,240 runs) and noted the no-swap result in README. E2B Q6_K had
+slightly better manual merge/keywords but lower vendor scope/bind, more
+VRAM and slower tokens; E4B Q6_K had top scope/keywords but repeated the
+fixed-sampling merge weakness and was much slower. Both Q6 test models
+were removed from the server, leaving only the recommended set.
+
+---
+
+
 # .env.example model comments updated with measured findings
 
 **Why.** The operator asked for the benchmark findings to be reflected in
