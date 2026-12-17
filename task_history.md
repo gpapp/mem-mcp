@@ -5,6 +5,20 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Token throughput kept as objective speed metric in bench output
+
+**Why.** The operator clarified that token-count/throughput speed is
+objective and must stay while mechanical quality proxies are removed.
+
+**What shipped.** `model_bench.py` summary markdown now includes explicit
+per-model/role `prompt tok/s` and `answer tok/s` columns alongside wall
+seconds (raw outputs already carried `prompt_tokens`/`answer_tokens`);
+`docs/tiny-model-tests.md` P40 table records the same two speed columns.
+Token-count helpers for the retired word-overlap proxies were not restored.
+
+---
+
+
 # Dropped duplicate Gemma-4 candidate from tests and docs
 
 **Why.** The operator noted one candidate duplicates the official

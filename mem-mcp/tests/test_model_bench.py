@@ -227,6 +227,8 @@ class PipelineTests(unittest.TestCase):
         markdown = mb.to_markdown(results)
         self.assertIn("## Raw outputs", markdown)
         self.assertIn('"client": "EPAM"', markdown)
+        self.assertIn("prompt tok/s", markdown)
+        self.assertIn("answer tok/s", markdown)
 
     def test_the_long_people_fixture_is_actually_long(self):
         """The failure it reproduces is length-dependent; a short fixture cannot see it."""

@@ -2422,7 +2422,8 @@ def summarise(results: dict) -> dict:
     for run in results["runs"]:
         key = (run["model"], run["think"], run["role"])
         bucket = table.setdefault(key, {"n": 0, "errors": 0, "degen": 0,
-                                        "seconds": [], "score": {}})
+                                        "seconds": [], "prompt_tokens": [],
+                                        "answer_tokens": [], "score": {}})
         bucket["n"] += 1
         if run.get("error"):
             bucket["errors"] += 1
@@ -2430,6 +2431,8 @@ def summarise(results: dict) -> dict:
         if run["score"].get("degenerate"):
             bucket["degen"] += 1
         bucket["seconds"].append(run.get("seconds") or 0)
+        bucket["prompt_tokens"].append(run.get("prompt_tokens") or 0)
+        bucket["answer_tokens"].append(run.get("answer_tokens") or 0)
         for name, value in run["score"].items():
             if isinstance(value, bool):
                 bucket["score"][name] = bucket["score"].get(name, 0) + int(value)
@@ -2447,8 +2450,8 @@ def to_markdown(results: dict) -> str:
         lines += [f"- thinking not supported by: {', '.join(sorted(set(results['thinking_unsupported'])))}", ""]
 
     lines += ["## Summary", "",
-              "| model | think | role | n | err | degenerate | s (mean) | objective |",
-              "|---|---|---|---|---|---|---|---|"]
+              "| model | think | role | n | err | degenerate | s (mean) | prompt tok/s | answer tok/s | objective |",
+              "|---|---|---|---|---|---|---|---|---|---|"]
     for (model, think, role), bucket in sorted(summarise(results).items()):
         bits = []
         for name, value in sorted(bucket["score"].items()):
@@ -2456,10 +2459,13 @@ def to_markdown(results: dict) -> str:
                 bits.append(f"count mean={statistics.mean(value):.1f}")
             else:
                 bits.append(f"{name}={value}")
-        lines.append("| {} | {} | {} | {} | {} | {} | {:.1f} | {} |".format(
+        total_seconds = sum(bucket["seconds"])
+        prompt_rate = sum(bucket["prompt_tokens"]) / total_seconds if total_seconds else 0.0
+        answer_rate = sum(bucket["answer_tokens"]) / total_seconds if total_seconds else 0.0
+        lines.append("| {} | {} | {} | {} | {} | {} | {:.1f} | {:.1f} | {:.1f} | {} |".format(
             _cell(model), think, role, bucket["n"], bucket["errors"], bucket["degen"],
             statistics.mean(bucket["seconds"]) if bucket["seconds"] else 0.0,
-            _cell("; ".join(bits))))
+            prompt_rate, answer_rate, _cell("; ".join(bits))))
     lines.append("")
 
     lines += ["## Raw outputs", "",
