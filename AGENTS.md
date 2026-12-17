@@ -9,13 +9,16 @@
 ```powershell
 # Setup
 cp .env.example .env
-# Edit .env: set MEM_NEO4J_PASSWORD and NEO_PASS
+# Edit .env: set MEM_NEO4J_PASSWORD and NEO_PASS, and the MEM_LLM_URL /
+# MEM_EMBEDDER_URL endpoints (external LAN Ollama by default; local fallback
+# in docker-compose.ollama.yml)
 
-# Infra (must run first)
-docker-compose up -d
-docker exec ollama ollama pull nomic-embed-text
-docker exec ollama ollama pull granite3.3:2b
-docker exec ollama ollama pull nemotron-3-nano:4b
+# Infra (must run first: Qdrant, Neo4j, mem-mcp)
+docker compose up -d
+# Optional local Ollama container only when not using the external server:
+# docker compose -f docker-compose.ollama.yml up -d
+# Pull the configured models into whichever Ollama the .env points at
+# (nomic-embed-text, granite3.3:2b, and the judgement/live models).
 
 # Local dev (infra must be running)
 .\.venv\Scripts\Activate.ps1
@@ -27,7 +30,7 @@ python mem-mcp\server.py
 After completing any code changes:
 1. Run `python -m py_compile <file.py>` to verify syntax
 2. If successful, commit and push to git
-3. If running in Docker, rebuild and restart: `docker-compose up -d --build mem-mcp` (or pull + rebuild on the target machine)
+3. If running in Docker, rebuild and restart: `docker compose up -d --build mem-mcp` (or pull + rebuild on the target machine)
 4. **Do NOT attempt to access Docker or databases directly** — containers run on a remote machine; only use git to push changes (the ops team deploys)
 
 ### Focused Tests
@@ -48,7 +51,7 @@ Run `git -c core.whitespace=cr-at-eol diff --check` after documentation or code 
 
 ### Image Build
 
-All three backing services are pinned to an exact tag — `qdrant/qdrant:v1.19.1`, `neo4j:5.26.0`, `ollama/ollama:0.40.22`. They were all `:latest` at one point, which meant `docker-compose up -d --build` silently upgraded them. Two concrete consequences, not hypothetical ones: Ollama moved its embed route across versions (hence the dual `/api/embeddings` + `/api/embed` client), and `backup.py` depends on Qdrant's snapshot create/download/upload API, so an unpinned major bump there would make a savepoint unrestorable rather than fail visibly. When bumping, change the tag deliberately and expect to re-run the backup round trip.
+The three backing-service images are pinned to exact tags — `qdrant/qdrant:v1.19.1` and `neo4j:5.26.0` in `docker-compose.yml`, and `ollama/ollama:0.40.22` in the optional `docker-compose.ollama.yml`. They were all `:latest` at one point, which meant a rebuild/upgrade silently moved them. Two concrete consequences, not hypothetical ones: Ollama moved its embed route across versions (hence the dual `/api/embeddings` + `/api/embed` client), and `backup.py` depends on Qdrant's snapshot create/download/upload API, so an unpinned major bump there would make a savepoint unrestorable rather than fail visibly. When bumping, change the tag deliberately and expect to re-run the backup round trip.
 
 `mem-mcp/Dockerfile` pins `# syntax=docker/dockerfile:1` and installs Python deps with `RUN --mount=type=cache,target=/root/.cache/pip`. Wheels live in a BuildKit cache that survives rebuilds, so a rebuild after a source-only change no longer re-downloads PyPI. Do not reintroduce `--no-cache-dir` — it disables the mount and is the reason the layer grew on every build. `mem-mcp/.dockerignore` keeps `__pycache__`, `logs/`, and `backup/` out of the build context, since `COPY . .` would otherwise ship them into the image.
 
@@ -77,7 +80,7 @@ then delete the section from `tasks.md`. A task that is partly done stays in
 | App | 8086 (Docker), 8080 (internal) | Unified: GUI `/gui`, MCP `/mcp`, REST `/api/*` |
 | Qdrant | 6333 | Internal only, not exposed to host |
 | Neo4j | 7687 | Internal only |
-| Ollama | 11434 | Internal only |
+| Ollama | 11434 | External LAN server per `.env`; optional local fallback in `docker-compose.ollama.yml` |
 | nginx | /mem-mcp | Proxy mount point (must include in all URL configs) |
 
 **Source layout** (`mem-mcp/`): app modules live in `src/mem_mcp/` grouped by

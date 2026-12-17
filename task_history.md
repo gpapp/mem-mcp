@@ -5,6 +5,21 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# AGENTS.md Ollama references updated for split compose layout
+
+**Why.** Following the local-Ollama compose split, AGENTS.md still had the
+old single-stack setup commands, Docker Compose invocation and architecture
+row.
+
+**What shipped.** Updated Dev Commands to `docker compose up -d` plus the
+optional `docker-compose.ollama.yml` fallback and generic model-pull note;
+updated the Image Build wording to pin qdrant/neo4j in docker-compose.yml and
+ollama in docker-compose.ollama.yml; updated the architecture table's Ollama
+row for the external LAN server / optional local fallback.
+
+---
+
+
 # Local Ollama moved out of docker-compose.yml into docker-compose.ollama.yml
 
 **Why.** Production Ollama runs on the external LAN server, and the operator
