@@ -24,7 +24,7 @@ candidates this script has no access to.  The report says so.
 What it does NOT do
 -------------------
 It does not decide anything.  Every role's answer is also scored objectively
-(JSON validity, name recall, retention, filter echo, degenerate decode) because
+(JSON validity, name recall, filter echo, degenerate decode) because
 those numbers are stable, but the judgement that matters -- "is this scope
 verdict actually right", "is this note about the meeting" -- is left in the raw
 output for a reader, and the report prints all of it.
@@ -97,9 +97,6 @@ ROLES = ("scope", "keywords", "people", "people_bind", "search_rewrite",
 #                  0.9 / 0.7 this harness used appears nowhere in it.  The card
 #                  also warns that llama.cpp's default `min_p=0.05` "can lead to
 #                  repetitive output", so min_p is pinned to 0.0 explicitly.
-#   LFM2.5-2.6B    temperature=0.1, top_k=50, repetition_penalty=1.1, and
-#                  "always thinks before it answers" -- the chat template
-#                  inserts the `<think>` tag -- so both modes are the same.
 #   Nemotron-3-Nano-4B
 #                  temperature=1.0 + top_p=0.95 for *reasoning*, 0.6 + 0.95 for
 #                  *tool calling*.  It is never greedy.  think=True takes the
@@ -121,10 +118,6 @@ _SAMPLING = {
     "minicpm": {
         "think": {"temperature": 1.0, "top_p": 0.95, "min_p": 0.0},
         "nothink": {"temperature": 1.0, "top_p": 0.95, "min_p": 0.0},
-    },
-    "lfm": {
-        "think": {"temperature": 0.1, "top_k": 50, "repeat_penalty": 1.1},
-        "nothink": {"temperature": 0.1, "top_k": 50, "repeat_penalty": 1.1},
     },
     "nemotron": {
         "think": {"temperature": 1.0, "top_p": 0.95},
@@ -231,14 +224,10 @@ def schema_for_role(role: str):
 # `num_predict` in production still shows it.
 #
 # It is the reasoning allowance, not a tuning preference, and 1500 was measured
-# to be too small.  `LFM2.5-2.6B` spent **7,530** thinking characters on
-# `handover-epam` and **7,310** on `generic-vector` and was still cut at
-# `done_reason=length` with an empty content field, so those two scope cases
-# were reported as failures the model never had the room to commit.
-# `granite-4.2-3b`'s card states the same requirement in tokens outright:
-# "max_new_tokens=8192 (thinking mode)".  That is the number this constant now
-# carries, so a reasoning model is given the allowance its vendor asks for and
-# the vendor's own figure is the one written down.
+# to be too small.  `granite-4.2-3b`'s card states the requirement in tokens
+# outright: "max_new_tokens=8192 (thinking mode)".  That is the number this
+# constant carries, so a reasoning model is given the allowance its vendor
+# asks for and the vendor's own figure is the one written down.
 #
 # Raising it costs nothing on a model that finishes: the budget is a ceiling and
 # `done_reason=stop` still ends the call when the answer is complete.  It is paid
@@ -246,23 +235,9 @@ def schema_for_role(role: str):
 # that was being misreported as a wrong answer.
 THINK_BUDGET_BONUS = 8192
 
-# The allowance a *model* needs is not the allowance a *card* can pay for.
-# `LFM2.5-2.6B` answered every think-mode case in 3.8-27 s at a 1,500-token
-# allowance. At 8,192 it exceeded a 900 s timeout on all fifteen calls: a 2.0 GB
-# model at a 16k context on this 4 GB card spills to CPU, and a long generation
-# touches every page of that spill. The card, not the model, is what ran out.
-#
-# So the vendor's reasoning budget stays the default and a model that is slower
-# than the card can fund overrides it downwards. An entry here is a measurement
-# (this model, this card), never a preference.
-_THINK_BONUS_OVERRIDE = {
-    "lfm": 2000,
-}
-
-
 def think_bonus_for(model: str) -> int:
     """The reasoning allowance this model gets on this host."""
-    return _THINK_BONUS_OVERRIDE.get(family_for(model), THINK_BUDGET_BONUS)
+    return THINK_BUDGET_BONUS
 
 
 def budget_for(case, think, model=""):
@@ -373,7 +348,7 @@ def chat(base_url: str, model: str, system: str, prompt: str, *,
 # Order matters only for a tag that could match two names, and `granite-4` is
 # deliberately the hyphenated form: `granite3.3:2b` must NOT match it, because
 # that model's card states no sampling and it stays greedy.
-_FAMILIES = ("minicpm", "lfm", "nemotron", "gemma", "granite-4")
+_FAMILIES = ("minicpm", "nemotron", "gemma", "granite-4")
 
 
 def family_for(model: str) -> str:
@@ -399,7 +374,7 @@ def sampling_for(model: str, think: bool, role: str = "", *, fixed: bool = False
     `granite3.3:2b` looping until Ollama aborts the prediction -- so it applies
     to every model, because every model would be handed it.  The family dict is
     what the *model* needs; it is merged last so a vendor requirement (MiniCPM5's
-    temperature 1.0, LFM2.5's 0.1) is not silently overridden by the penalty, and
+    temperature 1.0) is not silently overridden by the penalty, and
     it wins only on the keys it actually sets.  Dropping the role penalty is what
     made the first run report eight repeat-aborts as model failures.
 
@@ -1289,23 +1264,6 @@ MERGE_SYSTEM = (
 # Scoring helpers (objective, boring, stable)
 # ---------------------------------------------------------------------------
 _WORD = re.compile(r"[0-9A-Za-zÄÖÜäöüß]+")
-
-
-def tokens(text: str) -> set:
-    return {w.casefold() for w in _WORD.findall(text or "") if len(w) > 3}
-
-
-def retention(draft: str, source: str) -> float:
-    """Share of the source's content words that survived into the draft.
-
-    This is the property that killed granite on the merge role (90.7/5.1/9.3/14.6
-    against nemotron's 100/99.1/100/98.8): a merge that reads well but drops a
-    record is worse than one that reads badly.
-    """
-    src = tokens(source)
-    if not src:
-        return 1.0
-    return round(len(src & tokens(draft)) / len(src), 3)
 
 
 _TOKEN_RUN = re.compile(r"(\S+)(?:\s+\1\b){3,}")
@@ -2270,10 +2228,6 @@ def score(role: str, case: dict, answer: str) -> dict:
             return out
         cleaned = [w for w in words if isinstance(w, str) and w.strip()]
         out["count"] = len(cleaned)
-        source = tokens(expect.get("source", ""))
-        invented = [w for w in cleaned if not (tokens(w) & source)]
-        out["invented"] = invented
-        out["invented_share"] = round(len(invented) / len(cleaned), 2) if cleaned else 0.0
         out["too_long"] = [w for w in cleaned if len(w.split()) > 3]
         return out
 
@@ -2352,9 +2306,6 @@ def score(role: str, case: dict, answer: str) -> dict:
         text = data.get("text") or ""
         out["title"] = (data.get("title") or "")[:120]
         out["chars"] = len(text)
-        records = expect.get("records", [])
-        out["retention"] = [retention(text, body) for _, body in records]
-        out["retention_min"] = min(out["retention"]) if out["retention"] else 0.0
         return out
 
     if role == "live":
@@ -2482,10 +2433,6 @@ def summarise(results: dict) -> dict:
         for name, value in run["score"].items():
             if isinstance(value, bool):
                 bucket["score"][name] = bucket["score"].get(name, 0) + int(value)
-            elif name == "retention":
-                bucket["score"].setdefault("retention", []).extend(value)
-            elif name == "invented_share":
-                bucket["score"].setdefault("invented_share", []).append(value)
             elif name == "count":
                 bucket["score"].setdefault("count", []).append(value)
     return table
@@ -2505,11 +2452,7 @@ def to_markdown(results: dict) -> str:
     for (model, think, role), bucket in sorted(summarise(results).items()):
         bits = []
         for name, value in sorted(bucket["score"].items()):
-            if name == "retention":
-                bits.append(f"retention min={min(value):.2f} mean={statistics.mean(value):.2f}")
-            elif name == "invented_share":
-                bits.append(f"invented={statistics.mean(value):.0%}")
-            elif name == "count":
+            if name == "count":
                 bits.append(f"count mean={statistics.mean(value):.1f}")
             else:
                 bits.append(f"{name}={value}")

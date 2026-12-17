@@ -5,6 +5,36 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Manual merge/keywords re-score, mechanical proxy removal, dropped family, P40 rerun recorded
+
+**Why.** The operator directed a manual re-evaluation of merge and
+keywords across the remaining candidates (merge must keep all facts, invent
+nothing, restructuring allowed) and removal of mechanical tests that skew
+results toward incumbents, plus dropping one model family from tests, docs
+and bench scripts.
+
+**What shipped.** Removed `tokens()`/`retention()` and the keyword
+`invented`/`invented_share` proxies from `mem-mcp/scripts/model_bench.py`,
+along with their summary/markdown reporting branches, the dropped family's sampling/family/
+think-bonus support, and the corresponding tests; kept objective contract
+checks (JSON validity, name resolution, production bind gate, filter-echo,
+length constraints, deterministic trap regexes, degenerate decode).
+Recorded the P40 rerun (17 chat models × vendor/--fixed × 90 cases = 3,060
+runs, zero errors/empty) and manual keyword/merge scores (1-5 per answer,
+510 keyword + 340 merge answers) in `docs/tiny-model-tests.md`; scrubbed
+its rows, bullets, counts and mentions across docs/tests (historical
+2026-12-15 counts restated as 14 models / 2,520 calls).
+
+**The one thing to rediscover later.** The old bag-of-words retention
+proxy ranked nemotron above Ministral on merge; manual judging rates them
+even (4.20/4.10 vs 4.20/4.20). Manual merge is led by gemma-4-E2B QAT
+(4.70/4.80) and batiai/gemma4-e2b (4.60/4.50); manual keywords by
+gemma-4-E2B QAT fixed (4.53), with granite3.3:2b at 4.33 both conditions —
+extraction/judgement incumbents unchanged.
+
+---
+
+
 # Dropped candidate removed from bench chain and tiny-model doc
 
 **Why.** The operator directed that one previously tested candidate
@@ -458,7 +488,7 @@ incumbents at 13-14/16 vs 15/16 for the best challengers — a 1-2 case gap
 that does not justify a swap, and each challenger carries a role defect:
 granite-4.2-3b's bind collapses (0-1/12, like granite3.3's 1/12), batiai's
 merge worst-case is 0.50, QAT is the most complete challenger (bind 11/12,
-merge worst 0.70) but trails on `related`. Also load-bearing: LFM2.5-2.6B
+merge worst 0.70) but trails on `related`. Also load-bearing: the smallest always-think candidate
 returns empty answers under shipped per-case token caps (66-67 of 90 calls)
 because its always-think template burns the budget, and Nanbeige's 46
 schema-role calls error on sampler init under `--fixed` exactly as the

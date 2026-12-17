@@ -28,8 +28,9 @@ matter are kept below, and the history remains in `task_history.md` and git.
 
 Every number in this file was recalculated from the test-log artifacts
 (not production runtime logs): the 36 `bench_big` bench.json files
-(17 models x vendor/--fixed x 90 calls = 3,060; one candidate was dropped
-from this record on 2026-12-16 and its rows removed), `extract_results.json`
+(14 models x vendor/--fixed x 90 calls = 2,520; one candidate was dropped
+from this record on 2026-12-16 and three earlier candidates on 2026-12-17,
+with their rows removed), `extract_results.json`
 + `extract_results_gemmas.json` + `extract_corpus.json` (32 entries,
 43 windows), `shadow_results.json` (36 items), and the local judged
 score files. Unified conventions: scope context is post-guard approx
@@ -40,7 +41,11 @@ invented_share is the mean over the 15 scored cases of invented/count
 (the 0/0 no-people case is excluded from the mean but its
 hallucinations count in totals); merge is over scored runs; rewrite
 filter-echo sums echoed terms (list lengths, so a two-term echo
-counts 2); the err cell is errors / (empty-or-error runs); shadow
+counts 2); the err cell is errors / (empty-or-error runs). The keyword
+invented_share and merge retention columns below are historical: both
+lexical-overlap proxies were removed from the harness on 2026-12-17 and
+superseded by the manual keyword/merge scores in the P40 section at the
+end of this file. Shadow
 pair agreement is (client, context), excluding related. Under these
 conventions 34/36 all-roles rows matched the previous table exactly;
 the phi4-mini rows were verified manually (alias), Ministral's
@@ -90,18 +95,22 @@ rewrite filter-echo 3/3 stands under the sum-of-terms convention.
 - Scope scoring resolves client/context against each case's own client list
   (coded cases use `CODED_CLIENTS`) and scores `related` (resolved against
   stored client names; projects/phrases/chosen client never count).
-- Keywords scoring: invented share (returned terms sharing no token with
-  the source) and >3-word term count. People scoring: recall, hallucinated
-  names, speaker-label and parenthetical flags.
+- Keywords scoring: >3-word term count only; keyword quality is judged
+  manually against the entry text. The old lexical `invented_share` proxy
+  was removed from the harness on 2026-12-17 because it penalised valid
+  paraphrase. People scoring: recall, hallucinated names, speaker-label and
+  parenthetical flags. Merge scoring records JSON validity/title/chars only;
+  the old bag-of-words `retention`/`retention_min` proxy was removed for
+  the same reason.
 - `--fixed` mode + `schema_for_role()` pinned by `FixedPipelineTests`;
   coded sample pinned by `CodedCasesTests`.
 
 ## Full all-roles rerun results (2026-12-15)
 
-Completed 2026-12-15 (started 10:35:05, finished 13:16:55): all 18 pulled
-chat models × vendor-card sampling and `--fixed` × all seven bench roles,
-`think: False`, `num_ctx` 16332, one resident at a time, `bench.json`
-persisted after every call (3,060 calls in the table below). The two earlier stopped runs
+Completed 2026-12-15 (started 10:35:05, finished 13:16:55): all 14
+remaining pulled chat models × vendor-card sampling and `--fixed` × all
+seven bench roles, `think: False`, `num_ctx` 16332, one resident at a time,
+`bench.json` persisted after every call (2,520 calls in the table below). The two earlier stopped runs
 (scope/keywords/people only, on the previous labelled sample and then the
 renamed sample) were discarded; their preliminary chat-only reading —
 no switch justified, post-guard context gap ~1/16 — is what this table
@@ -135,21 +144,15 @@ conditions).
 | granite-4.2-3b-GGUF:Q4_K_M | fixed | 15/15/13 | 0.023 (3) | 0.93 (1/0) | 0 | 3/3 | 0.73 (0.55) | 0 | 0/0 |
 | gemma-4-E2B-it-qat-q4_0 (official) | vendor | 14/15/9 | 0.013 (2) | 1.00 (0/1) | 11 | 3/3 | 0.80 (0.70) | 0 | 0/0 |
 | gemma-4-E2B-it-qat-q4_0 (official) | fixed | 14/15/12 | 0.007 (1) | 1.00 (0/1) | 11 | 4/1 | 0.81 (0.71) | 0 | 0/0 |
-| LFM2.5-2.6B-GGUF:Q4_K_M | vendor | 0/0/0 | 0.000 (0) | 1.00† (0/0) | 2 | 0/0 | 0.81 (0.50) | 1 | 0/66 |
-| LFM2.5-2.6B-GGUF:Q4_K_M | fixed | 0/0/0 | 0.000 (0) | 1.00† (0/0) | 2 | 0/0 | 0.86 (0.77) | 0 | 0/67 |
 | Ministral-3-3B:Q4_K_M | vendor | 13/15/15 | 0.010 (1) | 0.50 (16/0) | 9 | 3/3 | 0.68 (0.58) | 0 | 0/0 |
 | Ministral-3-3B:Q4_K_M | fixed | 13/15/15 | 0.013 (2) | 1.00 (0/0) | 9 | 3/3 | 0.68 (0.58) | 0 | 0/0 |
 | SmolLM3-3B:Q4_K_M | vendor | 14/14/15 | 0.015 (2) | 0.62† (9/0) | 9 | 4/0 | 0.87 (0.50) | 0 | 0/0 |
 | SmolLM3-3B:Q4_K_M | fixed | 14/14/15 | 0.053 (10) | 0.83 (8/5) | 9 | 4/0 | 0.87 (0.50) | 2 | 0/0 |
-| LFM2.5-1.2B-Instruct:Q4_K_M | vendor | 12/13/2 | 0.393 (39) | 0.95 (4/4) | 0 | 1/1 | 0.58 (0.30) | 6 | 0/0 |
-| LFM2.5-1.2B-Instruct:Q4_K_M | fixed | 12/13/1 | 0.223 (34) | 0.93 (1/6) | 3 | 1/0 | 0.62 (0.46) | 6 | 0/0 |
-| LFM2-2.6B-GGUF:Q4_K_M | vendor | 13/13/4 | 0.056 (6) | 0.64 (14/1) | 7 | 3/1 | 0.66 (0.48) | 1 | 0/0 |
-| LFM2-2.6B-GGUF:Q4_K_M | fixed | 14/15/3 | 0.043 (5) | 0.80 (8/1) | 8 | 4/1 | 0.68 (0.54) | 2 | 0/0 |
 | Falcon-H1-1.5B-Deep:Q4_K_M | vendor | 14/14/10 | 0.000 (0) | 1.00 (0/1) | 9 | 3/2 | 0.82 (0.57) | 2 | 0/0 |
 | Falcon-H1-1.5B-Deep:Q4_K_M | fixed | 14/14/10 | 0.007 (1) | 1.00 (0/1) | 9 | 3/2 | 0.82 (0.57) | 3 | 0/0 |
 | Tiny Aya Global (NeonIH) | vendor | 12/14/10 | 0.016 (2) | 0.92 (5/1) | 8 | 3/0 | 0.68 (0.50) | 1 | 0/0 |
 | Tiny Aya Global (NeonIH) | fixed | 12/13/11 | 0.021 (3) | 1.00 (0/1) | 8 | 3/0 | 0.68 (0.50) | 4 | 0/0 |
-† People recall is the mean over scored cases with non-empty gold (n=14 per row unless noted); unscored (empty or unparseable) answers are excluded from the mean and from the miss/hallucinated totals. Exceptions: granite3.3:2b fixed n=13 (1 unscored, gold 2; over all 14 gold cases with unscored = 0 it reads 0.86, missed 3); LFM2.5-2.6B-GGUF n=4 vendor / n=5 fixed (11/10 empty unscored; over all 14: 0.29/0.36); SmolLM3-3B vendor n=6 (9 unscored, gold 20; over all 14: 0.27, missed 29). † Merge mean/worst for granite-4.2-3b vendor are over 9 scored runs (1 unscored); over 10 with unscored = 0 they are 0.72 (0.00).
+† People recall is the mean over scored cases with non-empty gold (n=14 per row unless noted); unscored (empty or unparseable) answers are excluded from the mean and from the miss/hallucinated totals. Exceptions: granite3.3:2b fixed n=13 (1 unscored, gold 2; over all 14 gold cases with unscored = 0 it reads 0.86, missed 3); SmolLM3-3B vendor n=6 (9 unscored, gold 20; over all 14: 0.27, missed 29). † Merge mean/worst for granite-4.2-3b vendor are over 9 scored runs (1 unscored); over 10 with unscored = 0 they are 0.72 (0.00).
 
 **Reading of the table.**
 
@@ -180,21 +183,11 @@ conditions).
   abstains/breaks shape rather than misbinding); nemotron 4→6/12.
   phi4-mini, both qwen3.5 sizes and batiai score 9–10/12; QAT 11/12. Any future extraction/judgement swap must be scoped
   per role, not per model.
-- **LFM2.5-2.6B fails on shipped token caps:** its always-think GGUF
-  template burns the per-case `num_predict` budget before any visible
-  content, returning empty answers for 66/90 (vendor) and 67/90 (fixed)
-  calls — every scope, keywords and search_rewrite call empty. Its
-  merge answers are non-empty (retention 0.81/0.86) and its table people
-  recall (1.00 / 1.00) is computed over only 4/5 scored answers (11/10
-  empty/unscored); over all 14 gold cases it would be 0.29/0.36;
-  treat the row as a failure except for that merge note.
 - **Related discipline** is the weakest scope slot everywhere
-  (granite4:micro 4/16 both conditions; LFM2.5-1.2B 2→1; Tiny Aya
+  (granite4:micro 4/16 both conditions; Tiny Aya
   fixed context 8 raw/13 guard). Live smalltalk: nemotron 0/0 and
   QAT/batiai/granite-4.2/Ministral 0 both conditions; incumbents'
   granite leaks 3→5.
-- LFM2.5-1.2B-Instruct has the worst keyword invention (0.39 vendor,
-  0.22 fixed; 39/34 invented terms).
 
 Raw tables: `bench.json` per model-condition under
 `/tmp/opencode/bench_big/` (session-local, not committed).
@@ -387,10 +380,10 @@ against linked stamps, and any swap should be rechecked on
 post-schema stamps with this same manual protocol.
 
 
-## Manual judgement of all 3060 bench answers (2026-12-15)
+## Manual judgement of all 2520 bench answers (2026-12-15)
 
 At the operator's direction, every answer from the full all-roles
-rerun (17 models x vendor/--fixed x 90 cases = 3,060) was judged
+rerun (14 models x vendor/--fixed x 90 cases = 2,520) was judged
 manually by the main assistant against the case prompt and gold,
 not by the bench metrics. Rubric per answer: 5 exact+clean,
 4 correct with a minor blemish (fence/`<think>`/headings that
@@ -427,12 +420,6 @@ search_rewrite 15, merge 10, live 7).
 | granite3.3:2b (incumbent extraction) | fixed | 3.97 | C56P27W7E0Z0 | 3.12 | 4.73 | 4.00 | 3.17 | 3.93 | 4.80 | 4.43 |
 | granite4:micro | vendor | 3.82 | C54P29W7E0Z0 | 3.00 | 3.53 | 4.40 | 3.42 | 3.67 | 4.80 | 4.71 |
 | granite4:micro | fixed | 3.93 | C61P22W7E0Z0 | 3.00 | 4.20 | 4.47 | 3.42 | 3.67 | 4.70 | 4.71 |
-| LFM2-2.6B-GGUF | vendor | 3.59 | C52P31W7E0Z0 | 2.81 | 3.80 | 3.27 | 3.83 | 3.47 | 4.40 | 4.29 |
-| LFM2-2.6B-GGUF | fixed | 3.78 | C57P27W6E0Z0 | 2.75 | 4.33 | 4.00 | 3.83 | 3.33 | 4.50 | 4.29 |
-| LFM2.5-1.2B-Instruct-GGUF | vendor | 3.06 | C29P52W9E0Z0 | 2.31 | 2.00 | 4.47 | 2.42 | 3.07 | 3.70 | 4.14 |
-| LFM2.5-1.2B-Instruct-GGUF | fixed | 3.19 | C36P47W7E0Z0 | 2.31 | 2.27 | 4.27 | 2.58 | 3.53 | 3.90 | 4.14 |
-| LFM2.5-2.6B-GGUF | vendor | 1.69 | C19P1W1E0Z69 | 1.00 | 1.00 | 1.93 | 2.08 | 1.00 | 4.10 | 1.57 |
-| LFM2.5-2.6B-GGUF | fixed | 1.66 | C17P1W0E0Z72 | 1.00 | 1.00 | 2.33 | 1.50 | 1.00 | 4.10 | 1.29 |
 | Gemma-4 E2B QAT (official) | vendor | 4.00 | C70P18W2E0Z0 | 3.44 | 4.00 | 4.80 | 4.33 | 3.47 | 4.10 | 4.00 |
 | Gemma-4 E2B QAT (official) | fixed | 4.27 | C78P10W2E0Z0 | 3.94 | 4.80 | 4.80 | 4.08 | 3.73 | 4.40 | 4.00 |
 | granite-4.2-3b-GGUF | vendor | 4.03 | C62P23W5E0Z0 | 4.25 | 3.73 | 4.60 | 2.67 | 3.73 | 4.80 | 4.86 |
@@ -464,7 +451,120 @@ recommendation, acted on 2026-12-15 via the judgement env knobs
 in `.env.example` and the deployment `.env` (effective on the
 next mem-mcp rebuild/restart). Granite-4.2-3b is the best manual scope model
 (4.25/4.44) but its bind is the weakest of the serious
-challengers (2.67/2.83). LFM2.5-2.6B is last
-(1.69/1.66) on empty always-think answers. --fixed vs vendor is
+challengers (2.67/2.83). --fixed vs vendor is
 again a wash overall, with the same named exceptions as the
 metric table.
+
+
+## P40 rerun on the new server (2026-12-16/17)
+
+The 2026-12-15 all-roles set was rerun against the dedicated P40 Ollama
+server (`192.168.0.30`, Ollama 0.40.22, Tesla P40 24GB) on the expanded
+next-size candidate list, after the local-card comparison showed roughly a
+12× speedup on identical granite3.3:2b settings (57.2 s vs 697.7 s for the
+90-case vendor run; 682 vs 56 prompt tok/s and 66.6 vs 5.4 answer tok/s).
+The final set contains 17 chat models (the previous 13 candidates
+plus gemma-4-E4B QAT, Falcon-H1-3B, granite3.3:8b, granite4:tiny-h and Aya
+Expanse 8B; the earlier Falcon-1.5B/SmolLM3 pair and the dropped families were
+left out of the chain), each at vendor-card sampling and `--fixed`, 90
+cases, `think: False`, `num_ctx` 16332, one resident at a time and
+`keep_alive: 0` between models. Two runs are the valid 2026-12-16
+granite3.3:2b runs; the other 38 were rerun 2026-12-17 after the server
+went down. All 3,060 runs are non-error and non-empty.
+
+Scoring now keeps only objective contract checks; keyword and merge quality
+are judged manually per answer against the entry text / source records
+(1-5 scale: keyword quality = accuracy/specificity/coverage/no invented
+filler; merge quality = all source facts kept, nothing invented,
+restructuring allowed, conflicting values both retained). The retired
+`invented_share` and `retention` columns are not shown; the manual keyword
+and merge columns below are the replacement scores, and "inv. flagged"
+counts answers with at least one invented/ungrounded item or invented
+source fact.
+
+| Model | Cond | Scope c/x/r (of16) | Kw manual | Kw inv. flagged (of15) | People recall (miss/hall) | Bind (of12) | Rewrite echo/filter | Merge manual | Merge inv. flagged (of10) | Live smalltalk (cases) | Errors/empty |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Tiny Aya | vendor | 12/9/10 | 3.47 | 1 | 0.92 (5/1) | 8 | 3/0 | 4.00 | 0 | 0 | 0/0 |
+| Tiny Aya | fixed | 12/9/11 | 4.33 | 0 | 1.00 (0/1) | 8 | 3/0 | 4.00 | 0 | 3 | 0/0 |
+| Aya Expanse 8B | vendor | 12/8/7 | 4.40 | 0 | 1.00 (0/1) | 9 | 3/4 | 3.90 | 0 | 0 | 0/0 |
+| Aya Expanse 8B | fixed | 12/8/8 | 4.20 | 0 | 1.00 (0/1) | 8 | 3/4 | 3.90 | 0 | 0 | 0/0 |
+| batiai/gemma4-e2b | vendor | 15/14/12 | 4.07 | 0 | 1.00 (0/1) | 10 | 4/0 | 4.60 | 0 | 0 | 0/0 |
+| batiai/gemma4-e2b | fixed | 15/14/12 | 4.27 | 0 | 1.00 (0/1) | 10 | 4/0 | 4.50 | 0 | 0 | 0/0 |
+| gemma3:4b | vendor | 13/10/14 | 4.40 | 0 | 0.95 (4/1) | 6 | 4/0 | 4.30 | 0 | 0 | 0/0 |
+| gemma3:4b | fixed | 13/10/14 | 4.40 | 0 | 0.95 (4/1) | 8 | 4/0 | 4.30 | 0 | 0 | 0/0 |
+| granite3.3:2b | vendor | 11/9/14 | 4.33 | 0 | 0.93 (1/2) | 1 | 3/0 | 4.00 | 0 | 4 | 0/0 |
+| granite3.3:2b | fixed | 11/9/14 | 4.33 | 0 | 0.92 (1/9) | 8 | 3/0 | 4.00 | 0 | 3 | 0/0 |
+| granite3.3:8b | vendor | 13/12/15 | 4.40 | 0 | 0.96 (1/1) | 7 | 3/0 | 3.80 | 0 | 0 | 0/0 |
+| granite3.3:8b | fixed | 13/12/15 | 4.00 | 2 | 1.00 (0/1) | 9 | 3/0 | 3.80 | 0 | 0 | 0/0 |
+| granite4:micro | vendor | 12/14/5 | 3.60 | 0 | 0.89 (6/1) | 10 | 3/3 | 3.30 | 0 | 0 | 0/0 |
+| granite4:micro | fixed | 12/14/4 | 3.87 | 0 | 0.95 (4/1) | 10 | 3/3 | 3.30 | 0 | 0 | 0/0 |
+| granite4:tiny-h | vendor | 13/14/12 | 3.80 | 0 | 0.86 (8/1) | 9 | 4/3 | 4.00 | 1 | 3 | 0/0 |
+| granite4:tiny-h | fixed | 13/14/12 | 3.67 | 0 | 0.94 (2/1) | 9 | 4/3 | 4.00 | 1 | 4 | 0/0 |
+| gemma-4-E2B QAT | vendor | 15/14/12 | 4.13 | 0 | 1.00 (0/1) | 9 | 4/2 | 4.70 | 0 | 0 | 0/0 |
+| gemma-4-E2B QAT | fixed | 14/14/12 | 4.53 | 0 | 1.00 (0/1) | 10 | 4/0 | 4.80 | 0 | 0 | 0/0 |
+| gemma-4-E4B QAT | vendor | 15/14/11 | 3.67 | 0 | 1.00 (0/1) | 10 | 5/2 | 4.50 | 0 | 0 | 0/0 |
+| gemma-4-E4B QAT | fixed | 14/13/11 | 4.20 | 0 | 1.00 (0/1) | 11 | 4/0 | 3.90 | 0 | 0 | 0/0 |
+| granite-4.2-3b | vendor | 16/16/12 | 3.80 | 0 | 0.93 (1/0) | 5 | 2/1 | 3.50 | 0 | 0 | 0/0 |
+| granite-4.2-3b | fixed | 14/14/13 | 4.00 | 0 | 0.93 (1/0) | 9 | 3/3 | 4.20 | 0 | 0 | 0/0 |
+| Ministral-3-3B | vendor | 13/14/16 | 4.33 | 1 | 0.50 (16/0) | 11 | 3/3 | 4.20 | 2 | 0 | 0/0 |
+| Ministral-3-3B | fixed | 13/14/16 | 4.27 | 0 | 1.00 (0/0) | 12 | 3/3 | 4.20 | 2 | 0 | 0/0 |
+| Falcon-H1-3B | vendor | 15/13/13 | 4.13 | 0 | 1.00 (0/1) | 7 | 2/0 | 3.90 | 1 | 0 | 0/0 |
+| Falcon-H1-3B | fixed | 15/13/13 | 3.53 | 0 | 1.00 (0/1) | 10 | 2/0 | 3.90 | 1 | 0 | 0/0 |
+| nemotron-3-nano:4b | vendor | 14/10/10 | 3.67 | 0 | 0.90 (6/0) | 11 | 4/0 | 4.20 | 0 | 1 | 0/0 |
+| nemotron-3-nano:4b | fixed | 14/10/12 | 3.53 | 0 | 0.88 (5/1) | 11 | 3/0 | 4.10 | 0 | 0 | 0/0 |
+| phi4-mini | vendor | 12/9/12 | 3.53 | 1 | 0.77 (8/0) | 7 | 4/1 | 3.50 | 2 | 1 | 0/0 |
+| phi4-mini | fixed | 12/9/11 | 4.20 | 0 | 0.89 (2/0) | 8 | 4/1 | 3.50 | 2 | 4 | 0/0 |
+| qwen3.5:2b | vendor | 14/14/13 | 3.27 | 4 | 0.79 (9/1) | 8 | 1/1 | 4.40 | 0 | 0 | 0/0 |
+| qwen3.5:2b | fixed | 14/14/13 | 4.00 | 0 | 1.00 (0/4) | 8 | 1/1 | 4.40 | 0 | 2 | 0/0 |
+| qwen3.5:4b | vendor | 15/14/12 | 3.27 | 0 | 0.94 (2/1) | 10 | 4/0 | 4.20 | 0 | 0 | 0/0 |
+| qwen3.5:4b | fixed | 15/14/12 | 3.53 | 0 | 1.00 (0/1) | 10 | 4/0 | 4.20 | 0 | 0 | 0/0 |
+
+**Reading of the P40 rerun.**
+
+- **Speed.** granite3.3:2b remains the fastest model (57 s vendor / 57 s
+  fixed for 90 cases; 682 prompt tok/s, 66.6 answer tok/s). The next-size
+  models are 1.4-2.6× slower on wall time, with granite3.3:8b at 141 s
+  vendor (278 prompt tok/s, 28.8 answer tok/s) and E4B QAT at 93 s
+  (391 prompt tok/s, 36.0 answer tok/s). The P40 is bandwidth-rich and
+  compute-poor on prefill, so prompt-heavy roles still dominate total time.
+- **Scope.** granite-4.2-3b has the best vendor scope (16/16/12; fixed
+  14/14/13), with batiai/gemma4-e2b, gemma-4-E2B QAT and gemma-4-E4B QAT
+  next (15/14/12 or 15/14/11 vendor). granite3.3:2b is weak on scope
+  (11/9/14 both conditions), its known permanent-null risk. The bigger
+  models did not improve related discipline enough to justify a swap:
+  granite3.3:8b is 13/12/15 both conditions, Aya Expanse 8B only 12/8/7-8.
+- **Keywords (manual).** gemma-4-E2B QAT fixed is the top manual row
+  (4.53), followed by Aya Expanse 8B vendor, gemma3:4b and granite3.3:8b
+  vendor at 4.40; extraction incumbent granite3.3:2b scores 4.33 in both
+  conditions, with zero invented/ungrounded keywords flagged. qwen3.5:2b
+  vendor is the clear outlier (3.27, 4 answers with invented terms), while
+  its fixed condition recovers to 4.00 with zero flags. No new model beats
+  granite3.3:2b on keyword quality by a margin that matters; extraction
+  stays granite3.3:2b.
+- **Merge (manual).** gemma-4-E2B QAT is the best merger in both
+  conditions (4.70 vendor, 4.80 fixed; one conflict case preserved both
+  values), followed by batiai/gemma4-e2b (4.60/4.50) and gemma-4-E4B QAT
+  vendor (4.50). The old retention proxy had made nemotron look stronger
+  than Ministral; manual scoring shows no such gap (nemotron 4.20/4.10,
+  Ministral-3-3B 4.20/4.20), since the proxy rewarded copied source words
+  rather than keeping the facts. The weakest manual mergers are
+  granite4:micro (3.30 both) and phi4-mini (3.50 both, 2 invented-answer
+  flags each), with granite-4.2-3b vendor at 3.50 vs 4.20 fixed due to
+  dropped facts. This supports keeping gemma-4-E2B QAT for the judgement
+  roles.
+- **People / bind / rewrite / live.** People recall is 1.00 for most new
+  models; nemotron stays the strongest binder (11/11) and Ministral-3-3B
+  reaches 11/12 and 12/12 with zero wrong binds, while granite3.3:2b's
+  bind remains the incumbent's weak slot (1/12 vendor, 8/12 fixed).
+  Rewrite echoes are 1-5 per row; live smalltalk leaks are rare (0-4 cases
+  of 7, granite3.3:2b worst at 4/3 with Tiny Aya fixed at 3). All 3,060
+  runs are error-free and empty-free.
+- **Historical-selection caution.** The removed mechanical tests
+  (`invented_share`, `retention`/`retention_min`) could favour models that
+  copied or repeated source wording over models that accurately
+  paraphrased or restructured; they were removed from `model_bench.py`
+  and its tests on 2026-12-17. Remaining automatic fields are structural or
+  contract checks (JSON validity, name resolution, production bind gate,
+  filter-echo, length constraints, deterministic smalltalk trap regexes,
+  degenerate decode); the 2026-12-15 table above is unchanged as a
+  historical record.

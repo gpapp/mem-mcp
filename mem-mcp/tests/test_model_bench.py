@@ -40,8 +40,7 @@ class SamplingTests(unittest.TestCase):
             self.assertEqual(mb.sampling_for("granite3.3:2b", think),
                              {"temperature": 0.0})
         for model in ("nemotron-3-nano:4b", "batiai/gemma4-e2b:q4",
-                      "openbmb/minicpm5-2b:latest",
-                      "hf.co/LiquidAI/LFM2.5-2.6B-GGUF:Q4_K_M"):
+                      "openbmb/minicpm5-2b:latest"):
             for think in (True, False):
                 with self.subTest(model=model, think=think):
                     self.assertNotEqual(
@@ -82,20 +81,6 @@ class DegenerateTests(unittest.TestCase):
     def test_a_short_answer_with_one_repeated_word_is_not_degenerate(self):
         """A two-word answer is not a run; failing it would reject valid JSON."""
         self.assertEqual(mb.degenerate('{"client": null}'), "")
-
-
-class RetentionTests(unittest.TestCase):
-    def test_a_draft_that_keeps_everything_scores_one(self):
-        source = "Two workstreams: a model inventory of 40 models, and governance. Owner: Sandra Klein."
-        self.assertEqual(mb.retention(source, source), 1.0)
-
-    def test_a_draft_that_drops_a_record_scores_low(self):
-        """The property that killed granite on merge: 90.7/5.1/9.3/14.6."""
-        dropped = "A model inventory of 40 models."
-        self.assertLess(mb.retention(dropped, "Owner: Sandra Klein. Due on the 14th."), 0.35)
-
-    def test_an_empty_source_does_not_divide_by_zero(self):
-        self.assertEqual(mb.retention("anything", ""), 1.0)
 
 
 class FilterEchoTests(unittest.TestCase):
@@ -196,15 +181,6 @@ class PeopleScoringTests(unittest.TestCase):
         score = mb.score("people", {"id": "x", "expect": {"names": ["Bob Jones"]}}, answer)
         self.assertEqual(score["speaker_labels"], ["SPEAKER 1"])
         self.assertEqual(score["parenthetical"], ["Frank Moreau (PM)"])
-
-
-class KeywordScoringTests(unittest.TestCase):
-    def test_a_keyword_absent_from_the_text_counts_as_invented(self):
-        case = {"id": "x", "expect": {"source": "the ingestion pipeline dropped under load"}}
-        answer = '{"keywords": ["ingestion pipeline", "kubernetes operator"]}'
-        score = mb.score("keywords", case, answer)
-        self.assertEqual(score["invented"], ["kubernetes operator"])
-        self.assertEqual(score["invented_share"], 0.5)
 
 
 class PromptLiftTests(unittest.TestCase):
@@ -367,7 +343,6 @@ class RoleSamplingTests(unittest.TestCase):
         """A family the scan misses silently falls back to greedy 0.0."""
         expected = {
             "openbmb/minicpm5-2b:latest": "minicpm",
-            "hf.co/LiquidAI/LFM2.5-2.6B-GGUF:Q4_K_M": "lfm",
             "nemotron-3-nano:4b": "nemotron",
             "batiai/gemma4-e2b:q4": "gemma",
             "hf.co/ibm-granite/granite-4.2-3b-GGUF:Q4_K_M": "granite-4",
@@ -376,14 +351,6 @@ class RoleSamplingTests(unittest.TestCase):
         for tag, family in expected.items():
             with self.subTest(tag=tag):
                 self.assertEqual(mb.family_for(tag), family)
-
-    def test_the_lfm_family_carries_its_own_generation_parameters(self):
-        """LFM2.5's card gives 0.1 / top_k 50 / repeat_penalty 1.1 and no greedy
-        mode, so a run of it at the app's 0.0 would measure the harness."""
-        name = "hf.co/LiquidAI/LFM2.5-2.6B-GGUF:Q4_K_M"
-        expected = {"temperature": 0.1, "top_k": 50, "repeat_penalty": 1.1}
-        self.assertEqual(mb.sampling_for(name, True, "scope"), expected)
-        self.assertEqual(mb.sampling_for(name, False, "scope"), expected)
 
     def test_granite_4_carries_the_temperature_its_card_requires(self):
         """Granite 4.2's card is emphatic: 1.0 / top_p 0.95 "across all tasks
@@ -399,9 +366,8 @@ class RoleSamplingTests(unittest.TestCase):
         """A thinking model spends `num_predict` inside its reasoning block
         before it emits any content, and the production budgets are small on
         purpose -- scope asks for 80.  At `THINK_BUDGET_BONUS` = 1500 the
-        harness reported `LFM2.5-2.6B` as failing `handover-epam` and
-        `generic-vector` when it had in fact spent 7,530 and 7,310 thinking
-        characters and been cut at `done_reason=length` with an empty answer.
+        harness reported reasoning models as failing when their reasoning had
+        been cut at `done_reason=length` with an empty answer.
         Granite 4.2's card asks for 8192 output tokens in thinking mode, so
         the constant carries that figure rather than a guess."""
         self.assertEqual(mb.THINK_BUDGET_BONUS, 8192)
@@ -414,16 +380,11 @@ class RoleSamplingTests(unittest.TestCase):
         # ceiling where production has none.
         self.assertEqual(mb.budget_for({}, think=True), 0)
 
-    def test_a_model_slower_than_the_card_overrides_the_bonus_downwards(self):
-        """LFM2.5 answered all 15 think-mode cases at a 1,500 allowance and
-        timed out on all 15 at 8,192 on this card. The default is the vendor's
-        figure; an override is a measurement of this host."""
-        lfm = "hf.co/LiquidAI/LFM2.5-2.6B-GGUF:Q4_K_M"
-        self.assertEqual(mb.think_bonus_for(lfm), 2000)
-        self.assertEqual(mb.budget_for({"num_predict": 80}, True, lfm), 2080)
-        # Every other family keeps the card-independent default.
-        self.assertEqual(mb.think_bonus_for("granite3.3:2b"), mb.THINK_BUDGET_BONUS)
-        self.assertEqual(mb.think_bonus_for("nemotron-3-nano:4b"), mb.THINK_BUDGET_BONUS)
+    def test_every_family_keeps_the_card_independent_bonus(self):
+        for model in ("granite3.3:2b", "nemotron-3-nano:4b",
+                      "batiai/gemma4-e2b:q4"):
+            with self.subTest(model=model):
+                self.assertEqual(mb.think_bonus_for(model), mb.THINK_BUDGET_BONUS)
 
     def test_every_role_the_runner_uses_resolves_to_options(self):
         for role in mb.ROLES:
@@ -788,13 +749,6 @@ class AllRolesCornerCaseTests(unittest.TestCase):
             for _title, body in records:
                 self.assertGreater(len(body), 80, case["id"])
 
-    def test_merge_retention_rewards_the_complete_union(self):
-        case = self._coded("merge")[0]
-        union = " ".join(body for _t, body in case["expect"]["records"])
-        scored = mb.score("merge", case,
-                          json.dumps({"title": "Merged", "text": union}))
-        self.assertGreaterEqual(scored["retention_min"], 0.99, case["id"])
-
     def test_coded_live_cases_carry_smalltalk_traps(self):
         for case in self._coded("live"):
             traps = (case.get("expect") or {}).get("smalltalk", [])
@@ -831,7 +785,6 @@ class FixedPipelineTests(unittest.TestCase):
     def test_fixed_sampling_overrides_vendor_everywhere(self):
         models = ("granite3.3:2b", "nemotron-3-nano:4b",
                   "batiai/gemma4-e2b:q4",
-                  "hf.co/LiquidAI/LFM2.5-2.6B-GGUF:Q4_K_M",
                   "openbmb/minicpm5-2b:latest")
         for model in models:
             for think in (False, True):
