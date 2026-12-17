@@ -3219,6 +3219,7 @@ def _live_detail(transcription_id: str, user_id: str) -> Optional[dict]:
         "segments": mem.db_list_segments(transcription_id, user_id),
         "note": note,
         "job": mem.note_job_status(transcription_id, user_id),
+        "backgroundSummarize": bool(getattr(mem, "LIVE_BACKGROUND_SUMMARIZE", False)),
     }
 
 
@@ -3229,6 +3230,7 @@ async def api_list_live_transcriptions(request: Request):
         "transcriptions": mem.repair_stale_recording_status(
             mem.db_list_transcriptions(user_id), user_id),
         "recording": mem.LIVE_GATE.is_recording(user_id),
+        "backgroundSummarize": bool(getattr(mem, "LIVE_BACKGROUND_SUMMARIZE", False)),
     }
 
 
@@ -3573,6 +3575,7 @@ async def api_live_transcription_status(request: Request,
         "job": job,
         "transcription": record,
         "recording": mem.LIVE_GATE.is_recording(user_id),
+        "backgroundSummarize": bool(getattr(mem, "LIVE_BACKGROUND_SUMMARIZE", False)),
     }
 
 
@@ -3874,7 +3877,7 @@ async def _announce_gate_release(user_id: str, transcription_id: str) -> None:
 
 async def _unload_live_model() -> None:
     """Best-effort eviction of the note model when recording starts."""
-    if not mem.LIVE_UNLOAD_ON_RECORD:
+    if not mem.LIVE_UNLOAD_ON_RECORD or getattr(mem, "LIVE_BACKGROUND_SUMMARIZE", False):
         return
     try:
         snapshot = await mem.fetch_ollama_status()

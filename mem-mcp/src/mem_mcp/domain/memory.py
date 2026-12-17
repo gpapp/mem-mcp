@@ -8,7 +8,7 @@ from common.py, fact_manager.py, diary_manager.py, and client_manager.py.
 from common import (
     QDRANT_URL, NEO4J_URL, NEO4J_USER, NEO4J_PASS, OLLAMA_URL, EMBED_MODEL,
     LLM_QUERY_MODEL, EXTRACT_MODEL, SCOPE_MODEL, MERGE_MODEL,
-    LIVE_MODEL, LIVE_UNLOAD_ON_RECORD, ASR_WS_URL,
+    LIVE_MODEL, LIVE_UNLOAD_ON_RECORD, LIVE_BACKGROUND_SUMMARIZE, ASR_WS_URL,
     HTTP_TIMEOUT, BASE_URL, COLLECTION_NAME, DIARY_COLLECTION,
     SESSION_SECRET, SESSION_MAX_AGE, db_subscribers,
     publish_db_event, get_qdrant, get_neo4j, wait_for_service, ensure_ollama_models,

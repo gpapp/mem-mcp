@@ -19,10 +19,13 @@ Three invariants are worth stating before the code:
    dropped; an empty note is an error; an over-long note is refused rather
    than silently cut, because a truncated note looks complete and loses the
    tail of the conversation.
-3. **Audio wins.** `LivePriorityGate` is the in-process statement of that:
+3. **Audio wins by default.** `LivePriorityGate` is the in-process statement of that:
    beginning a recording bumps a generation and cancels the **LLM phase** of
    any running job. The commit phase is the caller's responsibility to shield;
-   this module only makes the preemption visible.
+   this module only makes the preemption visible. When constructed with
+   `background_summarize=True` (the `MEM_LIVE_BACKGROUND_SUMMARIZE=1` startup
+   option), recording no longer cancels or invalidates note jobs so
+   summarisation can yield between windows while audio keeps flowing.
 """
 
 import json
@@ -1155,8 +1158,9 @@ class LivePriorityGate:
     further work.
     """
 
-    def __init__(self):
+    def __init__(self, background_summarize=False):
         self._lock = threading.Lock()
+        self._background_summarize = bool(background_summarize)
         self._state = {}
 
     def _entry(self, user_id):
@@ -1173,10 +1177,14 @@ class LivePriorityGate:
         with self._lock:
             state = self._entry(user_id)
             state["recording"] = True
-            state["generation"] += 1
-            callback = state["cancel_llm"]
-            state["cancel_llm"] = None
-            generation = state["generation"]
+            if self._background_summarize:
+                generation = state["generation"]
+                callback = None
+            else:
+                state["generation"] += 1
+                callback = state["cancel_llm"]
+                state["cancel_llm"] = None
+                generation = state["generation"]
         if callback is not None:
             try:
                 callback()
@@ -1196,8 +1204,14 @@ class LivePriorityGate:
         with self._lock:
             return bool(self._entry(user_id)["recording"])
 
+    def blocks_work(self, user_id) -> bool:
+        """True when a recording should preempt/queue-block note jobs."""
+        with self._lock:
+            state = self._entry(user_id)
+            return bool(state["recording"]) and not self._background_summarize
+
     def assert_idle(self, user_id) -> None:
-        if self.is_recording(user_id):
+        if self.blocks_work(user_id):
             raise RecordingActiveError(
                 "Audio has priority: a recording is open, or its last seconds "
                 "are still being transcribed. If you have already paused, give "
@@ -1208,9 +1222,10 @@ class LivePriorityGate:
         """Register the LLM-phase cancel hook. False when audio already started."""
         with self._lock:
             state = self._entry(user_id)
-            if state["recording"]:
+            if state["recording"] and not self._background_summarize:
                 return False
-            state["cancel_llm"] = callback
+            if not self._background_summarize:
+                state["cancel_llm"] = callback
             return True
 
     def clear_llm_cancel(self, user_id, callback=None) -> None:

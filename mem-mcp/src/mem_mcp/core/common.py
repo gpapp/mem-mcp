@@ -269,6 +269,11 @@ LIVE_MODEL = os.getenv("MEM_LIVE_MODEL") or EXTRACT_MODEL
 # starts is what keeps the transcriber resident; the cost is a cold load at the
 # next pause. Set to 0 when the host has enough VRAM for both.
 LIVE_UNLOAD_ON_RECORD = os.getenv("MEM_LIVE_UNLOAD_ON_RECORD", "1") == "1"
+# Let note summarisation run concurrently with an active recording session and
+# keep both the live and ASR models resident. Requires VRAM headroom for both
+# (16-24 GB cards); 0 keeps the audio-first gate that preempts jobs and evicts
+# the live model when recording starts (4-8 GB cards).
+LIVE_BACKGROUND_SUMMARIZE = os.getenv("MEM_LIVE_BACKGROUND_SUMMARIZE", "0") == "1"
 # Set MEM_SCOPE_BACKFILL=0 to skip the LLM scope backfill pass at startup.
 SCOPE_BACKFILL_ENABLED = os.getenv("MEM_SCOPE_BACKFILL", "1") == "1"
 SCOPE_BACKFILL_CONCURRENCY = int(os.getenv("MEM_SCOPE_CONCURRENCY", "3"))

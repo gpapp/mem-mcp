@@ -5,6 +5,27 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Live notes background summarisation startup option
+
+**Why.** With enough GPU headroom, live notes no longer need to unload models
+for recording, and note summarisation can run asynchronously while recording
+continues.
+
+**What shipped.** Added startup option `MEM_LIVE_BACKGROUND_SUMMARIZE` (code
+default 0; documented in `.env.example` + compose). In background mode
+`LivePriorityGate` no longer cancels/bumps jobs on recording, `_still_current`
+/ `_commit_note_window` use `blocks_work()`, jobs skip `_unload_live_model`
+and `_unload_asr`, `_refresh_note` yields with `await asyncio.sleep(0)`
+between windows, and `_run_note_job` leaves `recording` status alone. Live
+REST detail/list/status expose `backgroundSummarize`; dashboard enables
+Update now during recording and skips the audio-gate wait when enabled. Docs
+updated: `docs/live-notes.md`, `AGENTS.md`, `README.md`,
+`docs/critical-config.md`. Tests pin gate modes, skipped unload, status
+exposure, dashboard flag and yield.
+
+---
+
+
 # Gemma-4 26B-A4B MoE regular vs MTP tested
 
 **Why.** The operator asked to try gemma4:26b-a4b-it-q4_K_M and whether the

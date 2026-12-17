@@ -740,6 +740,83 @@ class PriorityGateTests(unittest.TestCase):
             self.gate.begin_recording("")
 
 
+class BackgroundSummarizeTests(unittest.TestCase):
+    """MEM_LIVE_BACKGROUND_SUMMARIZE=1 lets note jobs run while audio flows."""
+
+    def test_background_gate_allows_work_while_recording(self):
+        gate = ln.LivePriorityGate(background_summarize=True)
+        calls = []
+        self.assertTrue(gate.register_llm_cancel("alice", lambda: calls.append(1)))
+        gen = gate.current_generation("alice")
+        gate.begin_recording("alice")
+        self.assertTrue(gate.is_recording("alice"))
+        gate.assert_idle("alice")  # must not raise in background mode
+        self.assertTrue(gate.register_llm_cancel("alice", lambda: None))
+        self.assertEqual(calls, [], "recording must not cancel a background LLM call")
+        self.assertEqual(gate.current_generation("alice"), gen,
+                         "recording must not invalidate a background job's generation")
+        self.assertFalse(gate.blocks_work("alice"))
+
+    def test_default_gate_still_blocks_work_while_recording(self):
+        gate = ln.LivePriorityGate()
+        gate.begin_recording("alice")
+        with self.assertRaises(ln.RecordingActiveError):
+            gate.assert_idle("alice")
+        self.assertTrue(gate.blocks_work("alice"))
+
+    def test_still_current_accepts_a_recording_job_in_background_mode(self):
+        import types as _types
+        gate = ln.LivePriorityGate(background_summarize=True)
+        fn = _lift_manager_function("_still_current", LIVE_GATE=gate)
+        job = {"userId": "alice", "generation": gate.current_generation("alice")}
+        gate.begin_recording("alice")
+        self.assertTrue(fn(job))
+
+    def test_unload_live_model_is_skipped_in_background_mode(self):
+        import asyncio
+        import types as _types
+        called = []
+        mem = _types.SimpleNamespace(
+            LIVE_UNLOAD_ON_RECORD=True,
+            LIVE_BACKGROUND_SUMMARIZE=True,
+            LIVE_MODEL="granite3.3:2b",
+            logger=_types.SimpleNamespace(info=lambda *a: None,
+                                          warning=lambda *a: None),
+        )
+        async def fetch(*a, **k):
+            called.append("fetch")
+            return {"models": []}
+        async def unload(*a, **k):
+            called.append("unload")
+        mem.fetch_ollama_status = fetch
+        mem.unload_ollama_model = unload
+        ns = {"mem": mem, "asyncio": asyncio}
+        gui_functions({"_unload_live_model"}, ns)
+        asyncio.run(ns["_unload_live_model"]())
+        self.assertEqual(called, [])
+
+    def test_live_detail_exposes_background_summarize_flag(self):
+        import types as _types
+        mem = _types.SimpleNamespace(
+            LIVE_BACKGROUND_SUMMARIZE=True,
+            repair_stale_recording_status=lambda r, u: r,
+            db_get_transcription=lambda tid, uid: {"id": tid},
+            db_get_note_for_transcription=lambda tid, uid: None,
+            db_list_segments=lambda tid, uid: [],
+            note_job_status=lambda tid, uid: {"status": "idle"},
+        )
+        ns = {"mem": mem}
+        gui_functions({"_live_detail"}, ns)
+        out = ns["_live_detail"]("t1", "alice")
+        self.assertTrue(out["backgroundSummarize"])
+
+    def test_dashboard_uses_background_summarize_flag(self):
+        import test_share_endpoints
+        body = test_share_endpoints._read("mem-mcp/templates/dashboard.html")
+        self.assertIn("backgroundSummarize", body)
+        self.assertIn("liveBackgroundSummarize", body)
+
+
 class _FakeResult:
     def __init__(self, rows=None, single=None):
         self._rows = rows or []
@@ -1704,6 +1781,18 @@ class JobContractTests(unittest.TestCase):
         self.assertIn("deferred", body)
         self.assertIn("RecordingActiveError", body)
 
+    def test_background_summarize_yields_between_windows(self):
+        body = self._segment("_refresh_note")
+        self.assertIn("await asyncio.sleep(0)", body,
+                      msg="the background note job must yield so the recording "
+                          "WebSocket keeps processing audio")
+
+    def test_background_summarize_skips_asr_unload(self):
+        body = self._segment("_call_live_llm")
+        self.assertIn("if not LIVE_BACKGROUND_SUMMARIZE:", body)
+        self.assertLess(body.index("if not LIVE_BACKGROUND_SUMMARIZE:"),
+                        body.index("await _unload_asr()"))
+
     def test_windows_are_processed_sequentially(self):
         body = self._segment("_refresh_note")
         self.assertNotIn("gather(", body)
@@ -2242,6 +2331,7 @@ class NoteCallRetryTests(unittest.TestCase):
             "asyncio": asyncio,
             "json": json,
             "LIVE_MODEL": "granite3.3:2b",
+            "LIVE_BACKGROUND_SUMMARIZE": False,
             "LIVE_SAMPLING": ln.LIVE_SAMPLING,
             "LIVE_SAMPLING_RETRY": ln.LIVE_SAMPLING_RETRY,
             "LIVE_TOOL_ROUNDS": ln.LIVE_TOOL_ROUNDS,
@@ -2401,6 +2491,7 @@ class NoteCallRetryTests(unittest.TestCase):
             "asyncio": asyncio,
             "json": json,
             "LIVE_MODEL": "granite3.3:2b",
+            "LIVE_BACKGROUND_SUMMARIZE": False,
             "LIVE_SAMPLING": ln.LIVE_SAMPLING,
             "LIVE_SAMPLING_RETRY": ln.LIVE_SAMPLING_RETRY,
             "LIVE_TOOL_ROUNDS": ln.LIVE_TOOL_ROUNDS,

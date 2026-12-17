@@ -37,7 +37,8 @@ import httpx
 import sessions as vault_sessions
 from common import (
     ASR_WS_URL,
-    LIVE_MODEL, get_llm_response, get_neo4j, logger, publish_db_event,
+    LIVE_MODEL, LIVE_BACKGROUND_SUMMARIZE,
+    get_llm_response, get_neo4j, logger, publish_db_event,
 )
 from asr_corrections import apply_corrections, normalise_rule
 from client_manager import _resolve_client_by_id, _resolve_context_by_id
@@ -76,7 +77,7 @@ NOTE_CATEGORY = "Notes"
 # One gate for the process: the WS route begins recording on it and the job
 # layer registers its LLM-phase cancel hook on it. A per-request instance would
 # let a second tab record while a job from the first was still committing.
-LIVE_GATE = LivePriorityGate()
+LIVE_GATE = LivePriorityGate(background_summarize=LIVE_BACKGROUND_SUMMARIZE)
 
 TRANSCRIPTION_STATUSES = (
     "idle", "recording", "paused", "processing", "deferred", "error",
@@ -1360,10 +1361,12 @@ def db_note_fact_candidates(transcription_id: str, user_id: str,
 #
 # A pause hands the unconsumed segments to one background job. The job is a
 # background task rather than work inside the WebSocket handler because the
-# handler's reader loop must stay free to accept the next audio frame -- but
-# the job is *not* independent of the recording: `LIVE_GATE` cancels its LLM
-# phase the moment the microphone opens, and the generation is re-checked
-# immediately before every write. Audio always wins.
+# handler's reader loop must stay free to accept the next audio frame. By
+# default it is *not* independent of the recording: `LIVE_GATE` cancels its
+# LLM phase the moment the microphone opens, and the generation is re-checked
+# immediately before every write. With MEM_LIVE_BACKGROUND_SUMMARIZE=1 the
+# gate keeps jobs current while recording continues, so summarisation runs in
+# the background and yields between windows without stopping the audio loop.
 #
 # Jobs live in memory. A restart loses the status line, not the data: segments
 # are consumed in the graph, and the route treats "no job" as idle. Keeping the
@@ -1462,7 +1465,7 @@ def _still_current(job: dict) -> bool:
     try:
         return (LIVE_GATE.current_generation(job["userId"])
                 == job.get("generation")
-                and not LIVE_GATE.is_recording(job["userId"]))
+                and not LIVE_GATE.blocks_work(job["userId"]))
     except Exception:  # noqa: BLE001 -- a gate failure must not commit blind
         return False
 
@@ -1838,7 +1841,8 @@ async def _call_live_llm(job: dict, prompt: str, system: str,
 
     last_error = None
     try:
-        await _unload_asr()
+        if not LIVE_BACKGROUND_SUMMARIZE:
+            await _unload_asr()
         # One retry, and only for the failures that are the DECODER rather than
         # the prompt:
         #
@@ -1990,7 +1994,7 @@ async def _commit_note_window(job: dict, note: dict, note_id,
     """
     if not _still_current(job):
         raise NoteJobDeferred("recording started before the note commit")
-    if LIVE_GATE.is_recording(job["userId"]):
+    if LIVE_GATE.blocks_work(job["userId"]):
         raise NoteJobDeferred("recording is active")
 
     # Function-local because fact_manager imports this module's deletion hook.
@@ -2089,6 +2093,9 @@ async def _refresh_note(job: dict) -> None:
         if not _still_current(job):
             raise NoteJobDeferred("recording started between note windows")
         _set_job(job, phase="summarising", recording=False)
+        # Let the WebSocket audio loop run even when this job is summarising
+        # in the background during a recording.
+        await asyncio.sleep(0)
 
         # After the first commit the graph is the authority for references;
         # the in-memory list only carries ids and has no titles. Before that,
@@ -2274,11 +2281,12 @@ async def _run_note_job(job: dict) -> None:
             # job may have run, and audio may have started while this one waited.
             job["generation"] = LIVE_GATE.current_generation(user_id)
             _set_job(job, status="running", phase="summarising",
-                     recording=False)
+                     recording=LIVE_GATE.is_recording(user_id))
             job["startedAt"] = job.get("startedAt") or _now()
-            _safe_transcription_status(
-                transcription_id, user_id, "processing",
-            )
+            if not LIVE_GATE.is_recording(user_id):
+                _safe_transcription_status(
+                    transcription_id, user_id, "processing",
+                )
             await _refresh_note(job)
             # The last commit may have finished just as the microphone was
             # opened. The note is safely written, but the transcription status
@@ -2290,7 +2298,8 @@ async def _run_note_job(job: dict) -> None:
                     "paused", "deferred", "error", "processing",
                 ) else "idle"
                 _safe_transcription_status(transcription_id, user_id, final)
-            _set_job(job, status="done", phase="done")
+            _set_job(job, status="done", phase="done",
+                     recording=LIVE_GATE.is_recording(user_id))
     except asyncio.CancelledError:
         # The LLM phase was cancelled by `begin_recording`. Nothing in this
         # window has been consumed, and every earlier window's commit stands.

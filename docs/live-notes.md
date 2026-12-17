@@ -30,10 +30,15 @@ creates a symmetric pair of edges, which would make every cited fact appear to
 cite the note. The note's reference set is replaced on each successful commit,
 so a fact the model stops citing disappears from the note's badges.
 
-### Audio always wins
+### Audio priority and background summarisation
 
-`LivePriorityGate` in `live_notes.py` is the in-process statement of the hard
-rule: **no LLM or embedding call may run while a recording socket is open.**
+`LivePriorityGate` in `live_notes.py` states the audio policy. The default
+(`MEM_LIVE_BACKGROUND_SUMMARIZE=0`) is **audio always wins: no LLM or embedding
+call may run while a recording socket is open.** The startup option
+`MEM_LIVE_BACKGROUND_SUMMARIZE=1` lifts that restriction on hosts with VRAM
+headroom for both the live and ASR models (recommended 16–24 GB cards).
+
+**Default mode (`MEM_LIVE_BACKGROUND_SUMMARIZE=0`):**
 
 - The WebSocket proxy calls `begin_recording` before it opens the upstream
   connection and `end_recording` in its `finally`. **Pause releases the gate**
@@ -58,6 +63,28 @@ rule: **no LLM or embedding call may run while a recording socket is open.**
 - `MEM_LIVE_UNLOAD_ON_RECORD=1` evicts `MEM_LIVE_MODEL` when recording starts.
   asr-mcp and Ollama share a 4 GB card; the task is never awaited, so the
   microphone never waits on an HTTP round trip to Ollama.
+
+**Background mode (`MEM_LIVE_BACKGROUND_SUMMARIZE=1`):**
+
+- Recording no longer cancels or invalidates note jobs: `begin_recording` does
+  not bump the generation or invoke a cancel callback, `assert_idle` and
+  `register_llm_cancel` allow work while a recording is open, and `_still_current`
+  / `_commit_note_window` use `blocks_work()` (False in this mode). Pause and
+  resume therefore leave an in-flight summary running instead of deferring it.
+- `POST .../summarize` and `.../reprocess` may be called while the microphone is
+  open. The note job remains an asyncio background task: it awaits HTTP/database
+  calls and yields with `await asyncio.sleep(0)` at each window boundary so the
+  recording WebSocket keeps forwarding audio. A background job does not change
+  the transcription row from `recording` to `processing` and its final status
+  never overwrites `recording`.
+- No models are unloaded for recording or summarisation: `_unload_live_model`
+  is a no-op and `_call_live_llm` skips `_unload_asr`, so live and ASR stay
+  resident and compete only through normal GPU scheduling. `MEM_LIVE_UNLOAD_ON_RECORD`
+  is ignored in this mode.
+- `GET /api/live/transcriptions/{id}` exposes `backgroundSummarize: true`; the
+  dashboard uses it to leave **Update now** enabled during recording and to
+  skip the audio-gate wait for summarisation. The default mode still shows the
+  original "pause first" guard.
 
 ### The audio context must be created before any other await
 

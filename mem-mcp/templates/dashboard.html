@@ -1950,6 +1950,7 @@
   // closes the stream on purpose and then waits for asr-mcp to finish the last
   // sentence, so the gate outlives the click that appears to have paused it.
   let liveGatePending = false;
+  let liveBackgroundSummarize = false;
   // Resolvers waiting for `live_gate_released`. A push wakes them; the timeout
   // in waitForLiveGate is what keeps a dropped stream from wedging the panel.
   let liveGateWaiters = [];
@@ -4075,10 +4076,11 @@
     // browser's own pause/stop. Without it the buttons are enabled during the
     // tail drain and every click there is a 409.
     if (del) del.disabled = liveRecording || busy || liveGatePending;
-    if (update) update.disabled = busy || liveGatePending || (liveRecording && !livePaused);
-    if (rebuild) rebuild.disabled = liveRecording || busy || liveGatePending;
+    if (update) update.disabled = busy || (liveGatePending && !liveBackgroundSummarize) ||
+      (liveRecording && !livePaused && !liveBackgroundSummarize);
+    if (rebuild) rebuild.disabled = liveRecording || busy || (liveGatePending && !liveBackgroundSummarize);
     if (state) {
-      if (liveGatePending) state.textContent = 'Finishing the last seconds…';
+      if (liveGatePending && !liveBackgroundSummarize) state.textContent = 'Finishing the last seconds…';
       else if (liveRecording && livePaused) state.textContent = 'Paused — the current section is being summarised.';
       else if (liveRecording) state.textContent = 'Recording — audio is being transcribed.';
       else state.textContent = liveStatusLabel(t) + (t.segmentCount ? ' · ' + t.segmentCount + ' segments' : '');
@@ -4320,6 +4322,7 @@
         clientId: clientId, contextId: clientId ? contextId : null,
       });
       liveDetail = detail;
+      liveBackgroundSummarize = !!detail.backgroundSummarize;
       liveJob = detail.job || liveJob;
       liveSessions = liveSessions.map(t => t.id === detail.transcription.id ? detail.transcription : t);
       renderLive();
@@ -4446,11 +4449,11 @@
 
   async function summarizeLive() {
     if (!liveDetail || !liveDetail.transcription) return;
-    if (liveGatePending) {
+    if (liveGatePending && !liveBackgroundSummarize) {
       toast('⏳ Still finishing the last seconds — try again in a moment');
       return;
     }
-    if (liveRecording && !livePaused) {
+    if (liveRecording && !livePaused && !liveBackgroundSummarize) {
       toast('⚠️ Pause the recording first — audio has priority');
       return;
     }
