@@ -52,13 +52,24 @@ own body and a namespace entry cannot reach that.
 
 `test_registration.py` is the fifteenth suite, and it is deliberately its own file rather than more classes in `test_sessions.py`: registration is a **third** credential surface, and the only one that is *unauthenticated by design* — the signup routes live under the `/api/auth` allow-list, which is what makes an account creatable at all — so burying it in a suite about the two properly-protected gates would hide the one fact that matters about it. It **calls** `sessions.py` directly for the credential store, the scrypt hashing and the throttle, and lifts `_verify_account`, `_require_registration`, `registration_config` and both signup routes out of `gui.py` with `ast.get_source_segment` (gui.py is not importable on a machine with no fastapi). The lifted routes are async, and the harness drives them through `asyncio.run` for a reason that is worth stating because it is not visible in the code: an un-awaited coroutine enters no function at all, so every guard in the class would have reported green against routes that were never called. That was a real harness bug while the suite was being written, and it is invisible from the outside — the tests pass either way, they just test nothing. `CallSiteTests` pins what no source test above can otherwise see: both login paths going through `_verify_account` rather than each picking a store for itself (an address can be in `credentials` *and* htpasswd, and the two stores have different rotation rules); the throttle textually *before* the flag check, so turning registration **off** removes the rate limit from a route that is still mounted and the counter only ever sees successful attempts; and `McpAuthGuard` containing no `register` at all, which is the `/mcp` half of the rule stated above. `LandingPageTests` pins the template's `minlength` against `sessions.MIN_PASSWORD_CHARS` — a cross-file contract between two modules nothing else would notice drifting, and one that fails silently as a signup form that rejects passwords the backend would have accepted. After the rewrite to username + verified email it also pins each half of the form to **its own** flag, and asserts the page contains no pasted-token field at all; `VerificationMailTests` covers the confirmation mail, and `GoogleSignInTests` / `GoogleSignupTests` drive the redirect endpoints end to end with a fake opener. One harness lesson from that rewrite is worth keeping: **the routes `return` a `RedirectResponse`, they do not raise**, so `assertRaises(_Redirect)` against a route that forgets to return one passes on a route that was never correct — the helper asserts the return value is a redirect, which fails loudly instead.
 
+`test_live_notes.py` is the per-feature live-notes suite: it imports the
+stdlib-only `live_notes.py` directly for prompt/budget/validation helpers and
+lifts `live_manager.py` functions with `ast.get_source_segment` for the job
+runner and scheduler. Its continuous-background classes are
+`LiveContinuationTests` (canonical assistant turn, `live_history_chars`,
+budget including history, prompt authority), `LiveContinuationCacheTests`
+(fingerprint and invalidation), `ContinuousSchedulerTests` (default no-op,
+debounce coalescing, active-job guard, dirty resume), `LiveNoteUpdateEventTests`
+(SSE snapshot payload and ordering), `ContinuousConfigTests` (debounce knob
+documented and forwarded), and `LivePanelPushTests` (note-update replacement,
+other-transcription ignore, no status polling).
+
 `test_docs_trees.py::DocTreeDriftTests` guards the lists nothing else guards:
-the module trees in `README.md` and `CLAUDE.md` and the suite count both
-documents claim. Every list in this repo that is maintained by hand drifts —
-a new module landed in neither tree, and both documents said 28 suites
-against 30 on disk — so the guard derives both sets from the directory
-(`mem-mcp/*.py`, `mem-mcp/test_*.py`) rather than carrying a third
-hand-written list to keep in sync with the other two, which would drift in
-exactly the same way.
+the module tree in `README.md` and the suite count the README claims. Every
+list in this repo that is maintained by hand drifts — a new module landed
+without being added to the tree, and the README claimed 28 suites against 30
+on disk — so the guard derives both sets from the directory
+(`mem-mcp/*.py`, `mem-mcp/test_*.py`) rather than carrying a hand-written
+list to keep in sync, which would drift in exactly the same way.
 
 ```bash

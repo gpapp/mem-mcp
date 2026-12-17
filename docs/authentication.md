@@ -19,6 +19,15 @@ a credential this endpoint no longer accepts). On `/gui` and `/api/*` the order
 is session → `Basic` → `Bearer`, and only `/api/auth/*` is reachable without a
 credential, because that is where you exchange one for a session.
 
+**nginx carries no `auth_basic` on the MCP location; the app authenticates it.**
+The location used to use `auth_basic`, which can only check a username and
+password against a host htpasswd file and rejected an access-key
+`Authorization: Bearer mvk_…` before the request reached the app. Removing it
+lets the bearer reach `McpAuthGuard`. The MCP location also sets no
+`Remote-User` header: with `auth_basic` gone nothing populates `$remote_user`,
+and a stale header would be dangerous because `extract_user_from_headers`
+trusts it. Do not re-add either.
+
 **Both gates resolve a `Bearer` token through one function,
 `resolve_bearer_token` (gui.py), and the point of that survives the ladder
 collapsing to one rung.** It had three once — access key, then two steps for a

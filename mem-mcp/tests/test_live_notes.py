@@ -817,6 +817,247 @@ class BackgroundSummarizeTests(unittest.TestCase):
         self.assertIn("liveBackgroundSummarize", body)
 
 
+class ContinuousSchedulerTests(unittest.TestCase):
+    """Stored segments schedule at most one debounced unconsumed job."""
+
+    PATH = "mem-mcp/src/mem_mcp/api/live_manager.py"
+
+    def _lift(self, *, background=True, debounce=0, start_note_job=None,
+              logger=None, extra=None):
+        import ast
+        import asyncio
+        import threading
+        import test_share_endpoints
+
+        source = test_share_endpoints._read(self.PATH)
+        tree = ast.parse(source)
+        names = {
+            "notify_live_segments_stored",
+            "_continuous_after_debounce",
+            "_kick_continuous_job",
+            "_schedule_continuous_if_dirty",
+            "_run_note_job",
+            "clear_continuous_state",
+        }
+        wanted = [n for n in tree.body
+                  if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                  and n.name in names]
+        missing = names - {n.name for n in wanted}
+        if missing:
+            self.fail(f"live_manager.py has no top-level {sorted(missing)}")
+        module = ast.Module(body=wanted, type_ignores=[])
+        ast.fix_missing_locations(module)
+        warnings = []
+        if logger is None:
+            logger = types.SimpleNamespace(
+                info=lambda *a, **k: None,
+                warning=lambda *a, **k: warnings.append((a, k)),
+                error=lambda *a, **k: warnings.append((a, k)),
+            )
+        namespace = {
+            "__builtins__": __builtins__,
+            "asyncio": asyncio,
+            "threading": threading,
+            "LIVE_BACKGROUND_SUMMARIZE": background,
+            "LIVE_CONTINUOUS_DEBOUNCE_MS": debounce,
+            "_CONTINUOUS": {},
+            "_CONTINUOUS_LOCK": threading.Lock(),
+            "_JOB_LOCK": threading.Lock(),
+            "_NOTE_JOBS": {},
+            "LiveNoteTooLong": ln.LiveNoteTooLong,
+            "logger": logger,
+            "start_note_job": start_note_job or (lambda *a: None),
+        }
+        if extra:
+            namespace.update(extra)
+        exec(compile(module, self.PATH, "exec"), namespace)
+        namespace["warnings"] = warnings
+        return namespace
+
+    def test_default_mode_notification_is_a_noop(self):
+        import asyncio
+        lib = self._lift(background=False)
+
+        async def scenario():
+            before = len(asyncio.all_tasks())
+            result = await lib["notify_live_segments_stored"]("t1", "alice")
+            after = len(asyncio.all_tasks())
+            return result, dict(lib["_CONTINUOUS"]), after - before
+
+        result, entries, task_delta = asyncio.run(scenario())
+        self.assertFalse(result)
+        self.assertEqual(entries, {})
+        self.assertEqual(task_delta, 0)
+
+    def test_notifications_coalesce_into_one_debounce_and_one_job(self):
+        import asyncio
+        started = []
+        lib = self._lift(
+            background=True, debounce=0,
+            start_note_job=lambda *args: started.append(args),
+        )
+
+        async def scenario():
+            notify = lib["notify_live_segments_stored"]
+            self.assertTrue(await notify("t1", "alice"))
+            self.assertTrue(await notify("t1", "alice"))
+            self.assertTrue(await notify("t1", "alice"))
+            entry = lib["_CONTINUOUS"]["t1"]
+            self.assertTrue(entry["dirty"])
+            self.assertIsNotNone(entry["timer"])
+            await entry["timer"]
+
+        asyncio.run(scenario())
+        self.assertEqual(started, [("t1", "alice", "unconsumed")])
+        self.assertFalse(lib["_CONTINUOUS"]["t1"]["dirty"])
+        self.assertIsNone(lib["_CONTINUOUS"]["t1"]["timer"])
+
+    def test_a_firing_timer_does_not_start_while_a_job_is_active(self):
+        import asyncio
+        started = []
+        lib = self._lift(
+            background=True, debounce=0,
+            start_note_job=lambda *args: started.append(args),
+        )
+
+        async def scenario():
+            lib["_NOTE_JOBS"]["t1"] = {"userId": "alice", "status": "running"}
+            await lib["notify_live_segments_stored"]("t1", "alice")
+            await lib["_CONTINUOUS"]["t1"]["timer"]
+            self.assertEqual(started, [])
+            self.assertTrue(lib["_CONTINUOUS"]["t1"]["dirty"])
+            self.assertIsNone(lib["_CONTINUOUS"]["t1"]["timer"])
+
+            lib["_NOTE_JOBS"].pop("t1")
+            lib["_schedule_continuous_if_dirty"]("t1", "alice")
+            timer = lib["_CONTINUOUS"]["t1"]["timer"]
+            self.assertIsNotNone(timer)
+            await timer
+            self.assertEqual(started, [("t1", "alice", "unconsumed")])
+            self.assertFalse(lib["_CONTINUOUS"]["t1"]["dirty"])
+
+        asyncio.run(scenario())
+
+    def test_a_job_finishing_resumes_dirty_work(self):
+        import asyncio
+        started = []
+        scheduler_calls = []
+        lib = self._lift(
+            background=True, debounce=0,
+            start_note_job=lambda *args: started.append(args),
+        )
+
+        async def refresh(job):
+            with lib["_CONTINUOUS_LOCK"]:
+                entry = lib["_CONTINUOUS"].setdefault(
+                    "t1", {"userId": "alice", "dirty": False, "timer": None},
+                )
+                entry["dirty"] = True
+
+        original_schedule = lib["_schedule_continuous_if_dirty"]
+
+        def schedule_spy(transcription_id, user_id):
+            scheduler_calls.append((transcription_id, user_id))
+            return original_schedule(transcription_id, user_id)
+
+        class _NullLock:
+            async def __aenter__(self):
+                return None
+
+            async def __aexit__(self, *exc):
+                return False
+
+        class _Gate:
+            def current_generation(self, user_id):
+                return 1
+
+            def is_recording(self, user_id):
+                return True
+
+        def fake_set_job(job, status=None, phase=None, error=None,
+                         recording=None):
+            if status is not None:
+                job["status"] = status
+            if phase is not None:
+                job["phase"] = phase
+            if error is not None:
+                job["error"] = error
+            if recording is not None:
+                job["recording"] = bool(recording)
+
+        lib.update({
+            "_refresh_note": refresh,
+            "_user_lock": lambda user_id: _NullLock(),
+            "_still_current": lambda job: True,
+            "LIVE_GATE": _Gate(),
+            "_set_job": fake_set_job,
+            "_safe_transcription_status": lambda *args: None,
+            "_now": lambda: "now",
+            "NoteJobDeferred": type("NoteJobDeferred", (RuntimeError,), {}),
+            "RecordingActiveError": ln.RecordingActiveError,
+            "_schedule_continuous_if_dirty": schedule_spy,
+        })
+        job = {
+            "transcriptionId": "t1",
+            "userId": "alice",
+            "status": "queued",
+            "phase": "queued",
+            "generation": 1,
+            "baseStatus": "recording",
+            "task": object(),
+        }
+
+        async def scenario():
+            lib["_NOTE_JOBS"]["t1"] = job
+            await lib["_run_note_job"](job)
+            self.assertIsNone(job["task"])
+            await asyncio.sleep(0.02)
+            return job["status"]
+
+        status = asyncio.run(scenario())
+        self.assertEqual(status, "done")
+        self.assertEqual(scheduler_calls, [("t1", "alice")])
+        self.assertEqual(started, [("t1", "alice", "unconsumed")])
+        self.assertFalse(lib["_CONTINUOUS"]["t1"]["dirty"])
+
+    def test_start_errors_are_logged_not_raised(self):
+        for error_cls in (ValueError, ln.LiveNoteTooLong, RuntimeError):
+            with self.subTest(error=error_cls.__name__):
+                def raiser(*args, _cls=error_cls):
+                    raise _cls("cannot start")
+
+                lib = self._lift(background=True, start_note_job=raiser)
+                lib["_CONTINUOUS"]["t1"] = {
+                    "userId": "alice", "dirty": True, "timer": None,
+                }
+                lib["_kick_continuous_job"]("t1", "alice")
+                self.assertTrue(lib["warnings"])
+                self.assertFalse(lib["_CONTINUOUS"]["t1"]["dirty"])
+
+    def test_clearing_continuous_state_drops_entry_and_cancels_timer(self):
+        import asyncio
+        started = []
+        lib = self._lift(
+            background=True, debounce=60000,
+            start_note_job=lambda *args: started.append(args),
+        )
+
+        async def scenario():
+            await lib["notify_live_segments_stored"]("t1", "alice")
+            timer = lib["_CONTINUOUS"]["t1"]["timer"]
+            self.assertIsNotNone(timer)
+            lib["clear_continuous_state"]("t1")
+            self.assertNotIn("t1", lib["_CONTINUOUS"])
+            try:
+                await timer
+            except asyncio.CancelledError:
+                pass
+            self.assertTrue(timer.cancelled())
+
+        asyncio.run(scenario())
+        self.assertEqual(started, [])
+
+
 class _FakeResult:
     def __init__(self, rows=None, single=None):
         self._rows = rows or []
@@ -1122,6 +1363,26 @@ class AsrProxyTests(unittest.TestCase):
         queued = route.index("queue.put_nowait")
         self.assertLess(forwarded, queued)
         self.assertIn("mem.db_append_segment", route)
+
+    def test_writer_loop_notifies_only_after_a_successful_store(self):
+        import re
+        route = self._route_source()
+        start = route.index("async def writer_loop():")
+        end = route.index("async def asr_reader(", start)
+        writer = route[start:end]
+        store = writer.index("mem.db_append_segment")
+        except_idx = writer.index("except Exception")
+        else_idx = writer.index("else:")
+        notify = re.search(
+            r"await\s+mem\.notify_live_segments_stored\s*\(", writer,
+        )
+        self.assertIsNotNone(notify, msg="notify must be awaited in writer_loop")
+        self.assertLess(store, notify.start())
+        self.assertGreater(notify.start(), else_idx,
+                           msg="notification belongs in the success else branch")
+        self.assertNotIn("notify_live_segments_stored",
+                         writer[except_idx:else_idx],
+                         msg="a failed store must not schedule an update")
 
     def test_the_gate_is_released_on_every_exit_path(self):
         route = self._route_source()
@@ -1819,6 +2080,76 @@ class JobContractTests(unittest.TestCase):
         commit = body.index("_commit_note_window")
         self.assertLess(fallback, commit)
 
+    def test_refresh_note_loads_history_before_the_window_loop(self):
+        body = self._segment("_refresh_note")
+        self.assertIn("_history_messages_for_job(", body)
+        self.assertIn("for window in windows:", body)
+        self.assertLess(body.index("_history_messages_for_job("),
+                        body.index("for window in windows:"))
+
+    def test_refresh_note_passes_history_seed_and_a_live_note_label(self):
+        body = self._segment("_refresh_note")
+        call = body[body.index("_call_live_llm("):]
+        self.assertIn("history_seed=history", call)
+        self.assertIn(
+            'label=f"live_note {transcription_id} w{window_index}/{len(windows)}"',
+            call,
+        )
+        self.assertIn("window_index = 0", body)
+        self.assertIn("window_index += 1", body)
+
+    def test_refresh_note_counts_history_and_resets_before_refusing(self):
+        body = self._segment("_refresh_note")
+        self.assertIn("len(prompt) + len(LIVE_SYSTEM_PROMPT)", body)
+        self.assertIn("history_chars=live_history_chars(history)", body)
+        self.assertIn('if not budget["ok"] and history:', body)
+        budget_idx = body.index("history_chars=live_history_chars(history)")
+        reset_idx = body.index("clear_note_history(transcription_id)")
+        raise_idx = body.index("raise LiveNoteTooLong(")
+        self.assertLess(budget_idx, reset_idx,
+                        msg="history must be counted before any reset decision")
+        self.assertLess(reset_idx, raise_idx,
+                        msg="history must be reset before refusing the window")
+        reset_slice = body[budget_idx:reset_idx]
+        self.assertIn("logger.info(", reset_slice)
+        self.assertIn("live_history_chars(history)", reset_slice)
+        self.assertIn("history = []", reset_slice)
+        recomputed = body.index("history_chars=0")
+        self.assertGreater(recomputed, reset_idx)
+        self.assertLess(recomputed, raise_idx)
+
+    def test_refresh_note_remembers_history_only_after_commit(self):
+        body = self._segment("_refresh_note")
+        self.assertIn("assistant_note_turn(result)", body)
+        self.assertIn('{"role": "user", "content": prompt}', body)
+        commit = body.index("_commit_note_window")
+        appended = body.index("assistant_note_turn(result)")
+        remember = body.index("_remember_note_history(")
+        self.assertLess(commit, appended,
+                        msg="a failed turn must never enter history")
+        self.assertLess(appended, remember)
+        remember_block = body[remember:remember + 400]
+        self.assertIn("working", remember_block)
+        self.assertIn('result["referencedFactIds"]', remember_block)
+
+    def test_deleting_a_transcription_clears_history_before_graph_deletes(self):
+        body = self._segment("db_delete_transcription")
+        self.assertIn("clear_note_history(transcription_id)", body)
+        self.assertLess(body.index("clear_note_history(transcription_id)"),
+                        body.index("DETACH DELETE"))
+
+    def test_deleting_a_transcription_clears_continuous_state(self):
+        body = self._segment("db_delete_transcription")
+        self.assertIn("clear_continuous_state(transcription_id)", body)
+        self.assertLess(body.index("clear_continuous_state(transcription_id)"),
+                        body.index("DETACH DELETE"))
+
+    def test_releasing_a_note_clears_history_for_its_transcriptions(self):
+        body = self._segment("release_note_segments")
+        self.assertIn("RETURN t.id AS id", body)
+        self.assertIn(".data()", body)
+        self.assertIn("clear_note_history(", body)
+
 
 class AudioWatchdogTests(unittest.TestCase):
     """An open recorder that sends nothing must leave a line in the log.
@@ -2285,8 +2616,8 @@ class NoteCallRetryTests(unittest.TestCase):
 
     PATH = "mem-mcp/src/mem_mcp/api/live_manager.py"
 
-    def _lift(self, replies, warnings=None):
-        """`_call_live_llm` with a scripted `get_llm_response`."""
+    def _exec_with_fake(self, fake_llm, warnings=None):
+        """Lift `_call_live_llm` with the given `get_llm_response` fake."""
         import ast
         import asyncio
         import json
@@ -2299,33 +2630,6 @@ class NoteCallRetryTests(unittest.TestCase):
                     and n.name == "_call_live_llm")
         module = ast.Module(body=[node], type_ignores=[])
         ast.fix_missing_locations(module)
-
-        calls = []
-        scripted = list(replies)
-
-        async def fake_llm(prompt, system="", model="", num_predict=0,
-                           timeout=0.0, options=None, tools=None,
-                           history=None, return_message=False):
-            calls.append(dict(options or {}))
-            if not scripted:
-                # A missing retry must read as the property under test, not as
-                # an IndexError from the harness.
-                raise AssertionError(
-                    f"unexpected call {len(calls)}: the scripted replies are used up"
-                )
-            value = scripted.pop(0)
-            if isinstance(value, BaseException):
-                raise value
-            if isinstance(value, dict):
-                # A scripted tool turn: this is the whole message shape, which
-                # a string reply cannot express.
-                return value
-            # The tool loop asks for the whole message; a plain string is what
-            # every other caller gets, so the two shapes are both real.
-            if return_message:
-                return {"role": "assistant", "content": value,
-                        "tool_calls": []}
-            return value
 
         class NoteJobDeferred(RuntimeError):
             pass
@@ -2353,7 +2657,47 @@ class NoteCallRetryTests(unittest.TestCase):
             ),
         }
         exec(compile(module, self.PATH, "exec"), namespace)
-        return namespace["_call_live_llm"], calls
+        return namespace["_call_live_llm"]
+
+    def _lift(self, replies, warnings=None):
+        """`_call_live_llm` with a scripted `get_llm_response`."""
+        scripted = list(replies)
+
+        class CallLog(list):
+            pass
+
+        calls = CallLog()
+        calls.histories = []
+        calls.labels = []
+
+        async def fake_llm(prompt, system="", model="", num_predict=0,
+                           timeout=0.0, options=None, tools=None,
+                           history=None, return_message=False,
+                           label="", **kwargs):
+            calls.append(dict(options or {}))
+            calls.histories.append([dict(message) for message in (history or [])])
+            calls.labels.append(label)
+            if not scripted:
+                # A missing retry must read as the property under test, not as
+                # an IndexError from the harness.
+                raise AssertionError(
+                    f"unexpected call {len(calls)}: the scripted replies are used up"
+                )
+            value = scripted.pop(0)
+            if isinstance(value, BaseException):
+                raise value
+            if isinstance(value, dict):
+                # A scripted tool turn: this is the whole message shape, which
+                # a string reply cannot express.
+                return value
+            # The tool loop asks for the whole message; a plain string is what
+            # every other caller gets, so the two shapes are both real.
+            if return_message:
+                return {"role": "assistant", "content": value,
+                        "tool_calls": []}
+            return value
+
+        return self._exec_with_fake(fake_llm, warnings), calls
 
     def run_call(self, replies, parse=None):
         import asyncio
@@ -2478,7 +2822,8 @@ class NoteCallRetryTests(unittest.TestCase):
 
         async def fake_llm(prompt, system="", model="", num_predict=0,
                            timeout=0.0, options=None, tools=None,
-                           history=None, return_message=False):
+                           history=None, return_message=False,
+                           label="", **kwargs):
             calls.append(dict(options or {}))
             if not scripted:
                 raise AssertionError(
@@ -2573,6 +2918,102 @@ class NoteCallRetryTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     asyncio.run(call({"userId": "alice"}, "p", "s", 900))
                 self.assertEqual(len(calls), expected_calls)
+
+    # -- continuation history & labels ------------------------------------
+
+    def test_history_seed_is_prepended_after_system_before_new_prompt(self):
+        import asyncio
+        seed = [{"role": "user", "content": "old prompt"},
+                {"role": "assistant", "content": "old note"}]
+        call, calls = self._lift(["ok"])
+        answer = asyncio.run(call(
+            {"userId": "alice"}, "new prompt", "system", 900,
+            history_seed=seed))
+        self.assertEqual(answer, "ok")
+        self.assertEqual(calls.histories[0], [
+            {"role": "system", "content": "system"},
+            {"role": "user", "content": "old prompt"},
+            {"role": "assistant", "content": "old note"},
+            {"role": "user", "content": "new prompt"},
+        ])
+        self.assertEqual(seed, [
+            {"role": "user", "content": "old prompt"},
+            {"role": "assistant", "content": "old note"},
+        ], msg="the caller's cached continuation list must not be mutated")
+
+    def test_a_retry_rebuilds_from_the_same_seed_without_failed_tool_turns(self):
+        import asyncio
+        seed = [{"role": "user", "content": "old prompt"},
+                {"role": "assistant", "content": "old note"}]
+        call, calls = self._lift([self._tool_turn(), "", "good"])
+
+        async def run_tool(name, args):
+            return "appended"
+
+        answer = asyncio.run(call(
+            {"userId": "alice"}, "new prompt", "system", 900,
+            history_seed=seed, tools=ln.LIVE_TOOLS, run_tool=run_tool,
+            refresh_prompt=lambda: "refreshed"))
+        self.assertEqual(answer, "good")
+        self.assertEqual(len(calls.histories), 3)
+        self.assertEqual(calls.histories[2], [
+            {"role": "system", "content": "system"},
+            {"role": "user", "content": "old prompt"},
+            {"role": "assistant", "content": "old note"},
+            {"role": "user", "content": "new prompt"},
+        ], msg="a retry starts from the same seed, not the failed attempt")
+        self.assertFalse(any(m.get("role") == "tool"
+                             for m in calls.histories[2]))
+
+    def test_a_tool_refresh_replaces_the_newest_user_message_in_seeded_history(self):
+        import asyncio
+        seed = [
+            {"role": "user", "content": "seed prompt 1"},
+            {"role": "assistant", "content": "seed note 1"},
+            {"role": "user", "content": "seed prompt 2"},
+            {"role": "assistant", "content": "seed note 2"},
+        ]
+        call, calls = self._lift([self._tool_turn(), "done"])
+
+        async def run_tool(name, args):
+            return "appended"
+
+        answer = asyncio.run(call(
+            {"userId": "alice"}, "new prompt", "system", 900,
+            history_seed=seed, tools=ln.LIVE_TOOLS, run_tool=run_tool,
+            refresh_prompt=lambda: "refreshed"))
+        self.assertEqual(answer, "done")
+        self.assertEqual(calls.histories[0], [
+            {"role": "system", "content": "system"},
+            *seed,
+            {"role": "user", "content": "new prompt"},
+        ])
+        second = calls.histories[1]
+        self.assertEqual(second[:5],
+                         [{"role": "system", "content": "system"}, *seed],
+                         msg="seeded turns must stay byte-identical")
+        self.assertEqual(second[5], {"role": "user", "content": "refreshed"},
+                         msg="only the newest user message is replaced")
+        self.assertNotIn("new prompt", [m.get("content") for m in second])
+
+    def test_label_is_forwarded_only_when_present(self):
+        import asyncio
+        call, calls = self._lift(["ok"])
+        answer = asyncio.run(call(
+            {"userId": "alice"}, "p", "s", 900, label="live_note t1 w1/1"))
+        self.assertEqual(answer, "ok")
+        self.assertEqual(calls.labels, ["live_note t1 w1/1"])
+
+        async def strict_fake_llm(prompt, system="", model="", num_predict=0,
+                                  timeout=0.0, options=None, tools=None,
+                                  history=None, return_message=False):
+            return {"role": "assistant", "content": "ok", "tool_calls": []}
+
+        strict_call = self._exec_with_fake(strict_fake_llm)
+        answer = asyncio.run(strict_call({"userId": "alice"}, "p", "s", 900))
+        self.assertEqual(answer, "ok",
+                         msg="a fake without a label parameter must keep "
+                             "working when no label is passed")
 
 
 class LiveJobEventTests(unittest.TestCase):
@@ -2693,6 +3134,256 @@ class LiveJobEventTests(unittest.TestCase):
                 "buttons wait for a poll that no longer runs")
 
 
+class LiveNoteUpdateEventTests(unittest.TestCase):
+    """A committed note pushes its snapshot to the Live panel over SSE.
+
+    `live_note_job` says a job is running or finished; it does not carry the
+    note text. Without a note snapshot the panel only changed after the
+    terminal detail refetch, so a continuous background update had nothing to
+    show while the next pass was already arriving.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        import ast
+        from pathlib import Path
+        cls.path = str(Path(__file__).resolve().parent.parent
+                       / "src/mem_mcp/api/live_manager.py")
+        cls.source = Path(cls.path).read_text()
+        cls.tree = ast.parse(cls.source)
+
+    def _segment(self, name):
+        import ast
+        for node in ast.walk(self.tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                    and node.name == name:
+                return ast.get_source_segment(self.source, node) or ""
+        self.fail(f"{name} not found")
+
+    def _lift(self, names):
+        import ast
+        wanted = []
+        found = set()
+        for node in self.tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                    and node.name in names:
+                wanted.append(node)
+                found.add(node.name)
+        missing = set(names) - found
+        self.assertFalse(missing,
+                         msg=f"live_manager.py has no top-level {sorted(missing)}")
+        module = ast.Module(body=wanted, type_ignores=[])
+        ast.fix_missing_locations(module)
+        namespace = {}
+        exec(compile(module, self.path, "exec"), namespace)
+        return namespace
+
+    def test_payload_carries_only_the_snapshot_fields(self):
+        namespace = self._lift(["_note_update_payload"])
+        payload_fn = namespace["_note_update_payload"]
+        references = [{"id": "f1", "name": "Fact"}]
+        note = {
+            "title": "Kickoff",
+            "name": "Ignored old name",
+            "text": "## A\n\nBody",
+            "category": "Notes",
+            "metadata": {"source": "live_notes", "secret": "must-not-leak"},
+            "referencedFactIds": ["f1"],
+        }
+        payload = payload_fn("t1", "n1", note, references, [123, "456"])
+        self.assertEqual(payload, {
+            "transcriptionId": "t1",
+            "note": {
+                "id": "n1",
+                "name": "Kickoff",
+                "text": "## A\n\nBody",
+                "references": [{"id": "f1", "name": "Fact"}],
+            },
+            "segmentIds": ["123", "456"],
+        })
+        self.assertIsNot(payload["note"]["references"], references,
+                         msg="the payload copies the list so later mutation "
+                             "cannot change the published snapshot")
+        references.append({"id": "f2", "name": "Later"})
+        self.assertEqual(payload["note"]["references"],
+                         [{"id": "f1", "name": "Fact"}])
+
+        fallback = payload_fn("t1", "n1", {"name": "Only Name"}, None, None)
+        self.assertEqual(fallback, {
+            "transcriptionId": "t1",
+            "note": {
+                "id": "n1",
+                "name": "Only Name",
+                "text": "",
+                "references": [],
+            },
+            "segmentIds": [],
+        })
+        default = payload_fn("t1", "n1", {}, [], [])
+        self.assertEqual(default["note"]["name"], "Live notes")
+
+    def test_commit_writes_and_marks_before_it_publishes_the_snapshot(self):
+        body = self._segment("_commit_note_window")
+        publish = body.index('"live_note_updated"')
+        self.assertIn("_note_update_payload(", body)
+        self.assertIn("db_get_note_references(writable_id, user_id)", body)
+        self.assertLess(body.index("db_set_note_references"), publish)
+        self.assertLess(body.index("db_mark_segments_consumed"), publish)
+        self.assertLess(body.index('"memory_changed"'), publish)
+        self.assertGreater(body.rfind("try:", 0, publish),
+                           body.index("db_mark_segments_consumed"))
+        except_at = body.index("except Exception", publish)
+        return_at = body.index("return {", publish)
+        self.assertLess(except_at, return_at,
+                        msg="the SSE publish needs its own guarded try/except")
+        self.assertIn("logger.warning", body[except_at:return_at])
+
+    def _run_commit(self, publish_db_event, events=None,
+                    get_note_references=None):
+        import asyncio
+        import sys
+        import types
+
+        namespace = self._lift(["_note_update_payload", "_commit_note_window"])
+        events = [] if events is None else events
+        stored_refs = {}
+        ref_names = {"f1": "Fact"}
+
+        async def fake_update_memory(note_id, title, text, category, user_id,
+                                     metadata=None, **kwargs):
+            events.append(("update", note_id, title, text, metadata))
+            return True
+
+        async def fake_add_memory(*args, **kwargs):
+            events.append(("add", args, kwargs))
+            return "n-new"
+
+        fake_fm = types.ModuleType("fact_manager")
+        fake_fm.db_update_memory = fake_update_memory
+        fake_fm.db_add_memory = fake_add_memory
+
+        def fake_set_refs(note_id, fact_ids, user_id):
+            events.append(("refs", note_id, list(fact_ids)))
+            stored_refs[note_id] = [
+                {"id": fid, "name": ref_names.get(fid, "")} for fid in fact_ids
+            ]
+            return len(fact_ids)
+
+        def fake_mark(tid, segment_ids, note_id, user_id):
+            events.append(("consumed", tid, list(segment_ids), note_id))
+            return len(segment_ids)
+
+        warnings = []
+        namespace.update({
+            "_still_current": lambda job: True,
+            "LIVE_GATE": types.SimpleNamespace(
+                blocks_work=lambda user_id: False),
+            "NoteJobDeferred": type("NoteJobDeferred", (RuntimeError,), {}),
+            "NOTE_CATEGORY": "Notes",
+            "db_get_transcription": lambda tid, uid: {
+                "id": tid, "clientId": None, "contextId": None},
+            "db_set_note_transcription": lambda *a, **k: True,
+            "db_set_note_references": fake_set_refs,
+            "db_get_note_references": get_note_references or (
+                lambda note_id, uid: list(stored_refs.get(note_id, []))),
+            "db_mark_segments_consumed": fake_mark,
+            "publish_db_event": publish_db_event,
+            "logger": types.SimpleNamespace(
+                warning=lambda msg, *a: warnings.append(
+                    msg % a if a else msg),
+                info=lambda *a, **k: None),
+        })
+        note = {"title": "Kickoff", "text": "## A\n\nBody",
+                "referencedFactIds": ["f1"]}
+        job = {"userId": "alice", "transcriptionId": "t1", "generation": 1}
+        saved = sys.modules.get("fact_manager")
+        sys.modules["fact_manager"] = fake_fm
+        try:
+            result = asyncio.run(namespace["_commit_note_window"](
+                job, note, "n1", ["s1", "s2"]))
+        finally:
+            if saved is None:
+                sys.modules.pop("fact_manager", None)
+            else:
+                sys.modules["fact_manager"] = saved
+        return result, events, warnings
+
+    def test_a_commit_publishes_memory_changed_and_the_note_snapshot(self):
+        events = []
+
+        async def publish_db_event(user_id, event_type, payload=None):
+            events.append(("publish", user_id, event_type, payload))
+
+        result, _events, warnings = self._run_commit(publish_db_event, events)
+        self.assertEqual(result, {"noteId": "n1", "marked": 2})
+        published = [e for e in events if e[0] == "publish"]
+        self.assertEqual([e[2] for e in published],
+                         ["memory_changed", "live_note_updated"])
+        self.assertLess(
+            max(i for i, e in enumerate(events)
+                if e[0] in ("update", "refs", "consumed")),
+            min(i for i, e in enumerate(events) if e[0] == "publish"),
+            msg="the snapshot must not be pushed before the write commits",
+        )
+        self.assertEqual(published[1][1], "alice")
+        self.assertEqual(published[1][3], {
+            "transcriptionId": "t1",
+            "note": {
+                "id": "n1",
+                "name": "Kickoff",
+                "text": "## A\n\nBody",
+                "references": [{"id": "f1", "name": "Fact"}],
+            },
+            "segmentIds": ["s1", "s2"],
+        })
+        self.assertEqual(warnings, [])
+
+    def test_a_failing_note_update_push_does_not_fail_the_commit(self):
+        events = []
+
+        async def flaky_publish(user_id, event_type, payload=None):
+            if event_type == "live_note_updated":
+                raise RuntimeError("event bus closed")
+            events.append(("publish", user_id, event_type, payload))
+
+        result, _events, warnings = self._run_commit(flaky_publish, events)
+        self.assertEqual(result, {"noteId": "n1", "marked": 2},
+                         msg="the note is already written; an SSE failure "
+                             "must not turn the commit into an error")
+        self.assertEqual(
+            [e[2] for e in events if e[0] == "publish"],
+            ["memory_changed"],
+        )
+        self.assertTrue(warnings,
+                        msg="a swallowed publish failure must leave a WARNING")
+
+    def test_a_failing_reference_read_does_not_fail_the_commit(self):
+        events = []
+
+        async def publish_db_event(user_id, event_type, payload=None):
+            events.append(("publish", user_id, event_type, payload))
+
+        def broken_references(note_id, uid):
+            raise RuntimeError("neo4j read failed")
+
+        result, _events, warnings = self._run_commit(
+            publish_db_event, events,
+            get_note_references=broken_references,
+        )
+        self.assertEqual(result, {"noteId": "n1", "marked": 2},
+                         msg="the note is already committed; a reference "
+                             "read failure must not turn the commit into an "
+                             "error")
+        published = [e for e in events if e[0] == "publish"]
+        self.assertEqual([e[2] for e in published],
+                         ["memory_changed", "live_note_updated"])
+        self.assertEqual(published[1][3]["note"]["references"], [],
+                         msg="a failed reference read degrades to an empty "
+                             "reference list")
+        self.assertTrue(warnings,
+                        msg="a swallowed read failure must leave a WARNING")
+
+
 class LivePanelPushTests(unittest.TestCase):
     """The Live panel reads status from pushes only; no /status polling."""
 
@@ -2758,6 +3449,87 @@ class LivePanelPushTests(unittest.TestCase):
                           "poll that no longer runs")
         self.assertIn("'live_gate_released'", body)
         self.assertIn("'live_gate_state'", body)
+
+    def test_the_panel_subscribes_to_live_note_updates(self):
+        body = self._body("initSSE")
+        self.assertIn("'live_note_updated'", body,
+                      msg="without it a background note commit is only "
+                          "visible after a terminal detail refetch")
+
+    def test_a_note_update_event_replaces_the_visible_note(self):
+        result = self._run([("note", """
+(() => {
+  activeLiveTranscriptionId = 't1';
+  liveSessions = [{ id: 't1', name: 'Kickoff', status: 'paused', segmentCount: 2 }];
+  liveDetail = { transcription: { id: 't1' }, note: null };
+  onLiveNoteUpdated({
+    transcriptionId: 't1',
+    note: { id: 'n1', name: 'Kickoff', text: '## A\\n\\nBody',
+            references: [{ id: 'f1', name: 'Fact' }] }
+  });
+  return {
+    note: liveDetail.note,
+    noteId: liveDetail.transcription.noteId,
+    noteTitle: liveDetail.transcription.noteTitle,
+    renderedTitle: document.getElementById('live-note-title').textContent,
+    renderedBody: document.getElementById('live-note-body').innerHTML,
+    renderedRefs: document.getElementById('live-references').innerHTML,
+    sessionHtml: document.getElementById('live-session-list').innerHTML,
+  };
+})()
+""")])["note"]
+        self.assertNotIsInstance(result, str, msg=result)
+        self.assertEqual(result["note"], {
+            "id": "n1",
+            "name": "Kickoff",
+            "text": "## A\n\nBody",
+            "references": [{"id": "f1", "name": "Fact"}],
+        })
+        self.assertEqual(result["noteId"], "n1")
+        self.assertEqual(result["noteTitle"], "Kickoff")
+        self.assertEqual(result["renderedTitle"], "Kickoff")
+        self.assertIn("## A", result["renderedBody"])
+        self.assertIn("Body", result["renderedBody"])
+        self.assertIn("Fact", result["renderedRefs"])
+        self.assertIn("live-session", result["sessionHtml"])
+
+    def test_a_note_update_for_another_transcription_is_ignored(self):
+        result = self._run([("note", """
+(() => {
+  activeLiveTranscriptionId = 't1';
+  liveDetail = {
+    transcription: { id: 't1' },
+    note: { id: 'old', name: 'Old', text: 'old',
+            references: [{ id: 'f0', name: 'OldFact' }] }
+  };
+  onLiveNoteUpdated({
+    transcriptionId: 't2',
+    note: { id: 'n2', name: 'Other', text: 'new', references: [] }
+  });
+  return {
+    note: liveDetail.note,
+    noteId: liveDetail.transcription.noteId || null,
+    renderedTitle: document.getElementById('live-note-title').textContent,
+  };
+})()
+""")])["note"]
+        self.assertNotIsInstance(result, str, msg=result)
+        self.assertEqual(result["note"], {
+            "id": "old",
+            "name": "Old",
+            "text": "old",
+            "references": [{"id": "f0", "name": "OldFact"}],
+        })
+        self.assertIsNone(result["noteId"])
+        self.assertEqual(result["renderedTitle"], "")
+
+    def test_note_updates_do_not_reintroduce_status_polling(self):
+        import re
+        handler = self._body("onLiveNoteUpdated")
+        self.assertNotIn("/status", handler)
+        self.assertIsNone(
+            re.search(r"live/transcriptions/[^\n]{0,160}/status", self.source),
+            msg="live note snapshots arrive by SSE, never by polling /status")
 
     def test_there_is_no_status_polling(self):
         import re
@@ -2933,6 +3705,265 @@ class LivePanelPushTests(unittest.TestCase):
         self.assertNotIsInstance(result, str, msg=result)
         self.assertTrue(result["pending"],
                         msg="one recording's gate says nothing about another's")
+
+
+class LiveContinuationTests(unittest.TestCase):
+    """Pure helpers that keep background continuation history bounded/canonical."""
+
+    def test_assistant_note_turn_is_canonical_json(self):
+        import json
+        turn = ln.assistant_note_turn({
+            "title": "T",
+            "text": "## A\n\nBody",
+            "referencedFactIds": ["f2", "f1"],
+            "extra": "drop",
+        })
+        self.assertEqual(turn["role"], "assistant")
+        parsed = json.loads(turn["content"])
+        self.assertEqual(parsed, {
+            "title": "T",
+            "text": "## A\n\nBody",
+            "referencedFactIds": ["f2", "f1"],
+        })
+        self.assertNotIn("extra", parsed)
+        self.assertNotIn("tool_calls", turn)
+        self.assertNotIn("tool_calls", parsed)
+        self.assertEqual(
+            turn["content"],
+            '{"title":"T","text":"## A\\n\\nBody",'
+            '"referencedFactIds":["f2","f1"]}',
+        )
+
+    def test_assistant_note_turn_drops_empty_references(self):
+        import json
+        turn = ln.assistant_note_turn({
+            "title": "T",
+            "text": "Body",
+            "referencedFactIds": ["f1", None, "", "f2"],
+        })
+        parsed = json.loads(turn["content"])
+        self.assertEqual(parsed["referencedFactIds"], ["f1", "f2"])
+
+    def test_live_history_chars_counts_content_and_tool_calls(self):
+        import json
+        self.assertEqual(ln.live_history_chars(None), 0)
+        self.assertEqual(ln.live_history_chars([]), 0)
+        self.assertEqual(ln.live_history_chars("not a list"), 0)
+        self.assertEqual(ln.live_history_chars({}), 0)
+        messages = [
+            {"role": "user", "content": "abcd"},
+            {"role": "assistant", "content": "ef"},
+        ]
+        self.assertEqual(ln.live_history_chars(messages), 6)
+        tool_calls = [{"id": "1", "function": {
+            "name": "lookup_fact", "arguments": "{}"}}]
+        serialised = len(json.dumps(tool_calls, ensure_ascii=False,
+                                    separators=(",", ":")))
+        with_tools = [
+            {"role": "assistant", "content": "ab", "tool_calls": tool_calls},
+        ]
+        self.assertEqual(ln.live_history_chars(with_tools), 2 + serialised)
+
+    def test_live_output_budget_counts_history(self):
+        without = ln.live_output_budget(
+            300, context_tokens=1000, min_predict=100, history_chars=0)
+        self.assertTrue(without["ok"])
+        self.assertEqual(without["prompt_tokens"], 100)
+        with_history = ln.live_output_budget(
+            300, context_tokens=1000, min_predict=100, history_chars=3000)
+        self.assertFalse(with_history["ok"])
+        self.assertEqual(with_history["budget"], 0)
+        self.assertEqual(with_history["prompt_tokens"], 1100)
+        self.assertIn("prompt + history", with_history["reason"])
+
+    def test_system_prompt_makes_newest_note_authoritative(self):
+        prompt = ln.LIVE_SYSTEM_PROMPT
+        self.assertIn("previous revisions", prompt)
+        self.assertIn("EXISTING NOTE block in the newest user message is", prompt)
+        self.assertIn("authoritative", prompt)
+
+    def test_continuous_debounce_knob_is_exported(self):
+        self.assertTrue(hasattr(ln, "LIVE_CONTINUOUS_DEBOUNCE_MS"))
+        self.assertIsInstance(ln.LIVE_CONTINUOUS_DEBOUNCE_MS, int)
+        self.assertGreaterEqual(ln.LIVE_CONTINUOUS_DEBOUNCE_MS, 0)
+
+
+class LiveContinuationCacheTests(unittest.TestCase):
+    """Lifted cache helpers keep continuation history tied to the graph note."""
+
+    PATH = "mem-mcp/src/mem_mcp/api/live_manager.py"
+    TRANSCRIPTION = {
+        "clientId": "c1", "contextId": "p1",
+        "clientName": "Acme", "contextName": "Rollout",
+    }
+    NOTE = {"id": "n1", "name": "Kickoff", "text": "## Decisions\n- Ship"}
+    REFS = [{"id": "f1", "name": "One"}, {"id": "f2", "name": "Two"}]
+    MESSAGES = [
+        {"role": "user", "content": "first prompt"},
+        {"role": "assistant", "content": '{"title":"Kickoff","text":"x",'
+                                         '"referencedFactIds":[]}'},
+    ]
+
+    def _lift(self):
+        import ast
+        import copy
+        import hashlib
+        import json
+        import threading
+        import test_share_endpoints
+
+        source = test_share_endpoints._read(self.PATH)
+        tree = ast.parse(source)
+        names = {
+            "_note_fingerprint", "_history_messages_for_job",
+            "_remember_note_history", "clear_note_history",
+        }
+        wanted = [n for n in tree.body
+                  if isinstance(n, ast.FunctionDef) and n.name in names]
+        missing = names - {n.name for n in wanted}
+        if missing:
+            self.fail(f"live_manager.py has no top-level {sorted(missing)}")
+        module = ast.Module(body=wanted, type_ignores=[])
+        ast.fix_missing_locations(module)
+        namespace = {
+            "LIVE_MODEL": "granite3.3:2b",
+            "_NOTE_HISTORY": {},
+            "_HISTORY_LOCK": threading.Lock(),
+            "hashlib": hashlib,
+            "json": json,
+            "copy": copy,
+            "threading": threading,
+        }
+        exec(compile(module, self.PATH, "exec"), namespace)
+        return namespace
+
+    def _remember(self, lib, **overrides):
+        values = {
+            "transcription_id": "t1",
+            "user_id": "alice",
+            "transcription": self.TRANSCRIPTION,
+            "note": self.NOTE,
+            "referenced_ids": self.REFS,
+            "messages": self.MESSAGES,
+        }
+        values.update(overrides)
+        lib["_remember_note_history"](
+            values["transcription_id"], values["user_id"],
+            values["transcription"], values["note"],
+            values["referenced_ids"], values["messages"],
+        )
+
+    def test_fingerprint_ignores_reference_order(self):
+        fp = self._lift()["_note_fingerprint"]
+        note = {"name": "Kickoff", "text": "Body"}
+        a = fp(note, ["f1", "f2"])
+        b = fp(note, ["f2", "f1"])
+        self.assertEqual(a, b)
+        self.assertEqual(a, fp(note, [{"id": "f2"}, {"id": "f1"}]),
+                         msg="reference rows and raw ids must fingerprint alike")
+
+    def test_fingerprint_changes_with_title_text_and_references(self):
+        fp = self._lift()["_note_fingerprint"]
+        base = fp({"name": "Kickoff", "text": "Body"}, ["f1", "f2"])
+        self.assertNotEqual(base, fp({"name": "Other", "text": "Body"},
+                                     ["f1", "f2"]))
+        self.assertNotEqual(base, fp({"name": "Kickoff", "text": "Other"},
+                                     ["f1", "f2"]))
+        self.assertNotEqual(base, fp({"name": "Kickoff", "text": "Body"}, ["f1"]))
+        self.assertNotEqual(base, fp({"name": "Kickoff", "text": "Body"},
+                                     ["f1", "f2", "f3"]))
+
+    def test_fingerprint_handles_none_and_empty_note_deterministically(self):
+        fp = self._lift()["_note_fingerprint"]
+        none_value = fp(None, [])
+        self.assertEqual(none_value, fp({}, []))
+        self.assertEqual(none_value, fp({"name": "", "text": ""}, []))
+        self.assertEqual(len(none_value), 64)
+
+    def test_valid_state_returns_a_copy_that_cannot_mutate_the_cache(self):
+        lib = self._lift()
+        self._remember(lib)
+        got = lib["_history_messages_for_job"](
+            "t1", "alice", self.TRANSCRIPTION, self.NOTE, self.REFS, False,
+        )
+        self.assertEqual(got, self.MESSAGES)
+        self.assertIsNot(got, self.MESSAGES)
+        self.assertIsNot(got[0], self.MESSAGES[0])
+        got.append({"role": "user", "content": "extra"})
+        got[0]["content"] = "mutated"
+        again = lib["_history_messages_for_job"](
+            "t1", "alice", self.TRANSCRIPTION, self.NOTE, self.REFS, False,
+        )
+        self.assertEqual(again, self.MESSAGES)
+
+    def test_every_mismatch_returns_empty_and_drops_the_stale_entry(self):
+        cases = [
+            ("wrong user", {}, {"user_id": "bob"}),
+            ("wrong model", {"LIVE_MODEL": "other:1b"}, {}),
+            ("wrong note id", {}, {"note": {**self.NOTE, "id": "n2"}}),
+            ("changed client id", {}, {"transcription": {
+                **self.TRANSCRIPTION, "clientId": "c2"}}),
+            ("changed context id", {}, {"transcription": {
+                **self.TRANSCRIPTION, "contextId": "p2"}}),
+            ("changed client name", {}, {"transcription": {
+                **self.TRANSCRIPTION, "clientName": "Other"}}),
+            ("changed context name", {}, {"transcription": {
+                **self.TRANSCRIPTION, "contextName": "Other"}}),
+            ("changed note title", {}, {"note": {
+                **self.NOTE, "name": "Other"}}),
+            ("changed note text", {}, {"note": {
+                **self.NOTE, "text": "Other"}}),
+            ("changed references", {}, {"referenced_ids": [{"id": "f1"}]}),
+            ("rebuilding", {}, {"rebuilding": True}),
+        ]
+        for label, lib_changes, call_changes in cases:
+            with self.subTest(label):
+                lib = self._lift()
+                self._remember(lib)
+                lib.update(lib_changes)
+                call = {
+                    "transcription_id": "t1",
+                    "user_id": "alice",
+                    "transcription": self.TRANSCRIPTION,
+                    "note": self.NOTE,
+                    "referenced_ids": self.REFS,
+                    "rebuilding": False,
+                }
+                call.update(call_changes)
+                got = lib["_history_messages_for_job"](
+                    call["transcription_id"], call["user_id"],
+                    call["transcription"], call["note"],
+                    call["referenced_ids"], call["rebuilding"],
+                )
+                self.assertEqual(got, [], label)
+                self.assertNotIn("t1", lib["_NOTE_HISTORY"], label)
+
+    def test_clear_removes_only_one_transcription(self):
+        lib = self._lift()
+        self._remember(lib)
+        self._remember(lib, transcription_id="t2")
+        lib["clear_note_history"]("t1")
+        self.assertNotIn("t1", lib["_NOTE_HISTORY"])
+        self.assertIn("t2", lib["_NOTE_HISTORY"])
+        self.assertEqual(lib["_history_messages_for_job"](
+            "t2", "alice", self.TRANSCRIPTION, self.NOTE, self.REFS, False,
+        ), self.MESSAGES)
+
+
+class ContinuousConfigTests(unittest.TestCase):
+    """The continuous debounce knob must be documented and reach the container."""
+
+    def test_continuous_debounce_knob_is_documented_and_forwarded(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parent.parent.parent
+        env_example = (root / ".env.example").read_text(encoding="utf-8")
+        compose = (root / "docker-compose.yml").read_text(encoding="utf-8")
+        self.assertIn("MEM_LIVE_CONTINUOUS_DEBOUNCE_MS=1500", env_example)
+        self.assertIn(
+            "- MEM_LIVE_CONTINUOUS_DEBOUNCE_MS="
+            "${MEM_LIVE_CONTINUOUS_DEBOUNCE_MS:-1500}",
+            compose,
+        )
 
 
 if __name__ == "__main__":

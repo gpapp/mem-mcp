@@ -27,6 +27,8 @@ a cycle. The one import is function-local, where it is needed.
 """
 
 import asyncio
+import copy
+import hashlib
 import json
 import threading
 import uuid
@@ -49,6 +51,7 @@ from live_notes import (
     LIVE_NOTE_MAX_CHARS,
     LIVE_SAMPLING,
     LIVE_SAMPLING_RETRY,
+    LIVE_CONTINUOUS_DEBOUNCE_MS,
     LIVE_SYSTEM_PROMPT,
     LIVE_TOOL_ROUNDS,
     LIVE_TOOLS,
@@ -58,10 +61,12 @@ from live_notes import (
     RecordingActiveError,
     append_note_block,
     asr_unload_url,
+    assistant_note_turn,
     build_compaction_prompt,
     build_live_prompt,
     build_structure_prompt,
     is_repeat_abort,
+    live_history_chars,
     live_output_budget,
     note_blocks,
     note_reference_fallback,
@@ -363,6 +368,8 @@ async def db_delete_transcription(transcription_id: str, user_id: str,
     if not row:
         return None
 
+    clear_note_history(transcription_id)
+    clear_continuous_state(transcription_id)
     note_id = row["noteId"]
     note_deleted = False
     if note_id and delete_note:
@@ -1258,14 +1265,18 @@ def release_note_segments(note_id: str, user_id: str) -> int:
             """,
             noteId=note_id, userId=user_id,
         ).single()
-        s.run(
+        linked = s.run(
             """
             MATCH (t:Transcription {noteId: $noteId, userId: $userId})
             REMOVE t.noteId
             SET t.updatedAt = datetime()
+            RETURN t.id AS id
             """,
             noteId=note_id, userId=user_id,
-        )
+        ).data()
+    for linked_row in linked:
+        if linked_row.get("id"):
+            clear_note_history(linked_row["id"])
     return int(row["released"] or 0) if row else 0
 
 
@@ -1379,6 +1390,97 @@ _NOTE_JOBS = {}
 _NOTE_USER_LOCKS = {}
 _NOTE_LOCKS_GUARD = threading.Lock()
 _TERMINAL_JOB_STATUSES = ("done", "error", "deferred")
+
+# In-memory continuation conversation per transcription. The graph remains the
+# authority: every entry carries the scope and digest of the committed note it
+# ended on, and any mismatch drops it rather than risking a model that restores
+# a paragraph the user removed between updates.
+_NOTE_HISTORY = {}
+_HISTORY_LOCK = threading.Lock()
+
+# Per-transcription continuous scheduling state: {"userId", "dirty", "timer"}.
+# Kept separate from _NOTE_LOCKS_GUARD so no existing lock is held while a
+# debounce task is created or a job is kicked.
+_CONTINUOUS = {}
+_CONTINUOUS_LOCK = threading.Lock()
+
+
+def _note_fingerprint(note, referenced_ids) -> str:
+    """Stable digest of the committed graph note: title, text, sorted refs."""
+    data = note if isinstance(note, dict) else {}
+    refs = []
+    for value in referenced_ids or ():
+        if isinstance(value, dict):
+            value = value.get("id")
+        if value:
+            refs.append(str(value))
+    payload = {
+        "name": data.get("name") or "",
+        "text": data.get("text") or "",
+        "referencedIds": sorted(refs),
+    }
+    encoded = json.dumps(
+        payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+    ).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _history_messages_for_job(transcription_id: str, user_id: str,
+                              transcription: dict, note, referenced_ids,
+                              rebuilding: bool) -> list:
+    """Return a copy of valid prior user/assistant turns, else [].
+
+    Drops the cache when rebuilding, or when user, model, note id, scope
+    (clientId/contextId and their resolved names), or note fingerprint differ.
+    """
+    data = transcription if isinstance(transcription, dict) else {}
+    scope = [
+        data.get("clientId"), data.get("contextId"),
+        data.get("clientName"), data.get("contextName"),
+    ]
+    with _HISTORY_LOCK:
+        entry = _NOTE_HISTORY.get(transcription_id)
+        if not entry:
+            return []
+        valid = (
+            not rebuilding
+            and entry.get("userId") == user_id
+            and entry.get("model") == LIVE_MODEL
+            and entry.get("noteId") == (note or {}).get("id")
+            and entry.get("scope") == scope
+            and entry.get("fingerprint")
+            == _note_fingerprint(note, referenced_ids)
+        )
+        if not valid:
+            _NOTE_HISTORY.pop(transcription_id, None)
+            return []
+        return copy.deepcopy(entry.get("messages") or [])
+
+
+def _remember_note_history(transcription_id: str, user_id: str,
+                           transcription: dict, note, referenced_ids,
+                           messages: list) -> None:
+    """Store the continuation messages and the fingerprint they committed."""
+    data = transcription if isinstance(transcription, dict) else {}
+    entry = {
+        "userId": user_id,
+        "model": LIVE_MODEL,
+        "noteId": (note or {}).get("id"),
+        "scope": [
+            data.get("clientId"), data.get("contextId"),
+            data.get("clientName"), data.get("contextName"),
+        ],
+        "fingerprint": _note_fingerprint(note, referenced_ids),
+        "messages": copy.deepcopy(list(messages or [])),
+    }
+    with _HISTORY_LOCK:
+        _NOTE_HISTORY[transcription_id] = entry
+
+
+def clear_note_history(transcription_id: str) -> None:
+    """Drop continuation cache for one transcription (delete/rebuild)."""
+    with _HISTORY_LOCK:
+        _NOTE_HISTORY.pop(transcription_id, None)
 
 
 class NoteJobDeferred(RuntimeError):
@@ -1703,6 +1805,123 @@ def start_note_job(transcription_id: str, user_id: str,
     return _job_public(job)
 
 
+async def notify_live_segments_stored(transcription_id: str,
+                                       user_id: str) -> bool:
+    """Mark a transcription dirty and arm one debounce task.
+
+    Returns False immediately when MEM_LIVE_BACKGROUND_SUMMARIZE is off.
+    Otherwise schedules exactly one timer task per transcription while one is
+    already pending, and returns True.
+    """
+    if not LIVE_BACKGROUND_SUMMARIZE:
+        return False
+    with _CONTINUOUS_LOCK:
+        entry = _CONTINUOUS.get(transcription_id)
+        if entry is None:
+            entry = {"userId": user_id, "dirty": False, "timer": None}
+            _CONTINUOUS[transcription_id] = entry
+        else:
+            entry["userId"] = user_id
+        entry["dirty"] = True
+        timer = entry.get("timer")
+        if timer is not None and not timer.done():
+            return True
+        entry["timer"] = asyncio.create_task(
+            _continuous_after_debounce(transcription_id, user_id)
+        )
+    return True
+
+
+async def _continuous_after_debounce(transcription_id: str,
+                                     user_id: str) -> None:
+    """Wait LIVE_CONTINUOUS_DEBOUNCE_MS, clear timer, kick one job if dirty."""
+    try:
+        await asyncio.sleep(max(0, LIVE_CONTINUOUS_DEBOUNCE_MS) / 1000.0)
+    finally:
+        with _CONTINUOUS_LOCK:
+            entry = _CONTINUOUS.get(transcription_id)
+            if entry is not None \
+                    and entry.get("timer") is asyncio.current_task():
+                entry["timer"] = None
+    _kick_continuous_job(transcription_id, user_id)
+
+
+def _kick_continuous_job(transcription_id: str, user_id: str) -> None:
+    """Start one unconsumed job if dirty and no job is active.
+
+    If a queued/running job already exists, leave dirty=True so the job's
+    finally hook schedules the next pass. Otherwise clear dirty before calling
+    start_note_job: a failed start is logged and stays cleared, so the next
+    stored segment (which marks it dirty again) retries. Catch/log ValueError
+    (no speech), LiveNoteTooLong, and unexpected errors so a bad segment cannot
+    crash the writer loop.
+    """
+    with _CONTINUOUS_LOCK:
+        entry = _CONTINUOUS.get(transcription_id)
+        if not entry or not entry.get("dirty") \
+                or entry.get("userId") != user_id:
+            return
+    with _JOB_LOCK:
+        current = _NOTE_JOBS.get(transcription_id)
+        if current and current.get("userId") == user_id \
+                and current.get("status") in ("queued", "running"):
+            return
+    with _CONTINUOUS_LOCK:
+        entry = _CONTINUOUS.get(transcription_id)
+        if not entry or not entry.get("dirty") \
+                or entry.get("userId") != user_id:
+            return
+        entry["dirty"] = False
+    try:
+        start_note_job(transcription_id, user_id, "unconsumed")
+    except ValueError as exc:
+        logger.warning(
+            "live notes: continuous note job skipped for %s: %s",
+            transcription_id, exc,
+        )
+    except LiveNoteTooLong as exc:
+        logger.warning(
+            "live notes: continuous note job refused for %s: %s",
+            transcription_id, exc,
+        )
+    except Exception as exc:  # noqa: BLE001 -- must not crash the writer loop
+        logger.warning(
+            "live notes: continuous note job could not start for %s: %s",
+            transcription_id, exc,
+        )
+
+
+def _schedule_continuous_if_dirty(transcription_id: str,
+                                  user_id: str) -> None:
+    """Arm the debounce timer when dirty (called from _run_note_job finally)."""
+    if not LIVE_BACKGROUND_SUMMARIZE:
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    with _CONTINUOUS_LOCK:
+        entry = _CONTINUOUS.get(transcription_id)
+        if not entry or not entry.get("dirty") \
+                or entry.get("userId") != user_id:
+            return
+        timer = entry.get("timer")
+        if timer is not None and not timer.done():
+            return
+        entry["timer"] = loop.create_task(
+            _continuous_after_debounce(transcription_id, user_id)
+        )
+
+
+def clear_continuous_state(transcription_id: str) -> None:
+    """Drop continuous scheduling state and cancel any pending debounce timer."""
+    with _CONTINUOUS_LOCK:
+        entry = _CONTINUOUS.pop(transcription_id, None)
+        timer = entry.get("timer") if entry else None
+        if timer is not None and not timer.done():
+            timer.cancel()
+
+
 def note_job_status(transcription_id: str, user_id: str) -> Optional[dict]:
     """Current job status, or an idle status when none has run this boot."""
     transcription = db_get_transcription(transcription_id, user_id)
@@ -1729,7 +1948,8 @@ def note_job_status(transcription_id: str, user_id: str) -> Optional[dict]:
 
 async def _call_live_llm(job: dict, prompt: str, system: str,
                          num_predict: int, parse=None, tools=None,
-                         run_tool=None, refresh_prompt=None):
+                         run_tool=None, refresh_prompt=None,
+                         history_seed=None, label: str = ""):
     """One model call whose LLM phase the priority gate can cancel.
 
     The cancellation hook is registered **only around this call** and cleared
@@ -1812,6 +2032,7 @@ async def _call_live_llm(job: dict, prompt: str, system: str,
         edit on the wrong thought.
         """
         rounds = max(0, LIVE_TOOL_ROUNDS)
+        current_user_index = len(history) - 1
         for round_index in range(rounds + 1):
             message = await get_llm_response(
                 prompt,
@@ -1821,6 +2042,7 @@ async def _call_live_llm(job: dict, prompt: str, system: str,
                 tools=tools or None,
                 history=history,
                 return_message=True,
+                **({"label": label} if label else {}),
             )
             calls = message.get("tool_calls") or []
             if calls and run_tool is not None and round_index < rounds:
@@ -1833,7 +2055,7 @@ async def _call_live_llm(job: dict, prompt: str, system: str,
                     history.append({"role": "tool",
                                     "content": await _run_tool_call(call)})
                 if refresh_prompt is not None:
-                    history[1 if system else 0] = {
+                    history[current_user_index] = {
                         "role": "user", "content": refresh_prompt()}
                 continue
             return message.get("content") or "", history
@@ -1858,12 +2080,16 @@ async def _call_live_llm(job: dict, prompt: str, system: str,
         # first attempt, because being asked twice does not improve it.
         for attempt, sampling in enumerate((LIVE_SAMPLING, LIVE_SAMPLING_RETRY)):
             try:
-                # A fresh conversation per attempt: a retry that inherited the
-                # failed attempt's tool turns would answer against a transcript
-                # of a call that is not the one being judged.
+                # A fresh conversation per attempt, rebuilt from the same
+                # continuation seed: a retry that inherited the failed
+                # attempt's tool turns would answer against a transcript of a
+                # call that is not the one being judged. Each message is
+                # copied so the caller's cached history is never mutated.
                 history = []
                 if system:
                     history.append({"role": "system", "content": system})
+                for seeded in (history_seed or ()):
+                    history.append(dict(seeded))
                 history.append({"role": "user", "content": prompt})
                 answer, _history = await _turns(
                     history, sampling, max(1, int(num_predict)),
@@ -1982,6 +2208,20 @@ async def _reformat_note(job: dict, note: dict, allowed_ids) -> dict:
     return repaired
 
 
+def _note_update_payload(transcription_id: str, note_id: str, note: dict,
+                         references: list, segment_ids: list) -> dict:
+    return {
+        "transcriptionId": transcription_id,
+        "note": {
+            "id": note_id,
+            "name": note.get("title") or note.get("name") or "Live notes",
+            "text": note.get("text") or "",
+            "references": list(references or []),
+        },
+        "segmentIds": [str(sid) for sid in (segment_ids or [])],
+    }
+
+
 async def _commit_note_window(job: dict, note: dict, note_id,
                               segment_ids: list) -> dict:
     """Write one window's note, references and consumption marker.
@@ -2054,6 +2294,29 @@ async def _commit_note_window(job: dict, note: dict, note_id,
     except Exception as exc:  # noqa: BLE001 -- the note is already written
         logger.warning("live notes: could not announce note %s: %s",
                        writable_id, exc)
+    # The note snapshot itself, so the open Live panel can replace the text in
+    # place while continuous updates keep arriving. References are read back
+    # after replacement so the payload matches what the graph now holds; the
+    # entire snapshot path is guarded because the commit above is final and a
+    # read or publish failure must not report the job as failed.
+    try:
+        try:
+            references = db_get_note_references(writable_id, user_id)
+        except Exception as exc:  # noqa: BLE001 -- the note is already written
+            logger.warning(
+                "live notes: could not read references for note %s: %s",
+                writable_id, exc,
+            )
+            references = []
+        await publish_db_event(
+            user_id, "live_note_updated",
+            _note_update_payload(
+                transcription_id, writable_id, note, references, segment_ids,
+            ),
+        )
+    except Exception as exc:  # noqa: BLE001 -- the note is already written
+        logger.warning("live notes: could not push note update for %s: %s",
+                       writable_id, exc)
     return {"noteId": writable_id, "marked": int(marked or 0)}
 
 
@@ -2082,6 +2345,11 @@ async def _refresh_note(job: dict) -> None:
         working = ({"name": existing.get("name") or "",
                     "text": existing.get("text") or ""} if existing else None)
 
+    history = _history_messages_for_job(
+        transcription_id, user_id, transcription, existing, referenced,
+        rebuilding,
+    )
+
     segments = db_list_segments(
         transcription_id, user_id, only_unconsumed=not rebuilding,
     )
@@ -2089,7 +2357,9 @@ async def _refresh_note(job: dict) -> None:
     if not windows:
         raise ValueError("there is no speech to summarise")
 
+    window_index = 0
     for window in windows:
+        window_index += 1
         if not _still_current(job):
             raise NoteJobDeferred("recording started between note windows")
         _set_job(job, phase="summarising", recording=False)
@@ -2123,7 +2393,22 @@ async def _refresh_note(job: dict) -> None:
             client=transcription.get("clientName") or "",
             context=transcription.get("contextName") or "",
         )
-        budget = live_output_budget(len(prompt))
+        budget = live_output_budget(
+            len(prompt) + len(LIVE_SYSTEM_PROMPT),
+            history_chars=live_history_chars(history),
+        )
+        if not budget["ok"] and history:
+            logger.info(
+                "live notes: resetting continuation history for %s "
+                "(%d history chars do not fit the context window)",
+                transcription_id, live_history_chars(history),
+            )
+            history = []
+            clear_note_history(transcription_id)
+            budget = live_output_budget(
+                len(prompt) + len(LIVE_SYSTEM_PROMPT),
+                history_chars=0,
+            )
         if not budget["ok"]:
             raise LiveNoteTooLong(
                 f"{len(window)} segment(s) do not fit the live note window: "
@@ -2209,6 +2494,8 @@ async def _refresh_note(job: dict) -> None:
             parse=parse_answer,
             tools=LIVE_TOOLS, run_tool=run_tool,
             refresh_prompt=refresh_prompt,
+            history_seed=history,
+            label=f"live_note {transcription_id} w{window_index}/{len(windows)}",
         )
         if (note_state["edited"]
                 and result["text"].strip() == note_before_tools.strip()):
@@ -2263,10 +2550,19 @@ async def _refresh_note(job: dict) -> None:
                 (working or {}).get("name") or "",
                 (working or {}).get("text") or ""):
             job["changed"] = True
-        working = {"name": result["title"], "text": result["text"]}
+        working = {"id": note_id, "name": result["title"],
+                   "text": result["text"]}
         referenced = [
             {"id": cid, "name": ""} for cid in result["referencedFactIds"]
         ]
+        history = list(history) + [
+            {"role": "user", "content": prompt},
+            assistant_note_turn(result),
+        ]
+        _remember_note_history(
+            transcription_id, user_id, transcription,
+            working, result["referencedFactIds"], history,
+        )
     _set_job(job, phase="done")
 
 
@@ -2329,3 +2625,4 @@ async def _run_note_job(job: dict) -> None:
         with _JOB_LOCK:
             if _NOTE_JOBS.get(transcription_id) is job:
                 job["updatedAt"] = _now()
+        _schedule_continuous_if_dirty(transcription_id, user_id)

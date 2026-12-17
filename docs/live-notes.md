@@ -85,6 +85,52 @@ headroom for both the live and ASR models (recommended 16–24 GB cards).
   dashboard uses it to leave **Update now** enabled during recording and to
   skip the audio-gate wait for summarisation. The default mode still shows the
   original "pause first" guard.
+- **Stored segments trigger continuous background updates.** After every
+  successfully stored segment the WebSocket writer awaits
+  `notify_live_segments_stored(transcription_id, user_id)`, which marks the
+  transcription dirty and schedules one debounce task per transcription
+  coalesced by `MEM_LIVE_CONTINUOUS_DEBOUNCE_MS` (default 1500 ms). When the
+  debounce fires, `_kick_continuous_job` starts `start_note_job(...,
+  "unconsumed")` if no job is active; a job that is already queued or running
+  leaves the transcription dirty, and `_run_note_job`'s `finally` hook
+  (`_schedule_continuous_if_dirty`) arms the next pass after it finishes.
+  Default mode (`MEM_LIVE_BACKGROUND_SUMMARIZE=0`) never schedules continuous
+  jobs: `notify_live_segments_stored` returns immediately and creates no task.
+- **Pause and manual paths still work and coalesce with an active continuous
+  job** through `start_note_job`'s existing active-job check: a manual **Update
+  now** or **Rebuild note** while a background pass runs joins/answers through
+  that same gate rather than starting a second concurrent writer. A start
+  refusal (no speech, `LiveNoteTooLong`, unexpected error) is logged at WARNING
+  rather than raised into the segment writer loop.
+- **Every successful commit publishes `live_note_updated`** via
+  `_note_update_payload`, carrying the committed note snapshot (`id`, `name`,
+  `text`, title-only `references`) plus the `transcriptionId` and consumed
+  `segmentIds`. The dashboard's `onLiveNoteUpdated` ignores events for another
+  transcription and replaces the visible `liveDetail.note` in place (title,
+  text, references) and re-renders, while `live_note_job` and the terminal
+  detail refresh still sync the full transcript. A publish failure is logged at
+  WARNING and never fails the already-written commit.
+- **KV-cache continuation.** Each transcription keeps an in-memory conversation
+  of `system + prior user prompts + canonical assistant note JSON`
+  (`assistant_note_turn`, stable key order, no tool calls or extra keys). The
+  next prompt is appended as the newest user message, so Ollama reuses the
+  longest common prefix across consecutive jobs. `_call_live_llm` prepends the
+  seed after the system message; a retry rebuilds from the same seed rather
+  than inheriting failed tool turns, and lookup/tool messages are never
+  retained in the canonical history. The cache is bounded by counting
+  `live_history_chars` into `live_output_budget(history_chars=...)`, and the
+  call is labelled `live_note <id> wN/M`; `get_llm_response` logs a labelled
+  call's Ollama timing at INFO with `prompt_eval_count`, which is the
+  prompt-cache receipt showing how much of the prefix Ollama reused.
+- **Invalidation/reset rules.** The cached history is dropped when the note
+  fingerprint (`name`/`text`/sorted reference ids), note id, scope
+  (client/context ids and resolved names), model, or user changes, and on
+  **Rebuild note**, note deletion (`release_note_segments`), transcription
+  deletion (`db_delete_transcription`), or context-budget overflow. An overflow
+  resets to a fresh full prompt (empty seed) and logs at INFO before retrying
+  the budget check; if it still does not fit, the window fails without
+  consuming. A restart loses the history safely because the graph remains the
+  authority; the next job starts from the committed note.
 
 ### The audio context must be created before any other await
 
@@ -419,6 +465,14 @@ What is published, and by the layer that knows the fact:
 - **`memory_changed`** from `_commit_note_window`, after the write and after the
   consumption markers (`action: add|update`). A note is an ordinary fact, so
   every other fact consumer must hear about it too.
+- **`live_note_updated`** from `_commit_note_window`, after the note,
+  references and consumption markers are written and after `memory_changed`.
+  It carries the committed snapshot (`transcriptionId`, `note` with `id`,
+  `name`, `text` and title-only `references`, and consumed `segmentIds`) so
+  the Live panel can replace the visible note while continuous updates keep
+  arriving. The publish is guarded (`try/except` logs a WARNING) because the
+  commit has already succeeded; a browser that disconnected must not turn a
+  written note into a failed job.
 - **`live_gate_released`** from `_announce_gate_release()` in `gui.py`, after
   every `LIVE_GATE.end_recording`.
 - **`live_gate_state`** once at the start of `/api/events`, carrying
@@ -426,8 +480,14 @@ What is published, and by the layer that knows the fact:
   missed a `live_gate_released` event learns the current gate state without
   asking the server over HTTP.
 
-Client side: `initSSE` registers `live_note_job`, `live_gate_released`,
-`live_gate_state` and `memory_changed`. `scheduleLivePoll` just clears the old
+Client side: `initSSE` registers `live_note_job`, `live_note_updated`,
+`live_gate_released`, `live_gate_state` and `memory_changed`.
+`onLiveNoteUpdated(data)` ignores events for other transcriptions, replaces
+`liveDetail.note` (including an empty `references` default) plus the
+transcription's `noteId`/`noteTitle`, and re-renders the note and session row
+in place; a `live_note_updated` must never re-introduce `/status` polling, and
+`live_note_job`/terminal detail refresh still updates the full transcript.
+`scheduleLivePoll` just clears the old
 timer and never calls `/status`; `settleLiveGate` resolves from
 `liveGateReleased`, the waiter woken by a push, or times out cleanly when the
 stream is down (a later 409 re-arms it). On SSE `onopen`, if the active panel
@@ -649,6 +709,19 @@ answer — the capability was assumed, never present.
 - **A tool failure is reported to the model, not raised.** The note still has to
   be written; only `NoteJobDeferred` / `LiveNoteError` escape, because those mean
   the job is over rather than that one lookup went wrong.
+- **Earlier turns are revisions, and the newest `EXISTING NOTE` is
+  authoritative.** `LIVE_SYSTEM_PROMPT` states that prior user/assistant turns
+  in a continuation conversation are earlier revisions of the same live note:
+  update from the newest transcript and do not restore a paragraph or reference
+  the newest `EXISTING NOTE` no longer contains. The newest user message is the
+  only source of truth for the note; history is context, not state.
+- **A tool refresh replaces only the newest user message.** In a seeded
+  conversation `_turns` tracks the index of the appended prompt
+  (`current_user_index = len(history) - 1`) rather than assuming index 1, so
+  `refresh_prompt` swaps the newest user message in place and leaves the seeded
+  prior user/assistant turns and any system message untouched. A retry rebuilds
+  the message list from the same `history_seed` after system and before the new
+  user prompt, discarding failed tool turns.
 - **The JSON `text` is still the commit; the tool edits are a scratchpad.** The
   one exception is pinned: if a tool edited the note and the model then echoed
   the note it was given *unchanged*, the edited text wins — otherwise the tool
@@ -669,13 +742,21 @@ model will not call.
 
 - Statuses are `idle`, `recording`, `paused`, `processing`, `deferred`,
   `error`. `deferred` is the recording-preempted outcome and is not a failure.
-- Jobs live in memory. A restart loses the registry and therefore the status,
-  but **not** the note or the consumption markers: the graph is the truth, and
-  `/status` answers `idle` for an unknown transcription.
+- Jobs live in memory. A restart loses the registry and therefore the status
+  (and the continuation history, safely), but **not** the note or the
+  consumption markers: the graph is the truth, and `/status` answers `idle` for
+  an unknown transcription.
+- In background mode continuous jobs are ordinary in-memory jobs started by the
+  debounced scheduler; each successful window commits and pushes a
+  `live_note_updated` SSE note snapshot while the job continues to the next
+  window, and the job's `finally` schedules the next pass if segments arrived
+  meanwhile. Manual update/rebuild and context/scope changes invalidate the
+  continuation history as above.
 - **Rebuild note** calls `reprocess {mode:"all"}`. It releases the old
-  consumption markers and rewrites the same `Fact` id in place, so links,
-  references and search history survive; manual edits are lost, which is what
-  the confirmation says. `mode:"unconsumed"` is the pause behaviour.
+  consumption markers, drops continuation history for the linked transcription,
+  and rewrites the same `Fact` id in place, so links, references and search
+  history survive; manual edits are lost, which is what the confirmation says.
+  `mode:"unconsumed"` is the pause behaviour.
 - Deleting a summarised segment is allowed. The note keeps its text snapshot;
   deletion only changes what a future rebuild sees.
 - The Live tab receives job/gate status as SSE messages (`live_note_job`,
@@ -812,9 +893,18 @@ Two consequences worth keeping:
   `threading`, `urllib.parse`) so every prompt, budget, validation, windowing,
   origin, pause-tail and gate decision is called by `test_live_notes.py` on a
   machine with no DB drivers. Do not import `common`, a logger or a database
-  client into it.
+  client into it. It also owns the continuation helpers
+  `assistant_note_turn`, `live_history_chars`, the `history_chars` argument of
+  `live_output_budget`, and `LIVE_CONTINUOUS_DEBOUNCE_MS` (from
+  `MEM_LIVE_CONTINUOUS_DEBOUNCE_MS`, default 1500).
 - `live_manager.py` owns transcription/segment CRUD, consumption markers, note
-  links, candidates and the job runner.
+  links, candidates and the job runner, including the in-memory continuation
+  cache (`_NOTE_HISTORY`, `_history_messages_for_job`,
+  `_remember_note_history`, `clear_note_history`, `_note_fingerprint`), the
+  continuous scheduler (`notify_live_segments_stored`,
+  `_continuous_after_debounce`, `_kick_continuous_job`,
+  `_schedule_continuous_if_dirty`) and the `live_note_updated` payload
+  (`_note_update_payload`).
 - `gui.py` owns the WebSocket proxy, worklet route and REST surface.
 - `templates/dashboard.html` owns `LiveCapture`, the tab, panes and SSE-driven status;
   `templates/live-worklet.js` is vendored unchanged from asr-mcp and served by
@@ -831,6 +921,18 @@ Two consequences worth keeping:
   matters lives at one call site and is read from it — flush frames, then await
   the ack, then close. A behavioural test of the builder cannot see a swapped
   pair of `await`s in `close_upstream`, and that swap is the whole bug.
+- New classes in `test_live_notes.py` pin the continuous contract:
+  `LiveContinuationTests` (canonical assistant turn, history char count,
+  budget incl. history, system-prompt authority sentence, exported debounce
+  knob), `LiveContinuationCacheTests` (fingerprint ignores reference order,
+  changes with title/text/refs, copy-on-read, every mismatch drops, clear
+  scoped), `ContinuousSchedulerTests` (default no-op, coalescing, active-job
+  guard, dirty resume, logged start errors), `LiveNoteUpdateEventTests`
+  (snapshot payload only, write/mark before publish, both events, failing push
+  does not fail commit), `ContinuousConfigTests` (knob documented and
+  forwarded), plus `LivePanelPushTests` note-update/other-transcription/no-poll
+  cases and `NoteCallRetryTests`/`JobContractTests` history seed, retry,
+  tool-refresh, label and invalidation cases.
 - Run `python3 -m unittest ... test_live_notes.py` with the rest of the suites.
   The template script must pass the extraction + `node --check` harness after
   any edit; `py_compile` cannot see a JS syntax error.

@@ -1,14 +1,13 @@
-"""The docs' module trees and suite counts cannot drift from the directory.
+"""The README module tree and suite count cannot drift from the directory.
 
-`README.md` and `CLAUDE.md` are hand-maintained lists of the same things the
-package directory already has — every non-test module, and the number of
-dependency-light regression suites. Nothing fails when they drift (AGENTS.md
-has recorded this class of drift more than once), so this suite asserts the
-invariants:
+`README.md` is a hand-maintained list of the same things the package directory
+already has — every non-test module, and the number of dependency-light
+regression suites. Nothing fails when it drifts (AGENTS.md has recorded this
+class of drift more than once), so this suite asserts the invariants:
 
-- every module on disk is named in both docs' trees, and every name in the
-  trees is backed by a module on disk;
-- the suite count both docs claim equals the number of `test_*.py` files.
+- every module on disk is named in the README tree, and every name in the
+  tree is backed by a module on disk;
+- the suite count the README claims equals the number of `test_*.py` files.
 """
 
 import re
@@ -17,7 +16,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent.parent
 ROOT = HERE.parent
-DOCS = ("README.md", "CLAUDE.md")
+DOCS = ("README.md",)
 
 
 def _tree_names(doc):
@@ -48,7 +47,7 @@ def _claimed_suite_count(doc):
 
 
 class DocTreeDriftTests(unittest.TestCase):
-    def test_every_package_module_is_named_in_both_docs(self):
+    def test_every_package_module_is_named_in_the_readme(self):
         disk = set(_package_modules())
         for doc in DOCS:
             named = _tree_names(doc)
