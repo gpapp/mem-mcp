@@ -46,6 +46,9 @@ LIVE_CONTEXT_TOKENS = int(os.getenv("MEM_LIVE_CONTEXT_TOKENS") or 16332)
 LIVE_MIN_NUM_PREDICT = int(os.getenv("MEM_LIVE_MIN_NUM_PREDICT") or 1500)
 LIVE_NOTE_MAX_CHARS = int(os.getenv("MEM_LIVE_NOTE_MAX_CHARS") or 12000)
 LIVE_WINDOW = int(os.getenv("MEM_LIVE_WINDOW") or 6000)
+LIVE_CONTINUOUS_DEBOUNCE_MS = max(
+    0, int(os.getenv("MEM_LIVE_CONTINUOUS_DEBOUNCE_MS") or 1500)
+)
 # Backstop on `referencedFactIds`, not a target. A note that cites more than a
 # dozen records is describing the project rather than this meeting, which is the
 # shape this cap exists to stop: the candidate list is the whole client scope, so
@@ -66,6 +69,11 @@ LIVE_SYSTEM_PROMPT = (
     "to it yet, the facts the note references today, and the facts you may "
     "reference. Rewrite the note so it reflects the substance of the new "
     "sections.\n\n"
+    "Earlier user and assistant turns in this conversation are previous "
+    "revisions of the same live note. The EXISTING NOTE block in the newest "
+    "user message is authoritative: update it from the newest transcript, and "
+    "do not restore a paragraph or reference that the newest note no longer "
+    "contains.\n\n"
     "The note is about the meeting's topic -- the client and project named in "
     "the header. Keep what belongs to that topic: decisions, requirements, "
     "names, roles, owners, numbers, dates, risks and open questions. Leave out "
@@ -756,6 +764,58 @@ def parse_note_json(raw, allowed_ids, existing_ids=(), max_chars=None) -> dict:
     return {"title": title, "text": text, "referencedFactIds": ordered}
 
 
+def assistant_note_turn(result) -> dict:
+    """Canonical assistant message for continuation history.
+
+    Always returns {"role": "assistant", "content": <JSON string>} with
+    exactly title, text, referencedFactIds in stable key order. It must never
+    include tool calls or unvalidated extra keys.
+    """
+    if isinstance(result, dict):
+        title = result.get("title")
+        text = result.get("text")
+        refs = result.get("referencedFactIds")
+    else:
+        title = getattr(result, "title", None)
+        text = getattr(result, "text", None)
+        refs = getattr(result, "referencedFactIds", None)
+    if isinstance(refs, str):
+        refs = [refs]
+    if not isinstance(refs, (list, tuple)):
+        refs = []
+    payload = {
+        "title": str(title or ""),
+        "text": str(text or ""),
+        "referencedFactIds": [str(value) for value in refs],
+    }
+    content = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    return {"role": "assistant", "content": content}
+
+
+def live_history_chars(messages) -> int:
+    """Conservative character count of a continuation message list.
+
+    Sums message content strings and any serialised tool_calls. Missing or
+    non-list input returns 0. Used with live_output_budget so history cannot
+    silently push the prompt past the context window.
+    """
+    if not isinstance(messages, (list, tuple)):
+        return 0
+    total = 0
+    for message in messages:
+        if not isinstance(message, dict):
+            continue
+        content = message.get("content")
+        if content:
+            total += len(str(content))
+        tool_calls = message.get("tool_calls")
+        if tool_calls:
+            total += len(json.dumps(
+                tool_calls, ensure_ascii=False, separators=(",", ":")
+            ))
+    return total
+
+
 COMPACT_SYSTEM_PROMPT = """You condense a live meeting note that has grown too long.
 
 Return one JSON object with exactly `title` and `text`.
@@ -870,8 +930,9 @@ def estimate_prompt_tokens(prompt_chars) -> int:
     return int(math.ceil(chars / LIVE_PROMPT_CHARS_PER_TOKEN))
 
 
-def live_output_budget(prompt_chars, context_tokens=None, min_predict=None) -> dict:
-    """How many output tokens are left after the prompt.
+def live_output_budget(prompt_chars, context_tokens=None, min_predict=None,
+                       history_chars=0) -> dict:
+    """How many output tokens are left after the prompt and history.
 
     Returns a dict so the caller can refuse with the same numbers it computed:
     `{ok, prompt_tokens, budget, floor, reason}`. The floor is inclusive -- a
@@ -881,15 +942,25 @@ def live_output_budget(prompt_chars, context_tokens=None, min_predict=None) -> d
     """
     context = LIVE_CONTEXT_TOKENS if context_tokens is None else max(1, int(context_tokens))
     floor = LIVE_MIN_NUM_PREDICT if min_predict is None else max(1, int(min_predict))
-    prompt_tokens = estimate_prompt_tokens(prompt_chars)
+    try:
+        prompt_chars_int = max(0, int(prompt_chars))
+    except (TypeError, ValueError):
+        prompt_chars_int = 0
+    try:
+        history_chars_int = max(0, int(history_chars))
+    except (TypeError, ValueError):
+        history_chars_int = 0
+    total_chars = prompt_chars_int + history_chars_int
+    prompt_tokens = estimate_prompt_tokens(total_chars)
     budget = context - prompt_tokens
     if budget < floor:
+        label = "prompt + history" if history_chars_int else "prompt"
         return {
             "ok": False,
             "prompt_tokens": prompt_tokens,
             "budget": max(0, budget),
             "floor": floor,
-            "reason": (f"the prompt is {prompt_tokens} tokens of a {context}-token "
+            "reason": (f"the {label} is {prompt_tokens} tokens of a {context}-token "
                        f"window, leaving {max(0, budget)} for the note; at least "
                        f"{floor} are needed, so select less text or raise "
                        f"MEM_LIVE_CONTEXT_TOKENS"),

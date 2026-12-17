@@ -2935,5 +2935,92 @@ class LivePanelPushTests(unittest.TestCase):
                         msg="one recording's gate says nothing about another's")
 
 
+class LiveContinuationTests(unittest.TestCase):
+    """Pure helpers that keep background continuation history bounded/canonical."""
+
+    def test_assistant_note_turn_is_canonical_json(self):
+        import json
+        turn = ln.assistant_note_turn({
+            "title": "T",
+            "text": "## A\n\nBody",
+            "referencedFactIds": ["f2", "f1"],
+            "extra": "drop",
+        })
+        self.assertEqual(turn["role"], "assistant")
+        parsed = json.loads(turn["content"])
+        self.assertEqual(parsed, {
+            "title": "T",
+            "text": "## A\n\nBody",
+            "referencedFactIds": ["f2", "f1"],
+        })
+        self.assertNotIn("extra", parsed)
+        self.assertNotIn("tool_calls", turn)
+        self.assertNotIn("tool_calls", parsed)
+        self.assertEqual(
+            turn["content"],
+            '{"title":"T","text":"## A\\n\\nBody",'
+            '"referencedFactIds":["f2","f1"]}',
+        )
+
+    def test_live_history_chars_counts_content_and_tool_calls(self):
+        import json
+        self.assertEqual(ln.live_history_chars(None), 0)
+        self.assertEqual(ln.live_history_chars([]), 0)
+        self.assertEqual(ln.live_history_chars("not a list"), 0)
+        self.assertEqual(ln.live_history_chars({}), 0)
+        messages = [
+            {"role": "user", "content": "abcd"},
+            {"role": "assistant", "content": "ef"},
+        ]
+        self.assertEqual(ln.live_history_chars(messages), 6)
+        tool_calls = [{"id": "1", "function": {
+            "name": "lookup_fact", "arguments": "{}"}}]
+        serialised = len(json.dumps(tool_calls, ensure_ascii=False,
+                                    separators=(",", ":")))
+        with_tools = [
+            {"role": "assistant", "content": "ab", "tool_calls": tool_calls},
+        ]
+        self.assertEqual(ln.live_history_chars(with_tools), 2 + serialised)
+
+    def test_live_output_budget_counts_history(self):
+        without = ln.live_output_budget(
+            300, context_tokens=1000, min_predict=100, history_chars=0)
+        self.assertTrue(without["ok"])
+        self.assertEqual(without["prompt_tokens"], 100)
+        with_history = ln.live_output_budget(
+            300, context_tokens=1000, min_predict=100, history_chars=3000)
+        self.assertFalse(with_history["ok"])
+        self.assertEqual(with_history["budget"], 0)
+        self.assertEqual(with_history["prompt_tokens"], 1100)
+        self.assertIn("prompt + history", with_history["reason"])
+
+    def test_system_prompt_makes_newest_note_authoritative(self):
+        prompt = ln.LIVE_SYSTEM_PROMPT
+        self.assertIn("previous revisions", prompt)
+        self.assertIn("EXISTING NOTE block in the newest user message is", prompt)
+        self.assertIn("authoritative", prompt)
+
+    def test_continuous_debounce_knob_is_exported(self):
+        self.assertTrue(hasattr(ln, "LIVE_CONTINUOUS_DEBOUNCE_MS"))
+        self.assertIsInstance(ln.LIVE_CONTINUOUS_DEBOUNCE_MS, int)
+        self.assertGreaterEqual(ln.LIVE_CONTINUOUS_DEBOUNCE_MS, 0)
+
+
+class ContinuousConfigTests(unittest.TestCase):
+    """The continuous debounce knob must be documented and reach the container."""
+
+    def test_continuous_debounce_knob_is_documented_and_forwarded(self):
+        from pathlib import Path
+        root = Path(__file__).resolve().parent.parent.parent
+        env_example = (root / ".env.example").read_text(encoding="utf-8")
+        compose = (root / "docker-compose.yml").read_text(encoding="utf-8")
+        self.assertIn("MEM_LIVE_CONTINUOUS_DEBOUNCE_MS=1500", env_example)
+        self.assertIn(
+            "- MEM_LIVE_CONTINUOUS_DEBOUNCE_MS="
+            "${MEM_LIVE_CONTINUOUS_DEBOUNCE_MS:-1500}",
+            compose,
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
