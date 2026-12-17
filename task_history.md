@@ -5,6 +5,24 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Larger 8B candidates tested and documented (no swap)
+
+**Why.** The operator requested bench + documentation of granite4.2:8b and
+Ministral-3:8b-instruct-2512-q4_K_M as larger judgement alternatives.
+
+**What shipped.** Pulled both, ran vendor/--fixed 90-case benches
+(error-free), manually judged keyword/merge answers, added rows (sorted,
+with VRAM column) and reading to `docs/tiny-model-tests.md` (P40 table now
+20 models / 3,600 runs), and noted the no-swap result in README and
+`.env.example`. granite4.2:8b improved scope (15/14/14) but trailed QAT on
+manual keywords/merge and speed; Ministral-3-8B had top keyword scores
+(4.67) but weak, unstable merge (3.80, invented answer, conflict not
+preserved) and slower tokens. Both models were removed from the server
+after evaluation; recommended set unchanged.
+
+---
+
+
 # Gemma-4 Q6_K variants tested and dropped (no swap)
 
 **Why.** The operator asked to add Gemma Q6 tests after the QAT comparison.
