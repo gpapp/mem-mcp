@@ -5,6 +5,22 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# .env.example model comments updated with measured findings
+
+**Why.** The operator asked for the benchmark findings to be reflected in
+`.env.example` (model sizes, roles, judged scores and per-card guidance).
+
+**What shipped.** Replaced the stale granite-vs-nemotron comparison and
+registry-size notes in `.env.example` with the measured all-roles P40
+results and manual keyword/merge scores: extraction granite3.3:2b on all
+cards, Gemma-4 E2B QAT judgement on 8 GB+, nemotron-3-nano:4b judgement on
+4 GB (QAT 4.34 GB does not fit), live inherited on 4-8 GB and nemotron on
+16-24 GB; added the 4 GB override snippet and noted larger candidates did
+not earn a swap.
+
+---
+
+
 # README tiny-model recommendation by GPU VRAM; README defaults aligned
 
 **Why.** The operator asked for recommended tiny-model defaults for 4, 8,
