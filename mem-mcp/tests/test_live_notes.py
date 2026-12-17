@@ -3104,6 +3104,229 @@ class LiveJobEventTests(unittest.TestCase):
                 "buttons wait for a poll that no longer runs")
 
 
+class LiveNoteUpdateEventTests(unittest.TestCase):
+    """A committed note pushes its snapshot to the Live panel over SSE.
+
+    `live_note_job` says a job is running or finished; it does not carry the
+    note text. Without a note snapshot the panel only changed after the
+    terminal detail refetch, so a continuous background update had nothing to
+    show while the next pass was already arriving.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        import ast
+        from pathlib import Path
+        cls.path = str(Path(__file__).resolve().parent.parent
+                       / "src/mem_mcp/api/live_manager.py")
+        cls.source = Path(cls.path).read_text()
+        cls.tree = ast.parse(cls.source)
+
+    def _segment(self, name):
+        import ast
+        for node in ast.walk(self.tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                    and node.name == name:
+                return ast.get_source_segment(self.source, node) or ""
+        self.fail(f"{name} not found")
+
+    def _lift(self, names):
+        import ast
+        wanted = []
+        found = set()
+        for node in self.tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                    and node.name in names:
+                wanted.append(node)
+                found.add(node.name)
+        missing = set(names) - found
+        self.assertFalse(missing,
+                         msg=f"live_manager.py has no top-level {sorted(missing)}")
+        module = ast.Module(body=wanted, type_ignores=[])
+        ast.fix_missing_locations(module)
+        namespace = {}
+        exec(compile(module, self.path, "exec"), namespace)
+        return namespace
+
+    def test_payload_carries_only_the_snapshot_fields(self):
+        namespace = self._lift(["_note_update_payload"])
+        payload_fn = namespace["_note_update_payload"]
+        references = [{"id": "f1", "name": "Fact"}]
+        note = {
+            "title": "Kickoff",
+            "name": "Ignored old name",
+            "text": "## A\n\nBody",
+            "category": "Notes",
+            "metadata": {"source": "live_notes", "secret": "must-not-leak"},
+            "referencedFactIds": ["f1"],
+        }
+        payload = payload_fn("t1", "n1", note, references, [123, "456"])
+        self.assertEqual(payload, {
+            "transcriptionId": "t1",
+            "note": {
+                "id": "n1",
+                "name": "Kickoff",
+                "text": "## A\n\nBody",
+                "references": [{"id": "f1", "name": "Fact"}],
+            },
+            "segmentIds": ["123", "456"],
+        })
+        self.assertIsNot(payload["note"]["references"], references,
+                         msg="the payload copies the list so later mutation "
+                             "cannot change the published snapshot")
+        references.append({"id": "f2", "name": "Later"})
+        self.assertEqual(payload["note"]["references"],
+                         [{"id": "f1", "name": "Fact"}])
+
+        fallback = payload_fn("t1", "n1", {"name": "Only Name"}, None, None)
+        self.assertEqual(fallback, {
+            "transcriptionId": "t1",
+            "note": {
+                "id": "n1",
+                "name": "Only Name",
+                "text": "",
+                "references": [],
+            },
+            "segmentIds": [],
+        })
+        default = payload_fn("t1", "n1", {}, [], [])
+        self.assertEqual(default["note"]["name"], "Live notes")
+
+    def test_commit_writes_and_marks_before_it_publishes_the_snapshot(self):
+        body = self._segment("_commit_note_window")
+        publish = body.index('"live_note_updated"')
+        self.assertIn("_note_update_payload(", body)
+        self.assertIn("db_get_note_references(writable_id, user_id)", body)
+        self.assertLess(body.index("db_set_note_references"), publish)
+        self.assertLess(body.index("db_mark_segments_consumed"), publish)
+        self.assertLess(body.index('"memory_changed"'), publish)
+        self.assertGreater(body.rfind("try:", 0, publish),
+                           body.index("db_mark_segments_consumed"))
+        except_at = body.index("except Exception", publish)
+        return_at = body.index("return {", publish)
+        self.assertLess(except_at, return_at,
+                        msg="the SSE publish needs its own guarded try/except")
+        self.assertIn("logger.warning", body[except_at:return_at])
+
+    def _run_commit(self, publish_db_event, events=None):
+        import asyncio
+        import sys
+        import types
+
+        namespace = self._lift(["_note_update_payload", "_commit_note_window"])
+        events = [] if events is None else events
+        stored_refs = {}
+        ref_names = {"f1": "Fact"}
+
+        async def fake_update_memory(note_id, title, text, category, user_id,
+                                     metadata=None, **kwargs):
+            events.append(("update", note_id, title, text, metadata))
+            return True
+
+        async def fake_add_memory(*args, **kwargs):
+            events.append(("add", args, kwargs))
+            return "n-new"
+
+        fake_fm = types.ModuleType("fact_manager")
+        fake_fm.db_update_memory = fake_update_memory
+        fake_fm.db_add_memory = fake_add_memory
+
+        def fake_set_refs(note_id, fact_ids, user_id):
+            events.append(("refs", note_id, list(fact_ids)))
+            stored_refs[note_id] = [
+                {"id": fid, "name": ref_names.get(fid, "")} for fid in fact_ids
+            ]
+            return len(fact_ids)
+
+        def fake_mark(tid, segment_ids, note_id, user_id):
+            events.append(("consumed", tid, list(segment_ids), note_id))
+            return len(segment_ids)
+
+        warnings = []
+        namespace.update({
+            "_still_current": lambda job: True,
+            "LIVE_GATE": types.SimpleNamespace(
+                blocks_work=lambda user_id: False),
+            "NoteJobDeferred": type("NoteJobDeferred", (RuntimeError,), {}),
+            "NOTE_CATEGORY": "Notes",
+            "db_get_transcription": lambda tid, uid: {
+                "id": tid, "clientId": None, "contextId": None},
+            "db_set_note_transcription": lambda *a, **k: True,
+            "db_set_note_references": fake_set_refs,
+            "db_get_note_references": lambda note_id, uid: list(
+                stored_refs.get(note_id, [])),
+            "db_mark_segments_consumed": fake_mark,
+            "publish_db_event": publish_db_event,
+            "logger": types.SimpleNamespace(
+                warning=lambda msg, *a: warnings.append(
+                    msg % a if a else msg),
+                info=lambda *a, **k: None),
+        })
+        note = {"title": "Kickoff", "text": "## A\n\nBody",
+                "referencedFactIds": ["f1"]}
+        job = {"userId": "alice", "transcriptionId": "t1", "generation": 1}
+        saved = sys.modules.get("fact_manager")
+        sys.modules["fact_manager"] = fake_fm
+        try:
+            result = asyncio.run(namespace["_commit_note_window"](
+                job, note, "n1", ["s1", "s2"]))
+        finally:
+            if saved is None:
+                sys.modules.pop("fact_manager", None)
+            else:
+                sys.modules["fact_manager"] = saved
+        return result, events, warnings
+
+    def test_a_commit_publishes_memory_changed_and_the_note_snapshot(self):
+        events = []
+
+        async def publish_db_event(user_id, event_type, payload=None):
+            events.append(("publish", user_id, event_type, payload))
+
+        result, _events, warnings = self._run_commit(publish_db_event, events)
+        self.assertEqual(result, {"noteId": "n1", "marked": 2})
+        published = [e for e in events if e[0] == "publish"]
+        self.assertEqual([e[2] for e in published],
+                         ["memory_changed", "live_note_updated"])
+        self.assertLess(
+            max(i for i, e in enumerate(events)
+                if e[0] in ("update", "refs", "consumed")),
+            min(i for i, e in enumerate(events) if e[0] == "publish"),
+            msg="the snapshot must not be pushed before the write commits",
+        )
+        self.assertEqual(published[1][1], "alice")
+        self.assertEqual(published[1][3], {
+            "transcriptionId": "t1",
+            "note": {
+                "id": "n1",
+                "name": "Kickoff",
+                "text": "## A\n\nBody",
+                "references": [{"id": "f1", "name": "Fact"}],
+            },
+            "segmentIds": ["s1", "s2"],
+        })
+        self.assertEqual(warnings, [])
+
+    def test_a_failing_note_update_push_does_not_fail_the_commit(self):
+        events = []
+
+        async def flaky_publish(user_id, event_type, payload=None):
+            if event_type == "live_note_updated":
+                raise RuntimeError("event bus closed")
+            events.append(("publish", user_id, event_type, payload))
+
+        result, _events, warnings = self._run_commit(flaky_publish, events)
+        self.assertEqual(result, {"noteId": "n1", "marked": 2},
+                         msg="the note is already written; an SSE failure "
+                             "must not turn the commit into an error")
+        self.assertEqual(
+            [e[2] for e in events if e[0] == "publish"],
+            ["memory_changed"],
+        )
+        self.assertTrue(warnings,
+                        msg="a swallowed publish failure must leave a WARNING")
+
+
 class LivePanelPushTests(unittest.TestCase):
     """The Live panel reads status from pushes only; no /status polling."""
 
@@ -3169,6 +3392,87 @@ class LivePanelPushTests(unittest.TestCase):
                           "poll that no longer runs")
         self.assertIn("'live_gate_released'", body)
         self.assertIn("'live_gate_state'", body)
+
+    def test_the_panel_subscribes_to_live_note_updates(self):
+        body = self._body("initSSE")
+        self.assertIn("'live_note_updated'", body,
+                      msg="without it a background note commit is only "
+                          "visible after a terminal detail refetch")
+
+    def test_a_note_update_event_replaces_the_visible_note(self):
+        result = self._run([("note", """
+(() => {
+  activeLiveTranscriptionId = 't1';
+  liveSessions = [{ id: 't1', name: 'Kickoff', status: 'paused', segmentCount: 2 }];
+  liveDetail = { transcription: { id: 't1' }, note: null };
+  onLiveNoteUpdated({
+    transcriptionId: 't1',
+    note: { id: 'n1', name: 'Kickoff', text: '## A\\n\\nBody',
+            references: [{ id: 'f1', name: 'Fact' }] }
+  });
+  return {
+    note: liveDetail.note,
+    noteId: liveDetail.transcription.noteId,
+    noteTitle: liveDetail.transcription.noteTitle,
+    renderedTitle: document.getElementById('live-note-title').textContent,
+    renderedBody: document.getElementById('live-note-body').innerHTML,
+    renderedRefs: document.getElementById('live-references').innerHTML,
+    sessionHtml: document.getElementById('live-session-list').innerHTML,
+  };
+})()
+""")])["note"]
+        self.assertNotIsInstance(result, str, msg=result)
+        self.assertEqual(result["note"], {
+            "id": "n1",
+            "name": "Kickoff",
+            "text": "## A\n\nBody",
+            "references": [{"id": "f1", "name": "Fact"}],
+        })
+        self.assertEqual(result["noteId"], "n1")
+        self.assertEqual(result["noteTitle"], "Kickoff")
+        self.assertEqual(result["renderedTitle"], "Kickoff")
+        self.assertIn("## A", result["renderedBody"])
+        self.assertIn("Body", result["renderedBody"])
+        self.assertIn("Fact", result["renderedRefs"])
+        self.assertIn("live-session", result["sessionHtml"])
+
+    def test_a_note_update_for_another_transcription_is_ignored(self):
+        result = self._run([("note", """
+(() => {
+  activeLiveTranscriptionId = 't1';
+  liveDetail = {
+    transcription: { id: 't1' },
+    note: { id: 'old', name: 'Old', text: 'old',
+            references: [{ id: 'f0', name: 'OldFact' }] }
+  };
+  onLiveNoteUpdated({
+    transcriptionId: 't2',
+    note: { id: 'n2', name: 'Other', text: 'new', references: [] }
+  });
+  return {
+    note: liveDetail.note,
+    noteId: liveDetail.transcription.noteId || null,
+    renderedTitle: document.getElementById('live-note-title').textContent,
+  };
+})()
+""")])["note"]
+        self.assertNotIsInstance(result, str, msg=result)
+        self.assertEqual(result["note"], {
+            "id": "old",
+            "name": "Old",
+            "text": "old",
+            "references": [{"id": "f0", "name": "OldFact"}],
+        })
+        self.assertIsNone(result["noteId"])
+        self.assertEqual(result["renderedTitle"], "")
+
+    def test_note_updates_do_not_reintroduce_status_polling(self):
+        import re
+        handler = self._body("onLiveNoteUpdated")
+        self.assertNotIn("/status", handler)
+        self.assertIsNone(
+            re.search(r"live/transcriptions/[^\n]{0,160}/status", self.source),
+            msg="live note snapshots arrive by SSE, never by polling /status")
 
     def test_there_is_no_status_polling(self):
         import re

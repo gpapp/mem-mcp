@@ -2196,6 +2196,20 @@ async def _reformat_note(job: dict, note: dict, allowed_ids) -> dict:
     return repaired
 
 
+def _note_update_payload(transcription_id: str, note_id: str, note: dict,
+                         references: list, segment_ids: list) -> dict:
+    return {
+        "transcriptionId": transcription_id,
+        "note": {
+            "id": note_id,
+            "name": note.get("title") or note.get("name") or "Live notes",
+            "text": note.get("text") or "",
+            "references": list(references or []),
+        },
+        "segmentIds": [str(sid) for sid in (segment_ids or [])],
+    }
+
+
 async def _commit_note_window(job: dict, note: dict, note_id,
                               segment_ids: list) -> dict:
     """Write one window's note, references and consumption marker.
@@ -2267,6 +2281,20 @@ async def _commit_note_window(job: dict, note: dict, note_id,
         })
     except Exception as exc:  # noqa: BLE001 -- the note is already written
         logger.warning("live notes: could not announce note %s: %s",
+                       writable_id, exc)
+    # The note snapshot itself, so the open Live panel can replace the text in
+    # place while continuous updates keep arriving. References are read back
+    # after replacement so the payload matches what the graph now holds.
+    references = db_get_note_references(writable_id, user_id)
+    try:
+        await publish_db_event(
+            user_id, "live_note_updated",
+            _note_update_payload(
+                transcription_id, writable_id, note, references, segment_ids,
+            ),
+        )
+    except Exception as exc:  # noqa: BLE001 -- the note is already written
+        logger.warning("live notes: could not push note update for %s: %s",
                        writable_id, exc)
     return {"noteId": writable_id, "marked": int(marked or 0)}
 

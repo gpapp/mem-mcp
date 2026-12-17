@@ -2598,6 +2598,13 @@
       catch (err) { console.warn('[SSE] bad live_note_job payload', err); }
     });
 
+    // Each background note commit pushes the note snapshot itself, so the
+    // pane updates in place instead of waiting for the job to end.
+    eventSource.addEventListener('live_note_updated', (e) => {
+      try { onLiveNoteUpdated(JSON.parse(e.data)); }
+      catch (err) { console.warn('[SSE] bad live_note_updated payload', err); }
+    });
+
     // The audio gate is a property of an open socket, not a row, so these
     // pushes say whether the summarise buttons may work again. `live_gate_state`
     // is sent once on connect so a reconnect never needs a `/status` poll.
@@ -4216,6 +4223,19 @@
     // Terminal: the transcription row and the segment list changed too, and
     // one detail read is cheaper than pushing every segment.
     openLiveTranscription(data.transcriptionId, {force: true, silent: true});
+  }
+
+  function onLiveNoteUpdated(data) {
+    if (!data || !data.transcriptionId) return;
+    if (data.transcriptionId !== activeLiveTranscriptionId) return;
+    if (!liveDetail || !liveDetail.transcription) return;
+    if (!data.note) return;
+    liveDetail.note = data.note;
+    if (!liveDetail.note.references) liveDetail.note.references = [];
+    liveDetail.transcription.noteId = data.note.id;
+    liveDetail.transcription.noteTitle = data.note.name;
+    renderLiveNote();
+    renderLiveSessions();
   }
 
   function onLiveGateReleased(data) {
