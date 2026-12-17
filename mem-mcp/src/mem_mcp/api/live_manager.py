@@ -51,6 +51,7 @@ from live_notes import (
     LIVE_NOTE_MAX_CHARS,
     LIVE_SAMPLING,
     LIVE_SAMPLING_RETRY,
+    LIVE_CONTINUOUS_DEBOUNCE_MS,
     LIVE_SYSTEM_PROMPT,
     LIVE_TOOL_ROUNDS,
     LIVE_TOOLS,
@@ -1396,6 +1397,12 @@ _TERMINAL_JOB_STATUSES = ("done", "error", "deferred")
 _NOTE_HISTORY = {}
 _HISTORY_LOCK = threading.Lock()
 
+# Per-transcription continuous scheduling state: {"userId", "dirty", "timer"}.
+# Kept separate from _NOTE_LOCKS_GUARD so no existing lock is held while a
+# debounce task is created or a job is kicked.
+_CONTINUOUS = {}
+_CONTINUOUS_LOCK = threading.Lock()
+
 
 def _note_fingerprint(note, referenced_ids) -> str:
     """Stable digest of the committed graph note: title, text, sorted refs."""
@@ -1795,6 +1802,112 @@ def start_note_job(transcription_id: str, user_id: str,
     _announce(job)
     job["task"] = asyncio.create_task(_run_note_job(job))
     return _job_public(job)
+
+
+async def notify_live_segments_stored(transcription_id: str,
+                                       user_id: str) -> bool:
+    """Mark a transcription dirty and arm one debounce task.
+
+    Returns False immediately when MEM_LIVE_BACKGROUND_SUMMARIZE is off.
+    Otherwise schedules exactly one timer task per transcription while one is
+    already pending, and returns True.
+    """
+    if not LIVE_BACKGROUND_SUMMARIZE:
+        return False
+    with _CONTINUOUS_LOCK:
+        entry = _CONTINUOUS.get(transcription_id)
+        if entry is None:
+            entry = {"userId": user_id, "dirty": False, "timer": None}
+            _CONTINUOUS[transcription_id] = entry
+        else:
+            entry["userId"] = user_id
+        entry["dirty"] = True
+        timer = entry.get("timer")
+        if timer is not None and not timer.done():
+            return True
+        entry["timer"] = asyncio.create_task(
+            _continuous_after_debounce(transcription_id, user_id)
+        )
+    return True
+
+
+async def _continuous_after_debounce(transcription_id: str,
+                                     user_id: str) -> None:
+    """Wait LIVE_CONTINUOUS_DEBOUNCE_MS, clear timer, kick one job if dirty."""
+    try:
+        await asyncio.sleep(max(0, LIVE_CONTINUOUS_DEBOUNCE_MS) / 1000.0)
+    finally:
+        with _CONTINUOUS_LOCK:
+            entry = _CONTINUOUS.get(transcription_id)
+            if entry is not None \
+                    and entry.get("timer") is asyncio.current_task():
+                entry["timer"] = None
+    _kick_continuous_job(transcription_id, user_id)
+
+
+def _kick_continuous_job(transcription_id: str, user_id: str) -> None:
+    """Start one unconsumed job if dirty and no job is active.
+
+    If a queued/running job already exists, leave dirty=True so the job's
+    finally hook schedules the next pass. Clear dirty only when a job is
+    actually started; catch/log ValueError (no speech), LiveNoteTooLong, and
+    unexpected errors so a bad segment cannot crash the writer loop.
+    """
+    with _CONTINUOUS_LOCK:
+        entry = _CONTINUOUS.get(transcription_id)
+        if not entry or not entry.get("dirty") \
+                or entry.get("userId") != user_id:
+            return
+    with _JOB_LOCK:
+        current = _NOTE_JOBS.get(transcription_id)
+        if current and current.get("userId") == user_id \
+                and current.get("status") in ("queued", "running"):
+            return
+    with _CONTINUOUS_LOCK:
+        entry = _CONTINUOUS.get(transcription_id)
+        if not entry or not entry.get("dirty") \
+                or entry.get("userId") != user_id:
+            return
+        entry["dirty"] = False
+    try:
+        start_note_job(transcription_id, user_id, "unconsumed")
+    except ValueError as exc:
+        logger.warning(
+            "live notes: continuous note job skipped for %s: %s",
+            transcription_id, exc,
+        )
+    except LiveNoteTooLong as exc:
+        logger.warning(
+            "live notes: continuous note job refused for %s: %s",
+            transcription_id, exc,
+        )
+    except Exception as exc:  # noqa: BLE001 -- must not crash the writer loop
+        logger.warning(
+            "live notes: continuous note job could not start for %s: %s",
+            transcription_id, exc,
+        )
+
+
+def _schedule_continuous_if_dirty(transcription_id: str,
+                                  user_id: str) -> None:
+    """Arm the debounce timer when dirty (called from _run_note_job finally)."""
+    if not LIVE_BACKGROUND_SUMMARIZE:
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    with _CONTINUOUS_LOCK:
+        entry = _CONTINUOUS.get(transcription_id)
+        if not entry or not entry.get("dirty") \
+                or entry.get("userId") != user_id:
+            return
+        timer = entry.get("timer")
+        if timer is not None and not timer.done():
+            return
+        entry["timer"] = loop.create_task(
+            _continuous_after_debounce(transcription_id, user_id)
+        )
 
 
 def note_job_status(transcription_id: str, user_id: str) -> Optional[dict]:
@@ -2463,3 +2576,4 @@ async def _run_note_job(job: dict) -> None:
         with _JOB_LOCK:
             if _NOTE_JOBS.get(transcription_id) is job:
                 job["updatedAt"] = _now()
+        _schedule_continuous_if_dirty(transcription_id, user_id)

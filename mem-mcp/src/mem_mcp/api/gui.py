@@ -4075,6 +4075,10 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
                         f"live notes: could not store segment for "
                         f"{transcription_id}: {exc}"
                     )
+                else:
+                    await mem.notify_live_segments_stored(
+                        transcription_id, user_id,
+                    )
                 finally:
                     queue.task_done()
 

@@ -817,6 +817,223 @@ class BackgroundSummarizeTests(unittest.TestCase):
         self.assertIn("liveBackgroundSummarize", body)
 
 
+class ContinuousSchedulerTests(unittest.TestCase):
+    """Stored segments schedule at most one debounced unconsumed job."""
+
+    PATH = "mem-mcp/src/mem_mcp/api/live_manager.py"
+
+    def _lift(self, *, background=True, debounce=0, start_note_job=None,
+              logger=None, extra=None):
+        import ast
+        import asyncio
+        import threading
+        import test_share_endpoints
+
+        source = test_share_endpoints._read(self.PATH)
+        tree = ast.parse(source)
+        names = {
+            "notify_live_segments_stored",
+            "_continuous_after_debounce",
+            "_kick_continuous_job",
+            "_schedule_continuous_if_dirty",
+            "_run_note_job",
+        }
+        wanted = [n for n in tree.body
+                  if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                  and n.name in names]
+        missing = names - {n.name for n in wanted}
+        if missing:
+            self.fail(f"live_manager.py has no top-level {sorted(missing)}")
+        module = ast.Module(body=wanted, type_ignores=[])
+        ast.fix_missing_locations(module)
+        warnings = []
+        if logger is None:
+            logger = types.SimpleNamespace(
+                info=lambda *a, **k: None,
+                warning=lambda *a, **k: warnings.append((a, k)),
+                error=lambda *a, **k: warnings.append((a, k)),
+            )
+        namespace = {
+            "__builtins__": __builtins__,
+            "asyncio": asyncio,
+            "threading": threading,
+            "LIVE_BACKGROUND_SUMMARIZE": background,
+            "LIVE_CONTINUOUS_DEBOUNCE_MS": debounce,
+            "_CONTINUOUS": {},
+            "_CONTINUOUS_LOCK": threading.Lock(),
+            "_JOB_LOCK": threading.Lock(),
+            "_NOTE_JOBS": {},
+            "LiveNoteTooLong": ln.LiveNoteTooLong,
+            "logger": logger,
+            "start_note_job": start_note_job or (lambda *a: None),
+        }
+        if extra:
+            namespace.update(extra)
+        exec(compile(module, self.PATH, "exec"), namespace)
+        namespace["warnings"] = warnings
+        return namespace
+
+    def test_default_mode_notification_is_a_noop(self):
+        import asyncio
+        lib = self._lift(background=False)
+
+        async def scenario():
+            before = len(asyncio.all_tasks())
+            result = await lib["notify_live_segments_stored"]("t1", "alice")
+            after = len(asyncio.all_tasks())
+            return result, dict(lib["_CONTINUOUS"]), after - before
+
+        result, entries, task_delta = asyncio.run(scenario())
+        self.assertFalse(result)
+        self.assertEqual(entries, {})
+        self.assertEqual(task_delta, 0)
+
+    def test_notifications_coalesce_into_one_debounce_and_one_job(self):
+        import asyncio
+        started = []
+        lib = self._lift(
+            background=True, debounce=0,
+            start_note_job=lambda *args: started.append(args),
+        )
+
+        async def scenario():
+            notify = lib["notify_live_segments_stored"]
+            self.assertTrue(await notify("t1", "alice"))
+            self.assertTrue(await notify("t1", "alice"))
+            self.assertTrue(await notify("t1", "alice"))
+            entry = lib["_CONTINUOUS"]["t1"]
+            self.assertTrue(entry["dirty"])
+            self.assertIsNotNone(entry["timer"])
+            await entry["timer"]
+
+        asyncio.run(scenario())
+        self.assertEqual(started, [("t1", "alice", "unconsumed")])
+        self.assertFalse(lib["_CONTINUOUS"]["t1"]["dirty"])
+        self.assertIsNone(lib["_CONTINUOUS"]["t1"]["timer"])
+
+    def test_a_firing_timer_does_not_start_while_a_job_is_active(self):
+        import asyncio
+        started = []
+        lib = self._lift(
+            background=True, debounce=0,
+            start_note_job=lambda *args: started.append(args),
+        )
+
+        async def scenario():
+            lib["_NOTE_JOBS"]["t1"] = {"userId": "alice", "status": "running"}
+            await lib["notify_live_segments_stored"]("t1", "alice")
+            await lib["_CONTINUOUS"]["t1"]["timer"]
+            self.assertEqual(started, [])
+            self.assertTrue(lib["_CONTINUOUS"]["t1"]["dirty"])
+            self.assertIsNone(lib["_CONTINUOUS"]["t1"]["timer"])
+
+            lib["_NOTE_JOBS"].pop("t1")
+            lib["_schedule_continuous_if_dirty"]("t1", "alice")
+            timer = lib["_CONTINUOUS"]["t1"]["timer"]
+            self.assertIsNotNone(timer)
+            await timer
+            self.assertEqual(started, [("t1", "alice", "unconsumed")])
+            self.assertFalse(lib["_CONTINUOUS"]["t1"]["dirty"])
+
+        asyncio.run(scenario())
+
+    def test_a_job_finishing_resumes_dirty_work(self):
+        import asyncio
+        started = []
+        scheduler_calls = []
+        lib = self._lift(
+            background=True, debounce=0,
+            start_note_job=lambda *args: started.append(args),
+        )
+
+        async def refresh(job):
+            with lib["_CONTINUOUS_LOCK"]:
+                entry = lib["_CONTINUOUS"].setdefault(
+                    "t1", {"userId": "alice", "dirty": False, "timer": None},
+                )
+                entry["dirty"] = True
+
+        original_schedule = lib["_schedule_continuous_if_dirty"]
+
+        def schedule_spy(transcription_id, user_id):
+            scheduler_calls.append((transcription_id, user_id))
+            return original_schedule(transcription_id, user_id)
+
+        class _NullLock:
+            async def __aenter__(self):
+                return None
+
+            async def __aexit__(self, *exc):
+                return False
+
+        class _Gate:
+            def current_generation(self, user_id):
+                return 1
+
+            def is_recording(self, user_id):
+                return True
+
+        def fake_set_job(job, status=None, phase=None, error=None,
+                         recording=None):
+            if status is not None:
+                job["status"] = status
+            if phase is not None:
+                job["phase"] = phase
+            if error is not None:
+                job["error"] = error
+            if recording is not None:
+                job["recording"] = bool(recording)
+
+        lib.update({
+            "_refresh_note": refresh,
+            "_user_lock": lambda user_id: _NullLock(),
+            "_still_current": lambda job: True,
+            "LIVE_GATE": _Gate(),
+            "_set_job": fake_set_job,
+            "_safe_transcription_status": lambda *args: None,
+            "_now": lambda: "now",
+            "NoteJobDeferred": type("NoteJobDeferred", (RuntimeError,), {}),
+            "RecordingActiveError": ln.RecordingActiveError,
+            "_schedule_continuous_if_dirty": schedule_spy,
+        })
+        job = {
+            "transcriptionId": "t1",
+            "userId": "alice",
+            "status": "queued",
+            "phase": "queued",
+            "generation": 1,
+            "baseStatus": "recording",
+            "task": object(),
+        }
+
+        async def scenario():
+            lib["_NOTE_JOBS"]["t1"] = job
+            await lib["_run_note_job"](job)
+            self.assertIsNone(job["task"])
+            await asyncio.sleep(0.02)
+            return job["status"]
+
+        status = asyncio.run(scenario())
+        self.assertEqual(status, "done")
+        self.assertEqual(scheduler_calls, [("t1", "alice")])
+        self.assertEqual(started, [("t1", "alice", "unconsumed")])
+        self.assertFalse(lib["_CONTINUOUS"]["t1"]["dirty"])
+
+    def test_start_errors_are_logged_not_raised(self):
+        for error_cls in (ValueError, ln.LiveNoteTooLong, RuntimeError):
+            with self.subTest(error=error_cls.__name__):
+                def raiser(*args, _cls=error_cls):
+                    raise _cls("cannot start")
+
+                lib = self._lift(background=True, start_note_job=raiser)
+                lib["_CONTINUOUS"]["t1"] = {
+                    "userId": "alice", "dirty": True, "timer": None,
+                }
+                lib["_kick_continuous_job"]("t1", "alice")
+                self.assertTrue(lib["warnings"])
+                self.assertFalse(lib["_CONTINUOUS"]["t1"]["dirty"])
+
+
 class _FakeResult:
     def __init__(self, rows=None, single=None):
         self._rows = rows or []
@@ -1122,6 +1339,26 @@ class AsrProxyTests(unittest.TestCase):
         queued = route.index("queue.put_nowait")
         self.assertLess(forwarded, queued)
         self.assertIn("mem.db_append_segment", route)
+
+    def test_writer_loop_notifies_only_after_a_successful_store(self):
+        import re
+        route = self._route_source()
+        start = route.index("async def writer_loop():")
+        end = route.index("async def asr_reader(", start)
+        writer = route[start:end]
+        store = writer.index("mem.db_append_segment")
+        except_idx = writer.index("except Exception")
+        else_idx = writer.index("else:")
+        notify = re.search(
+            r"await\s+mem\.notify_live_segments_stored\s*\(", writer,
+        )
+        self.assertIsNotNone(notify, msg="notify must be awaited in writer_loop")
+        self.assertLess(store, notify.start())
+        self.assertGreater(notify.start(), else_idx,
+                           msg="notification belongs in the success else branch")
+        self.assertNotIn("notify_live_segments_stored",
+                         writer[except_idx:else_idx],
+                         msg="a failed store must not schedule an update")
 
     def test_the_gate_is_released_on_every_exit_path(self):
         route = self._route_source()
