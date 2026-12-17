@@ -5,6 +5,26 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Gemma-4 26B-A4B MoE regular vs MTP tested
+
+**Why.** The operator asked to try gemma4:26b-a4b-it-q4_K_M and whether the
+MTP build (or another prediction model) helps.
+
+**What shipped.** Pulled and benched both `gemma4:26b-a4b-it-q4_K_M`
+(17.99 GB) and `gemma4:26b-a4b-it-mtp-q4_K_M` (18.73 GB), vendor + fixed
+90 cases, and manually judged keyword/merge. Regular: scope 16/14/10 v /
+16/15/10 f, kw 4.53/4.80, merge 4.80/4.80, bind 11, 202/208 pt/s,
+22.9/20.4 at/s. MTP: scope 15/13/9-10, kw 4.60/4.67, merge 4.70/4.80,
+196/302 pt/s (faster only fixed), 21.4/27.5 at/s. Regular wins on quality;
+MTP is not consistently faster. Ollama 0.40.22 exposes no draft-model /
+speculative decoding request option, only the MTP tag. Added rows + reading
+to docs/tiny-model-tests.md (25 models / 4,500 runs), noted in README and
+.env.example; kept regular downloaded on the server per operator request
+(not resident), removed MTP.
+
+---
+
+
 # Next 8B candidates tested and documented (no swap; rnj-1 unusable)
 
 **Why.** The operator approved testing the next modern ~8-9B candidates

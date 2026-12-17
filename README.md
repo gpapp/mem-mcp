@@ -365,8 +365,11 @@ also failed to displace QAT in 2026-12-17 tests (slower; weaker manual
 merge, and Ministral's bind/conflict handling was unstable). The next
 follow-up `qwen3.5:9b`, `Falcon-H1-7B` and `rnj-1:8b` likewise did not
 earn a swap; `rnj-1:8b` additionally failed every call in the Ollama
-0.40.22 runner. Keep `MEM_EMBEDDER_MODEL` on `nomic-embed-text` regardless
-of card size.
+0.40.22 runner. Gemma-4 26B-A4B MoE was also tested: regular q4_K_M led
+on scope/merge (16/15/10 scope fixed, 4.80 manual merge) but ran at only
+~20-23 answer tok/s on the P40; the MTP build was only faster in fixed
+mode. Regular is kept on the server for reference, no production swap.
+Keep `MEM_EMBEDDER_MODEL` on `nomic-embed-text` regardless of card size.
 
 ## Testing
 

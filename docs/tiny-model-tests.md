@@ -438,18 +438,19 @@ server (`192.168.0.30`, Ollama 0.40.22, Tesla P40 24GB) on the expanded
 next-size candidate list, after the local-card comparison showed roughly a
 12× speedup on identical granite3.3:2b settings (57.2 s vs 697.7 s for the
 90-case vendor run; 682 vs 56 prompt tok/s and 66.6 vs 5.4 answer tok/s).
-The final set contains 23 chat models (the previous 12 candidates plus
+The final set contains 25 chat models (the previous 12 candidates plus
 gemma-4-E4B QAT, Falcon-H1-3B, granite3.3:8b, granite4:tiny-h, Aya Expanse 8B,
-the two Gemma-4 Q6_K builds from unsloth, granite4.2:8b, Ministral-3-8B and
-qwen3.5:9b, Falcon-H1-7B, rnj-1:8b; the earlier Falcon-1.5B/SmolLM3 pair and
-dropped candidates were left out of the chain), each at vendor-card sampling and `--fixed`, 90
+the two Gemma-4 Q6_K builds from unsloth, granite4.2:8b, Ministral-3-8B,
+qwen3.5:9b, Falcon-H1-7B, rnj-1:8b and the two Gemma-4 26B-A4B MoE builds;
+the earlier Falcon-1.5B/SmolLM3 pair and dropped candidates were left out of
+the chain), each at vendor-card sampling and `--fixed`, 90
 cases, `think: False`, `num_ctx` 16332, one resident at a time and
 `keep_alive: 0` between models. Two runs are the valid 2026-12-16
 granite3.3:2b runs; the other 38 were rerun 2026-12-17 after the server
-went down, the Q6_K Gemma runs, the two 8B candidates and the next-three candidates were
-added on 2026-12-17. All runs are non-error and non-empty except rnj-1:8b,
-which failed all 90 calls in each condition with llama-server
-`GGML_ASSERT(hparams.is_swa_any())` (HTTP 500).
+went down, the Q6_K Gemma runs, the 8B candidates, the next-three candidates and the two
+Gemma-4 26B-A4B MoE builds were added on 2026-12-17. All runs are non-error
+and non-empty except rnj-1:8b, which failed all 90 calls in each condition
+with llama-server `GGML_ASSERT(hparams.is_swa_any())` (HTTP 500).
 
 Scoring now keeps only objective contract checks; keyword and merge quality
 are judged manually per answer against the entry text / source records
@@ -474,6 +475,10 @@ row, and the bench summary reports the same rates.
 | Falcon-H1-7B | fixed | 4.60 | 15/14/11 | 4.80 | 0 | 1.00 (0/1) | 10 | 1/0 | 4.50 | 0 | 1 | 0/0 | 265 | 24.8 |
 | gemma3:4b | vendor | 3.35 | 13/10/14 | 4.40 | 0 | 0.95 (4/1) | 6 | 4/0 | 4.30 | 0 | 0 | 0/0 | 336 | 39.6 |
 | gemma3:4b | fixed | 3.35 | 13/10/14 | 4.40 | 0 | 0.95 (4/1) | 8 | 4/0 | 4.30 | 0 | 0 | 0/0 | 409 | 41.8 |
+| gemma4:26b-a4b-it-mtp-q4_K_M | vendor | 18.73 | 15/13/9 | 4.60 | 0 | 1.00 (0/1) | 11 | 4/0 | 4.70 | 0 | 0 | 0/0 | 196 | 21.4 |
+| gemma4:26b-a4b-it-mtp-q4_K_M | fixed | 18.73 | 15/13/10 | 4.67 | 0 | 1.00 (0/1) | 11 | 4/0 | 4.80 | 0 | 0 | 0/0 | 302 | 27.5 |
+| gemma4:26b-a4b-it-q4_K_M | vendor | 17.99 | 16/14/10 | 4.53 | 0 | 1.00 (0/1) | 11 | 4/0 | 4.80 | 0 | 0 | 0/0 | 202 | 22.9 |
+| gemma4:26b-a4b-it-q4_K_M | fixed | 17.99 | 16/15/10 | 4.80 | 0 | 1.00 (0/1) | 11 | 4/0 | 4.80 | 0 | 0 | 0/0 | 208 | 20.4 |
 | gemma-4-E2B Q6_K | vendor | 5.49 | 13/13/12 | 4.60 | 0 | 1.00 (0/1) | 8 | 4/0 | 4.70 | 0 | 0 | 0/0 | 496 | 59.3 |
 | gemma-4-E2B Q6_K | fixed | 5.49 | 14/14/12 | 4.53 | 0 | 1.00 (0/1) | 10 | 4/0 | 4.90 | 0 | 0 | 0/0 | 551 | 62.3 |
 | gemma-4-E2B QAT | vendor | 4.34 | 15/14/12 | 4.13 | 0 | 1.00 (0/1) | 9 | 4/2 | 4.70 | 0 | 0 | 0/0 | 519 | 58.4 |
@@ -586,6 +591,18 @@ VRAM is the pulled tag size (weights in GB); resident VRAM adds KV-cache and Oll
   fails with `GGML_ASSERT(hparams.is_swa_any()) failed`, so its metrics are
   shown as — and it was removed. None earns a swap; all three were removed
   from the server after evaluation.
+- **Gemma-4 26B-A4B MoE variants (tested 2026-12-17).** The regular
+  `gemma4:26b-a4b-it-q4_K_M` has the strongest scope/merge balance in this
+  round (scope 16/14/10 vendor / 16/15/10 fixed; manual keywords 4.53/4.80;
+  merge 4.80/4.80; bind 11/12; people 1.00) but is slow on the P40
+  (202/208 prompt tok/s; 22.9/20.4 answer tok/s; 17.99 GB). The MTP build
+  `gemma4:26b-a4b-it-mtp-q4_K_M` is faster only in the fixed condition
+  (302 prompt tok/s, 27.5 answer tok/s vs 208/20.4) while its scope drops
+  (15/13/9-10) and manual keywords/merge vendor are slightly lower; it is
+  also larger (18.73 GB). Regular wins on quality; MTP gains are not
+  consistent across conditions. Neither beats QAT on latency or warrants a
+  production swap; the regular model is kept downloaded on the server for
+  reference, and the MTP variant was removed.
 - **Historical-selection caution.** The removed mechanical tests
   (`invented_share`, `retention`/`retention_min`) could favour models that
   copied or repeated source wording over models that accurately
