@@ -3731,6 +3731,25 @@ async def _reformat_note(job: dict, note: dict, allowed_ids) -> dict:
     except LiveNoteError as exc:
         logger.warning("live notes: re-formatting the note failed: %s", exc)
         return note
+    def _content_tokens(value):
+        tokens = set()
+        for raw_token in str(value or "").lower().split():
+            token = raw_token.strip(".,;:!?()[]{}<>\"'…-—")
+            if len(token) >= 3:
+                tokens.add(token)
+        return tokens
+
+    source_tokens = _content_tokens(note.get("text"))
+    if source_tokens:
+        kept = source_tokens & _content_tokens(repaired.get("text"))
+        kept_ratio = len(kept) / len(source_tokens)
+        if kept_ratio < 0.85:
+            logger.warning(
+                f"live notes: re-formatted note lost content "
+                f"({len(kept)}/{len(source_tokens)} words kept); "
+                "keeping the original"
+            )
+            return note
     if note_structure_problem(repaired["text"]):
         logger.warning(
             "live notes: the re-formatted note is still a single block; "

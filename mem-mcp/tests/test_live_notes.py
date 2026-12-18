@@ -2359,12 +2359,14 @@ class NoteStructureRepairTests(unittest.TestCase):
     NOTE = {"title": "Weekly sync", "text": "One long block of prose. " * 30,
             "referencedFactIds": ["f1"]}
 
-    def test_a_structured_answer_is_used(self):
+    def test_a_structured_answer_is_used_when_it_keeps_the_content(self):
         import asyncio
         import json
+        body = "One long block of prose. " * 30
         answer = json.dumps({
             "title": "Weekly sync",
-            "text": "## Decisions\n\nOne decision.\n\n## Actions\n\nOne action.",
+            "text": ("## Decisions\n\n" + body[:len(body)//2] +
+                     "\n\n## Actions\n\n" + body[len(body)//2:]),
         })
         reformat, calls, _logs = self._lift(answer)
         result = asyncio.run(reformat({}, dict(self.NOTE), {"f1"}))
@@ -2372,6 +2374,23 @@ class NoteStructureRepairTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(calls[0]["system"], ln.STRUCTURE_SYSTEM_PROMPT)
         self.assertIn("One long block of prose.", calls[0]["prompt"])
+
+    def test_a_repair_that_drops_content_keeps_the_original(self):
+        import asyncio
+        import json
+        answer = json.dumps({
+            "title": "Weekly sync",
+            "text": "## Decisions\n\nOne decision.\n\n## Actions\n\nOne action.",
+        })
+        reformat, _calls, logs = self._lift(answer)
+        note = dict(self.NOTE)
+        result = asyncio.run(reformat({}, note, {"f1"}))
+        self.assertEqual(result["text"], note["text"],
+                         msg="a formatting pass must not shorten the note")
+        self.assertTrue(
+            any("lost content" in message for message in logs),
+            msg=f"a content-dropping repair must be logged: {logs}",
+        )
 
     def test_an_answer_that_is_still_one_block_keeps_the_original(self):
         import asyncio

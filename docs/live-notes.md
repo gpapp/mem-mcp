@@ -1007,10 +1007,12 @@ can satisfy in its own way, so it wrote a summary.
   the transcript again makes the model rewrite the content instead of its
   paragraphs, and the pass is cheap precisely because it receives one note.
 - **A repair that does not take keeps the original.** An over-long repair, a
-  parse failure and an answer that is still one block all return the note
+  parse failure, a content-dropping answer (less than 85% of the original
+  content tokens kept — the small live model was producing a clean but much
+  shorter note here) and an answer that is still one block all return the note
   unchanged and log a WARNING. A wall of text is still worth reading; a rewrite
   this pass cannot verify kept every decision is not. `NoteStructureRepairTests`
-  drives the function against each of those three, and `JobContractTests` pins
+  drives the function against each of those cases, and `JobContractTests` pins
   the call site — check, then repair, then commit — because a helper tested in
   isolation is not a test of its call site, and repairing after the write would
   fix a note the reader already has.
