@@ -143,13 +143,18 @@ services:
       - MEM_MERGE_MAX_CLUSTER=${MEM_MERGE_MAX_CLUSTER:-12}
 
       # Live notes. Recording has priority over processing: no LLM or embedding
-      # call may run while a recording socket is open, so the context budget
-      # here is about how much of one pause can be summarised at once, not a
-      # background job's tolerance. CONTEXT_TOKENS must stay in step with
-      # OLLAMA_CONTEXT_LENGTH in docker-compose.ollama.yml, exactly like MEM_MERGE_CONTEXT_TOKENS.
+      # call may run while a recording socket is open unless
+      # MEM_LIVE_BACKGROUND_SUMMARIZE=1, which permits continuous transcript
+      # reconstruction (never recording-time note updates); pause/stop runs
+      # reconstruction then the incremental note. CONTEXT_TOKENS must stay in
+      # step with OLLAMA_CONTEXT_LENGTH in docker-compose.ollama.yml, exactly
+      # like MEM_MERGE_CONTEXT_TOKENS.
       # ASR_WS_URL points at asr-mcp's published port: the two services are on
       # different compose networks, hence host.docker.internal and extra_hosts
       # above. A public wss://.../asr-mcp/api/asr/ws/stream also works.
+      # BACKGROUND_SUMMARIZE=1 allows continuous transcript reconstruction while
+      # recording (no live/ASR unload, no note updates until pause);
+      # CONTINUOUS_DEBOUNCE_MS coalesces those background reconstruction jobs.
       - MEM_ASR_WS_URL=${MEM_ASR_WS_URL:-ws://host.docker.internal:8087/api/asr/ws/stream}
       - MEM_LIVE_MODEL=${MEM_LIVE_MODEL:-${MEM_EXTRACT_MODEL:-${LLM_QUERY_MODEL}}}
       - MEM_LIVE_FACT_LIMIT=${MEM_LIVE_FACT_LIMIT:-100}

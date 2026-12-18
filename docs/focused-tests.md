@@ -55,14 +55,45 @@ own body and a namespace entry cannot reach that.
 `test_live_notes.py` is the per-feature live-notes suite: it imports the
 stdlib-only `live_notes.py` directly for prompt/budget/validation helpers and
 lifts `live_manager.py` functions with `ast.get_source_segment` for the job
-runner and scheduler. Its continuous-background classes are
-`LiveContinuationTests` (canonical assistant turn, `live_history_chars`,
-budget including history, prompt authority), `LiveContinuationCacheTests`
-(fingerprint and invalidation), `ContinuousSchedulerTests` (default no-op,
-debounce coalescing, active-job guard, dirty resume), `LiveNoteUpdateEventTests`
-(SSE snapshot payload and ordering), `ContinuousConfigTests` (debounce knob
-documented and forwarded), and `LivePanelPushTests` (note-update replacement,
-other-transcription ignore, no status polling).
+runner and scheduler. Its background classes are `LiveContinuationTests`
+(canonical assistant turn, `live_history_chars`, budget including history,
+prompt authority), `LiveContinuationCacheTests` (fingerprint and
+invalidation), `ContinuousSchedulerTests` (default no-op, debounce coalescing,
+active-job guard, dirty resume), `LiveNoteUpdateEventTests` (SSE snapshot
+payload and ordering), `ContinuousConfigTests` (debounce knob documented and
+forwarded), and `LivePanelPushTests` (note-update replacement,
+other-transcription ignore, no status polling). Since transcript reconstruction
+landed, the continuous scheduler starts transcript jobs (never note jobs) and
+note commits now come from pause-triggered or paused manual note jobs.
+
+`test_live_transcript.py` is the transcript-reconstruction suite. It imports
+`live_transcript.py` directly — stdlib plus the pure helpers from `live_notes.py`,
+so it stays dependency-light — and lifts the shipping `live_manager.py`, `gui.py`
+and `dashboard.html` surfaces with `ast.get_source_segment` and the shared
+Node fake-DOM harness where a helper test cannot see a call site. Its classes are
+`RenderTextTests` (deterministic speaker paragraphs and natural timestamps, empty
+blocks skipped), `ContextTailTests` (bounded context tail keeps the newest speech
+in order), `ReconstructPromptTests` (faithful/no-summary, boundary repair,
+spoken self-correction/editing rules, original language, JSON schema),
+`ParseReconstructionTests` (strict JSON, source-id coverage, unknown/missing/
+duplicate ids, boundary/consumed-state crossings, time anchoring, invalid input
+rejected), `BlocksToNoteSegmentsTests` (block-to-note adapter keeps source ids
+and boundaries), `TranscriptStorageTests` and `TranscriptInvalidationTests` (node
+fields, revision-guarded commits, dirty `reconstructedRevision=0` marker,
+first-reconstruction `notedRevision` migration, raw edit/delete and correction
+invalidation/rederivation, refresh publication and failures leaving dirty state),
+`TranscriptJobTests` (job snapshot/statuses, cancellation/deferral, serialization
+against note jobs, continuous scheduler dedupe, retry/error logging),
+`LiveApiRouteTests` (detail/list shapes, 409 guards while reconstruction runs,
+paused/recording raw-edit behavior, manual note action chaining, correction-sweep
+409, user-scoped SSE payloads), `MemoryReexportTests`, `PausePipelineTests`
+(pause/stop server-side scheduling, reconstruct-then-note chaining, failed/
+deferred reconstruction skips the note stage, coalescing), `NoteFromTranscriptTests`
+(note input uses reconstructed blocks, `notedRevision`/consumption markers commit
+only after success, rebuild all, references/tool/continuation behavior), and
+`LiveTranscriptPanelTests` (primary reconstructed pane, collapsible raw segments,
+SSE stale-id/revision guards, open raw editor protection, paused-ack no
+auto-summarize, recording-time note controls disabled, mobile scroller release).
 
 `test_docs_trees.py::DocTreeDriftTests` guards the lists nothing else guards:
 the module tree in `README.md` and the suite count the README claims. Every

@@ -4,17 +4,20 @@ Moved verbatim from AGENTS.md. The hard rules stay in AGENTS.md; the full accoun
 
 ## Live Notes
 
-Live notes turn microphone audio into one growing, enriched note per session. The
-browser captures 16 kHz mono audio with the vendored worklet, streams it through
-mem-mcp to `asr-mcp`, and every press of **Pause & summarise** updates a single
-`Fact` in category `Notes`.
+Live notes turn microphone audio into a reconstructed continuous transcript and
+one growing, enriched note per session. The browser captures 16 kHz mono audio
+with the vendored worklet, streams it through mem-mcp to `asr-mcp`, and stored
+ASR batches are reconstructed into faithful speaker-paragraph speech. The note
+(`Fact` in category `Notes`) updates in the background only when recording
+transitions to **Paused** (Pause or Stop), from the reconstructed speech since
+the previous pause.
 
 ### The data model, and why the transcript is not in Qdrant
 
 | store | holds |
 |---|---|
-| Neo4j `:Transcription` | `userId`, name, language, status, optional `clientId`/`contextId`, timestamps |
-| Neo4j `:TranscriptionSegment` | `(transcriptionId)-[:HAS_SEGMENT]->(segment)`, `seq`, `startSec`/`endSec`, speaker, text, `consumedBy`/`consumedAt` |
+| Neo4j `:Transcription` | `userId`, name, language, status, optional `clientId`/`contextId`, timestamps; reconstructed transcript fields `reconstructedText`, `reconstructedRevision`, `reconstructedThroughSeq`, `reconstructedBlocks` (JSON) |
+| Neo4j `:TranscriptionSegment` | `(transcriptionId)-[:HAS_SEGMENT]->(segment)`, `seq`, `startSec`/`endSec`, speaker, text, `boundary`, `consumedBy`/`consumedAt`, `reconstructedRevision` (dirty marker) |
 | Neo4j `:Fact` | the note itself, category `Notes`, `(fact)-[:FROM_TRANSCRIPTION]->(:Transcription)` |
 | Neo4j edge | one-way `(:Fact)-[:REFERENCES]->(:Fact)` for every fact the note cites |
 | Qdrant | the note only, through the ordinary fact write path |
@@ -23,20 +26,26 @@ mem-mcp to `asr-mcp`, and every press of **Pause & summarise** updates a single
 a summary: embedding every segment would make a search for a phrase return the
 transcript instead of the note, and the note is the durable artefact. A note is
 an ordinary fact, so it is searchable, visible in Memories and Graph, and
-included in every savepoint without a special case.
+included in every savepoint without a special case. Raw `:TranscriptionSegment`
+rows are also **never rewritten by reconstruction** — they remain verbatim,
+editable and deletable evidence; the reconstructed speech lives separately in
+the transcription's blocks and `reconstructedText`.
 
 **`REFERENCES` is one-way and deliberately not `db_link_facts`.** That helper
 creates a symmetric pair of edges, which would make every cited fact appear to
 cite the note. The note's reference set is replaced on each successful commit,
 so a fact the model stops citing disappears from the note's badges.
 
-### Audio priority and background summarisation
+### Audio priority, transcript reconstruction and background mode
 
 `LivePriorityGate` in `live_notes.py` states the audio policy. The default
 (`MEM_LIVE_BACKGROUND_SUMMARIZE=0`) is **audio always wins: no LLM or embedding
 call may run while a recording socket is open.** The startup option
 `MEM_LIVE_BACKGROUND_SUMMARIZE=1` lifts that restriction on hosts with VRAM
-headroom for both the live and ASR models (recommended 16–24 GB cards).
+headroom for both the live and ASR models (recommended 16–24 GB cards). The
+variable name and the `backgroundSummarize` API field are kept for
+compatibility, but the flag now permits **continuous transcript reconstruction**
+while recording — never continuous note updates.
 
 **Default mode (`MEM_LIVE_BACKGROUND_SUMMARIZE=0`):**
 
@@ -51,65 +60,79 @@ headroom for both the live and ASR models (recommended 16–24 GB cards).
   recording is open, so a job that is already inside `get_llm_response` is
   cancelled and one that is between windows is stopped by its own generation
   check.
-- A note job captures the generation when it starts and re-checks it
-  **immediately before every commit**. A changed generation aborts with
-  `deferred`: the current window is not consumed, earlier windows stay
-  committed, and the transcript is untouched.
-- The commit itself is short, contains no LLM call, and runs under
-  `asyncio.shield` so a microphone that starts during the final Qdrant/Neo4j
-  write cannot tear the two stores apart. That is the one place where
-  processing briefly outlives the arrival of audio, and it is bounded by the
-  commit rather than the model call.
+- Transcript and note jobs capture the generation when they start and re-check
+  it **immediately before every commit**. A changed generation aborts with
+  `deferred`: the current window is not committed or marked, earlier windows
+  stay committed, and the pause pipeline does not run its note stage when
+  reconstruction is deferred. This also covers a quick pause → resume while
+  pause-time reconstruction is still in flight.
+- Each commit is short, contains no LLM call, and runs under `asyncio.shield`
+  so a microphone that starts during the final Qdrant/Neo4j write cannot tear
+  the stores apart. That is the one place where processing briefly outlives the
+  arrival of audio, and it is bounded by the commit rather than the model call.
 - `MEM_LIVE_UNLOAD_ON_RECORD=1` evicts `MEM_LIVE_MODEL` when recording starts.
   asr-mcp and Ollama share a 4 GB card; the task is never awaited, so the
   microphone never waits on an HTTP round trip to Ollama.
+- Segment storage never starts LLM work while recording:
+  `notify_live_segments_stored` returns immediately and creates no task. Dirty
+  raw segments wait for the pause/stop pipeline, which reconstructs them and
+  then updates the note.
 
 **Background mode (`MEM_LIVE_BACKGROUND_SUMMARIZE=1`):**
 
-- Recording no longer cancels or invalidates note jobs: `begin_recording` does
-  not bump the generation or invoke a cancel callback, `assert_idle` and
+- Recording no longer cancels or invalidates background jobs: `begin_recording`
+  does not bump the generation or invoke a cancel callback, `assert_idle` and
   `register_llm_cancel` allow work while a recording is open, and `_still_current`
-  / `_commit_note_window` use `blocks_work()` (False in this mode). Pause and
-  resume therefore leave an in-flight summary running instead of deferring it.
-- `POST .../summarize` and `.../reprocess` may be called while the microphone is
-  open. The note job remains an asyncio background task: it awaits HTTP/database
-  calls and yields with `await asyncio.sleep(0)` at each window boundary so the
-  recording WebSocket keeps forwarding audio. A background job does not change
-  the transcription row from `recording` to `processing` and its final status
-  never overwrites `recording`.
-- No models are unloaded for recording or summarisation: `_unload_live_model`
-  is a no-op and `_call_live_llm` skips `_unload_asr`, so live and ASR stay
-  resident and compete only through normal GPU scheduling. `MEM_LIVE_UNLOAD_ON_RECORD`
-  is ignored in this mode.
-- `GET /api/live/transcriptions/{id}` exposes `backgroundSummarize: true`; the
-  dashboard uses it to leave **Update now** enabled during recording and to
-  skip the audio-gate wait for summarisation. The default mode still shows the
-  original "pause first" guard.
-- **Stored segments trigger continuous background updates.** After every
+  / commit paths use `blocks_work()` (False in this mode). Pause and resume
+  therefore leave an in-flight reconstruction running instead of deferring it.
+- **Stored segments trigger continuous transcript reconstruction.** After every
   successfully stored segment the WebSocket writer awaits
   `notify_live_segments_stored(transcription_id, user_id)`, which marks the
   transcription dirty and schedules one debounce task per transcription
   coalesced by `MEM_LIVE_CONTINUOUS_DEBOUNCE_MS` (default 1500 ms). When the
-  debounce fires, `_kick_continuous_job` starts `start_note_job(...,
-  "unconsumed")` if no job is active; a job that is already queued or running
-  leaves the transcription dirty, and `_run_note_job`'s `finally` hook
-  (`_schedule_continuous_if_dirty`) arms the next pass after it finishes.
-  Default mode (`MEM_LIVE_BACKGROUND_SUMMARIZE=0`) never schedules continuous
-  jobs: `notify_live_segments_stored` returns immediately and creates no task.
-- **Pause and manual paths still work and coalesce with an active continuous
-  job** through `start_note_job`'s existing active-job check: a manual **Update
-  now** or **Rebuild note** while a background pass runs joins/answers through
-  that same gate rather than starting a second concurrent writer. A start
-  refusal (no speech, `LiveNoteTooLong`, unexpected error) is logged at WARNING
-  rather than raised into the segment writer loop.
-- **Every successful commit publishes `live_note_updated`** via
+  debounce fires, `_kick_continuous_job` starts `start_transcript_job` —
+  **never a note job** — if no reconstruction or note job is active; a job that
+  is already queued or running leaves the transcription dirty, and the `finally`
+  hook (`_schedule_continuous_if_dirty`) arms the next pass after it finishes.
+  A start refusal (no speech, `LiveNoteTooLong`, unexpected error) is logged at
+  WARNING rather than raised into the segment writer loop.
+- **No note updates run while recording.** Automatic updates are not triggered
+  by segment storage, and manual `POST .../summarize` / `.../reprocess` are
+  refused with `409` (`RecordingActiveError("Note updates run when the
+  recording is paused.")`) in both background modes; the dashboard disables
+  **Update now** and **Rebuild note** while recording. A note job already
+  running when recording resumes may finish in background mode, as before, but
+  it starts no new note pass until paused.
+- No models are unloaded for recording or background reconstruction:
+  `_unload_live_model` is a no-op and `_call_live_llm` skips `_unload_asr`, so
+  live and ASR stay resident and compete only through normal GPU scheduling.
+  `MEM_LIVE_UNLOAD_ON_RECORD` is ignored in this mode.
+- `GET /api/live/transcriptions/{id}` still exposes `backgroundSummarize: true`
+  for compatibility and gate-wait behavior, but the dashboard keeps note actions
+  disabled during recording in both modes. Background reconstruction jobs remain
+  asyncio tasks: they await HTTP/database calls and yield with
+  `await asyncio.sleep(0)` at window boundaries so the recording WebSocket keeps
+  forwarding audio. A background job does not change the transcription row from
+  `recording` to `processing`, and its final status never overwrites
+  `recording`.
+- **Every committed note publishes `live_note_updated`** via
   `_note_update_payload`, carrying the committed note snapshot (`id`, `name`,
   `text`, title-only `references`) plus the `transcriptionId` and consumed
-  `segmentIds`. The dashboard's `onLiveNoteUpdated` ignores events for another
-  transcription and replaces the visible `liveDetail.note` in place (title,
-  text, references) and re-renders, while `live_note_job` and the terminal
-  detail refresh still sync the full transcript. A publish failure is logged at
-  WARNING and never fails the already-written commit.
+  `segmentIds`. Note commits now come from pause-triggered or paused manual note
+  jobs, not from recording-time segment storage. The dashboard's
+  `onLiveNoteUpdated` ignores events for another transcription and replaces the
+  visible `liveDetail.note` in place (title, text, references) and re-renders,
+  while `live_note_job` and the terminal detail refresh still sync the full
+  transcript. A publish failure is logged at WARNING and never fails the
+  already-written commit.
+- **Every committed reconstruction publishes `live_transcript_updated`** after
+  the revision-guarded commit, carrying a snapshot
+  `{transcriptionId, transcript:{text, revision, updatedAt, throughSeq}}`
+  (block metadata stays internal). Transcript job lifecycle publishes
+  `live_transcript_job` with
+  `{transcriptionId, status, phase, revision, error, startedAt, finishedAt}`;
+  both events are user-scoped on `publish_db_event` and a publish failure is
+  logged at WARNING without failing the committed work.
 - **KV-cache continuation.** Each transcription keeps an in-memory conversation
   of `system + prior user prompts + canonical assistant note JSON`
   (`assistant_note_turn`, stable key order, no tool calls or extra keys). The
@@ -131,6 +154,108 @@ headroom for both the live and ASR models (recommended 16–24 GB cards).
   the budget check; if it still does not fit, the window fails without
   consuming. A restart loses the history safely because the graph remains the
   authority; the next job starts from the committed note.
+
+### Reconstruction pipeline and block revisions
+
+**The reconstructed transcript is separate from both the raw segments and the
+note.** `live_transcript.py` is a pure, dependency-light module owning the
+reconstruction prompt, strict parser, deterministic renderer and the adapter
+that feeds blocks to the note machinery. `live_manager.py` owns persistence and
+the serialized jobs; `live_notes.py` remains stdlib-only.
+
+- **Prompt contract.** `RECONSTRUCT_SYSTEM_PROMPT` tells the model this is
+  faithful reconstruction, not summarising: preserve every name, number, date,
+  decision, example and detail; merge fragments cut by ASR batch boundaries and
+  repair sentence boundaries, punctuation, casing and spacing while keeping
+  speaker turns and natural timestamps; never split or merge across a raw pause
+  boundary or a consumed/unconsumed note-state change; do not invent content or
+  omit speech; keep the original language; and apply spoken self-corrections /
+  editing instructions (`actually`, `sorry, I meant…`, `scratch that`, `remove
+  the last sentence`) by rewriting the reconstructed speech to the corrected
+  final wording while raw segments stay verbatim. It returns JSON only in the
+  exact schema `{"blocks":[{"speaker","startSec","endSec","text",
+  "sourceSegmentIds"}]}`.
+- **Windows and context.** Dirty raw segments are selected by
+  `reconstructedRevision` absent/0 in `seq` order, split by existing
+  `segment_windows` without splitting a raw segment, with split points at raw
+  boundary or `consumedBy` state changes. Each prompt includes a bounded tail of
+  previously reconstructed blocks as read-only context
+  (`context_tail_blocks`, `LIVE_WINDOW//2` chars) so sentences and corrections
+  can span batches without re-summarising the whole session. Calls use the
+  existing LLM reliability path (`_call_live_llm`, labelled
+  `live_transcript <id> wN/M`).
+- **Strict validation.** `parse_reconstruction_json` rejects unknown, missing,
+  duplicated or cross-boundary source ids, mixed consumed-state coverage, empty
+  text and invalid types, anchors/clamps times to source spans, and raises
+  `LiveNoteError` on an unusable answer; failures leave the previous transcript,
+  blocks and dirty markers untouched and report `error` on the transcript job.
+  A source segment omitted by the model is never silently dropped.
+- **Persistence and rendering.** A successful window commits atomically with a
+  revision guard (`reconstructedRevision` +1 per committed window), replaces
+  only blocks intersecting that window's source segments, preserves retained
+  blocks' order, recomputes deterministic `reconstructedText` via
+  `render_reconstructed_text` (`[mm:ss] Speaker: text` speaker paragraphs), sets
+  `reconstructedThroughSeq` monotonically and stamps included raw segments with
+  the new positive `reconstructedRevision`. Raw segment text/speaker are never
+  rewritten.
+- **Block schema.** Each block in `reconstructedBlocks` JSON carries `id`
+  (UUID), `order`, `speaker`, `startSec`, `endSec`, `text`,
+  `sourceSegmentIds`, `modifiedRevision` and `notedRevision`. A raw segment's
+  `reconstructedRevision` marker is `0`/absent when dirty/unreconstructed and is
+  set to the commit's positive transcript revision when included; **never test
+  dirtiness by comparing it to the transcription's current revision** — an older
+  positive revision stays valid as the transcript advances.
+- **Incremental note selection.** Block `notedRevision != modifiedRevision` is
+  the authoritative selector for unconsumed note input. `start_note_job` reads
+  blocks via `db_list_transcript_blocks`, maps them with
+  `blocks_to_note_segments` (block id as segment id, `sourceSegmentIds`,
+  `boundary=True`), and commits `notedRevision = modifiedRevision` (guarded to
+  the revision actually used) plus source-segment `consumedBy`/`consumedAt`
+  markers only after the note write succeeds. Rebuild `mode="all"` resets the
+  markers and notes all blocks. Note schema, references, compaction, tools and
+  continuation history are unchanged.
+- **First reconstruction migration.** Existing transcriptions can have raw
+  segments already `consumedBy` an old note but no blocks. When a block is first
+  created, `notedRevision = modifiedRevision` only if **every** raw source
+  segment in that block was already consumed at reconstruction time; otherwise
+  `notedRevision = 0`. Blocks never merge across consumed/unconsumed state
+  changes, so old consumed speech is not re-summarised while new speech still
+  is.
+- **Settled blocks and revisions.** A block with
+  `modifiedRevision == notedRevision > 0` is settled and appears only as context;
+  a spoken correction or raw invalidation that reopens it gets a new
+  `modifiedRevision` and `notedRevision = 0` (or lower), clearing note markers
+  on its affected source segments so the next pause/manual note re-includes it.
+- **Raw edits, deletes and corrections.** Editing or deleting a raw segment
+  invalidates every still-existing source segment that fed an affected block
+  (resetting `reconstructedRevision = 0` and clearing its note markers), strips
+  changed/deleted ids, drops empty blocks and immediately commits a revision so
+  deleted speech disappears from `reconstructedText`, then reconstructs from the
+  remaining raw text. While recording in background mode, reconstruction
+  reschedules through the debounce; with background mode off it stays dirty for
+  pause. While paused (and the gate is not recording), reconstruction commits
+  and then automatically chains the incremental note update so the paused note
+  reflects the correction without re-summarising unchanged speech.
+- **Guards.** Segment edit/delete returns `409` while a transcript job is
+  queued/running (`A transcript reconstruction is running. Wait for it to
+  finish before editing segments.`). Deleting a transcription returns `409`
+  while a note or transcript job is active and then clears transcript job,
+  continuous scheduler, pause pipeline and note-history state plus the node
+  fields. Manual note actions while paused: an active transcript job answers
+  `409`; dirty segments with no active job queue the serialized
+  reconstruct-then-note pipeline and answer `202`; clean input runs the
+  existing incremental/full note job. The retroactive correction sweep refuses
+  `409` if any affected transcription has an active transcript job, otherwise
+  invalidates affected segments/blocks atomically and schedules as above.
+- **Pause/stop trigger.** Both the explicit Pause branch (after tail flush,
+  boundary mark, status `paused` and gate release) and Stop's `finally` schedule
+  the pause pipeline server-side; the browser no longer calls `summarizeLive()`
+  on the `paused` WebSocket ack. `_run_pause_pipeline` chains after any active
+  transcript job, reconstructs dirty segments, and only on success with
+  unnoted blocks starts and awaits one incremental note job. If reconstruction
+  fails, errors or is deferred (including a resume in default mode), the note
+  stage does not run; no unnoted blocks is a no-op, and repeated schedules
+  coalesce (a pending `all` rebuild wins over `unconsumed`).
 
 ### The audio context must be created before any other await
 
@@ -522,10 +647,17 @@ What is published, and by the layer that knows the fact:
   references and consumption markers are written and after `memory_changed`.
   It carries the committed snapshot (`transcriptionId`, `note` with `id`,
   `name`, `text` and title-only `references`, and consumed `segmentIds`) so
-  the Live panel can replace the visible note while continuous updates keep
-  arriving. The publish is guarded (`try/except` logs a WARNING) because the
-  commit has already succeeded; a browser that disconnected must not turn a
-  written note into a failed job.
+  the Live panel can replace the visible note after a pause-triggered or paused
+  manual note job commits. The publish is guarded (`try/except` logs a WARNING)
+  because the commit has already succeeded; a browser that disconnected must not
+  turn a written note into a failed job.
+- **`live_transcript_updated`** from the transcript commit, carrying
+  `{transcriptionId, transcript:{text, revision, updatedAt, throughSeq}}`.
+  Block metadata stays internal. The publish is guarded like the note snapshot.
+- **`live_transcript_job`** from `_publish_transcript_job_event`, carrying the
+  public transcript job snapshot
+  `{transcriptionId, status, phase, revision, error, startedAt, finishedAt}`.
+  Both transcript events are user-scoped on the same event bus.
 - **`live_gate_released`** from `_announce_gate_release()` in `gui.py`, after
   every `LIVE_GATE.end_recording`.
 - **`live_gate_state`** once at the start of `/api/events`, carrying
@@ -534,12 +666,18 @@ What is published, and by the layer that knows the fact:
   asking the server over HTTP.
 
 Client side: `initSSE` registers `live_note_job`, `live_note_updated`,
-`live_gate_released`, `live_gate_state` and `memory_changed`.
-`onLiveNoteUpdated(data)` ignores events for other transcriptions, replaces
-`liveDetail.note` (including an empty `references` default) plus the
-transcription's `noteId`/`noteTitle`, and re-renders the note and session row
-in place; a `live_note_updated` must never re-introduce `/status` polling, and
-`live_note_job`/terminal detail refresh still updates the full transcript.
+`live_transcript_updated`, `live_transcript_job`, `live_gate_released`,
+`live_gate_state` and `memory_changed`. `onLiveNoteUpdated(data)` ignores events
+for other transcriptions, replaces `liveDetail.note` (including an empty
+`references` default) plus the transcription's `noteId`/`noteTitle`, and
+re-renders the note and session row in place. Transcript SSE handlers ignore
+events for another transcription and require a newer revision than the visible
+snapshot; they update `liveDetail.transcript`/`transcriptJob`, the primary
+reconstructed pane and the subtle transcript state line (`Reconstructing
+speech…`, `error`/`deferred` with its error text). A `live_note_updated` or
+`live_transcript_updated` must never re-introduce `/status` polling, and
+`live_note_job`/`live_transcript_job`/terminal detail refresh still updates the
+full detail.
 `scheduleLivePoll` just clears the old
 timer and never calls `/status`; `settleLiveGate` resolves from
 `liveGateReleased`, the waiter woken by a push, or times out cleanly when the
@@ -667,9 +805,11 @@ re-injecting the per-segment render fails four of them.
 ### The prompt is four blocks and the output is validated
 
 `build_live_prompt` emits exactly: the existing note (title + markdown), the
-unconsumed segments, the titles this note already references, and the candidate
-titles it may reference. **Fact bodies are never sent** — the note is supposed
-to be the user's summary, not a second copy of the vault.
+unconsumed reconstructed blocks (adapted into note segments by
+`blocks_to_note_segments`, carrying their raw source ids), the titles this note
+already references, and the candidate titles it may reference. **Fact bodies are
+never sent** — the note is supposed to be the user's summary, not a second copy
+of the vault.
 
 Candidates are scoped to the transcription's **primary client**: `FOR_CLIENT`
 edges to that client, plus `IN_CONTEXT` edges to the selected project. They
@@ -834,27 +974,61 @@ model will not call.
 
 - Statuses are `idle`, `recording`, `paused`, `processing`, `deferred`,
   `error`. `deferred` is the recording-preempted outcome and is not a failure.
+- `GET /api/live/transcriptions/{id}` adds
+  `transcript: {text, revision, updatedAt, throughSeq}` (empty text/revision 0
+  before the first commit; block metadata stays internal) and `transcriptJob`
+  (current public transcript job snapshot, or idle). The list/status responses
+  keep `backgroundSummarize` for compatibility; `/status` remains available for
+  tests/debugging but the dashboard never polls it.
 - Jobs live in memory. A restart loses the registry and therefore the status
   (and the continuation history, safely), but **not** the note or the
   consumption markers: the graph is the truth, and `/status` answers `idle` for
   an unknown transcription.
-- In background mode continuous jobs are ordinary in-memory jobs started by the
-  debounced scheduler; each successful window commits and pushes a
-  `live_note_updated` SSE note snapshot while the job continues to the next
-  window, and the job's `finally` schedules the next pass if segments arrived
-  meanwhile. Manual update/rebuild and context/scope changes invalidate the
+- In background mode continuous **transcript** jobs are ordinary in-memory jobs
+  started by the debounced scheduler; each successful window commits
+  reconstruction blocks and pushes a `live_transcript_updated` snapshot while
+  the job continues to the next window, and the job's `finally` schedules the
+  next pass if segments arrived meanwhile. Note commits happen only from the
+  pause-triggered pipeline or paused manual actions and push `live_note_updated`.
+  Manual update/rebuild and context/scope changes invalidate the note
   continuation history as above.
+- Transcript job snapshots expose `queued`, `running`, `done`, `error`,
+  `deferred` and idle shapes (`idle` reports the current revision); the
+  in-memory registry drops on restart, but committed blocks, revisions and
+  dirty markers persist in Neo4j, so the next segment/edit/pause retries dirty
+  speech. A failed or cancelled window leaves earlier transcript commits intact
+  and its input segments dirty.
 - **Rebuild note** calls `reprocess {mode:"all"}`. It releases the old
-  consumption markers, drops continuation history for the linked transcription,
-  and rewrites the same `Fact` id in place, so links, references and search
-  history survive; manual edits are lost, which is what the confirmation says.
-  `mode:"unconsumed"` is the pause behaviour.
-- Deleting a summarised segment is allowed. The note keeps its text snapshot;
-  deletion only changes what a future rebuild sees.
-- The Live tab receives job/gate status as SSE messages (`live_note_job`,
-  `live_gate_released`, `live_gate_state`) and refreshes the detail once when a
-  job reaches a terminal state or the SSE stream reconnects. It never polls
-  `/api/live/transcriptions/{id}/status`.
+  consumption markers, resets `notedRevision` on blocks, drops continuation
+  history for the linked transcription, and rewrites the same `Fact` id in
+  place, so links, references and search history survive; manual edits are lost,
+  which is what the confirmation says. `mode:"unconsumed"` is the pause
+  behaviour. While dirty segments remain, a paused manual action chains
+  reconstruction before the note job; an active transcript job answers `409`.
+- Editing or deleting a raw segment while paused removes its speech from the
+  reconstructed text, rederives affected blocks from remaining raw sources, and
+  chains an incremental note refresh; while recording it only marks/reconstructs
+  in background mode (or stays dirty for pause with the flag off). The note keeps
+  its text snapshot until that refresh commits.
+- The Live tab receives job/gate/transcript status as SSE messages
+  (`live_note_job`, `live_note_updated`, `live_transcript_updated`,
+  `live_transcript_job`, `live_gate_released`, `live_gate_state`) and refreshes
+  the detail once when a job reaches a terminal state or the SSE stream
+  reconnects. It never polls `/api/live/transcriptions/{id}/status`.
+- **Dashboard layout and guards.** The Transcription tab's primary pane
+  (`#live-reconstructed-transcript`) renders the reconstructed transcript as
+  plain pre-wrap text with a `No reconstructed speech yet.` empty state; raw
+  ASR batches live below in a collapsible `<details id="live-raw-segments">`
+  with a live count and the existing per-row edit/delete controls. Raw rows stay
+  editable evidence; a transcript SSE update re-renders only the reconstructed
+  pane, so an open raw edit field is not clobbered, and stale-id/revision or
+  selection-token guards reject late snapshots from another transcription.
+  While recording, **Update now**/**Rebuild note** are disabled and their routes
+  refuse with `409` (the note pane explains updates happen on pause); Delete is
+  disabled while recording, a job is busy, a transcript job is active or the gate
+  is pending, and a paused transcript job disables note actions until its `409`
+  settles. The browser no longer optimistically calls `summarizeLive()` on the
+  `paused` WebSocket ack — the server schedule owns the pause pipeline.
 
 ### Stale statuses repair themselves, and the boot resets the rest
 
@@ -989,15 +1163,30 @@ Two consequences worth keeping:
   `assistant_note_turn`, `live_history_chars`, the `history_chars` argument of
   `live_output_budget`, and `LIVE_CONTINUOUS_DEBOUNCE_MS` (from
   `MEM_LIVE_CONTINUOUS_DEBOUNCE_MS`, default 1500).
-- `live_manager.py` owns transcription/segment CRUD, consumption markers, note
-  links, candidates and the job runner, including the in-memory continuation
-  cache (`_NOTE_HISTORY`, `_history_messages_for_job`,
+- `live_transcript.py` is the dependency-light reconstruction module (stdlib plus
+  `format_timestamp` and `LiveNoteError` from `live_notes.py`): the reconstruction
+  prompt/schema, `render_reconstructed_text`, `context_tail_blocks`,
+  `build_reconstruct_prompt`, `parse_reconstruction_json` and
+  `blocks_to_note_segments`. Do not import a DB driver, app logger or `common`
+  into it.
+- `live_manager.py` owns transcription/segment CRUD, reconstructed blocks and
+  revisions (`db_get_transcript`, `db_commit_transcript_revision`,
+  `db_list_transcript_blocks`, `db_list_reconstructable_segments`,
+  `db_mark_transcript_blocks_noted`, `db_invalidate_transcript_segments`),
+  consumption markers, note links, candidates and both job runners, including
+  the in-memory continuation cache (`_NOTE_HISTORY`, `_history_messages_for_job`,
   `_remember_note_history`, `clear_note_history`, `_note_fingerprint`), the
-  continuous scheduler (`notify_live_segments_stored`,
+  transcript job registry (`_TRANSCRIPT_JOBS`, `start_transcript_job`,
+  `_run_transcript_job`, `_refresh_transcript`, `clear_transcript_job_state`),
+  the continuous scheduler (`notify_live_segments_stored`,
   `_continuous_after_debounce`, `_kick_continuous_job`,
-  `_schedule_continuous_if_dirty`) and the `live_note_updated` payload
-  (`_note_update_payload`).
-- `gui.py` owns the WebSocket proxy, worklet route and REST surface.
+  `_schedule_continuous_if_dirty`), the pause pipeline
+  (`schedule_pause_pipeline`, `schedule_note_pipeline`, `_run_pause_pipeline`)
+  and the `live_note_updated`/`live_transcript_updated` payloads.
+- `gui.py` owns the WebSocket proxy, worklet route and REST surface, including
+  the segment-edit/delete and transcription-delete `409` guards, manual note
+  action deferral/chaining, correction-sweep transcript guard, detail
+  `transcript`/`transcriptJob` fields and user-scoped transcript SSE events.
 - `templates/dashboard.html` owns `LiveCapture`, the tab, panes and SSE-driven status;
   `templates/live-worklet.js` is vendored unchanged from asr-mcp and served by
   an authenticated route, not a `StaticFiles` mount.
@@ -1024,21 +1213,56 @@ Two consequences worth keeping:
   capture; `LivePanelPushTests` covers user-selection and same-id new-cycle races
   during the stop list fetch, plus failed-Start preservation of remembered gate
   state.
-- New classes in `test_live_notes.py` pin the continuous contract:
-  `LiveContinuationTests` (canonical assistant turn, history char count,
-  budget incl. history, system-prompt authority sentence, exported debounce
-  knob), `LiveContinuationCacheTests` (fingerprint ignores reference order,
-  changes with title/text/refs, copy-on-read, every mismatch drops, clear
+- New classes in `test_live_notes.py` pin the continuation and note-job
+  contract: `LiveContinuationTests` (canonical assistant turn, history char
+  count, budget incl. history, system-prompt authority sentence, exported
+  debounce knob), `LiveContinuationCacheTests` (fingerprint ignores reference
+  order, changes with title/text/refs, copy-on-read, every mismatch drops, clear
   scoped), `ContinuousSchedulerTests` (default no-op, coalescing, active-job
   guard, dirty resume, logged start errors), `LiveNoteUpdateEventTests`
   (snapshot payload only, write/mark before publish, both events, failing push
   does not fail commit), `ContinuousConfigTests` (knob documented and
   forwarded), plus `LivePanelPushTests` note-update/other-transcription/no-poll
   cases and `NoteCallRetryTests`/`JobContractTests` history seed, retry,
-  tool-refresh, label and invalidation cases.
-- Run `python3 -m unittest ... test_live_notes.py` with the rest of the suites.
-  The template script must pass the extraction + `node --check` harness after
-  any edit; `py_compile` cannot see a JS syntax error.
+  tool-refresh, label and invalidation cases. The continuous scheduler now
+  starts transcript jobs, never note jobs.
+- `test_live_transcript.py` is the reconstruction suite: it imports
+  `live_transcript.py` directly and lifts the shipping `live_manager.py`,
+  `gui.py` and `dashboard.html` surfaces with `ast.get_source_segment` and the
+  Node fake-DOM harness. Its classes are `RenderTextTests` (`[mm:ss] Speaker:
+  text` paragraphs, deterministic order, empty blocks skipped),
+  `ContextTailTests`, `ReconstructPromptTests` (faithful/no-summary, boundary
+  repair, spoken corrections/editing instructions, original language, schema),
+  `ParseReconstructionTests` (strict JSON, source-id coverage, unknown/missing/
+  duplicate/cross-boundary/mixed-consumed rejection, time anchoring),
+  `BlocksToNoteSegmentsTests`, `TranscriptStorageTests` (node fields,
+  revision-guarded commits, dirty markers, first-reconstruction `notedRevision`
+  migration), `TranscriptInvalidationTests` (raw edit/delete/correction
+  rederivation), `TranscriptJobTests` (statuses, cancellation/deferral,
+  serialization, debounce, retry/errors, SSE), `LiveApiRouteTests` (detail/list
+  shapes, 409 guards, paused/recording raw-edit behavior, manual action
+  deferral/chaining, correction-sweep 409, user scoping), `MemoryReexportTests`,
+  `PausePipelineTests` (server-side Pause/Stop trigger, reconstruct-then-note
+  chaining, failed/deferred reconstruction skips the note stage, coalescing),
+  `NoteFromTranscriptTests` (reconstructed block input, notedRevision and source
+  consumption only after success, rebuild all, references/tools/continuation),
+  and `LiveTranscriptPanelTests` (reconstructed primary pane, collapsible raw
+  segments, stale-id/revision guards, open raw editor protection, paused-ack no
+  auto-summarize, recording-time note controls disabled, mobile scroller).
+  Tests stay dependency-light: no DB driver imports in either live suite.
+- Run `python3 -m unittest ... test_live_notes tests.test_live_transcript` with
+  the rest of the suites. The template script must pass the extraction +
+  `node --check` harness after any edit; `py_compile` cannot see a JS syntax
+  error.
+- E2E expectations after deployment: a full sample recording yields a
+  reconstructed transcript covering all audio including the final tail (all ASR
+  batches), streams `live_transcript_updated` during background mode, and runs
+  **zero** note jobs/notes while recording; on pause the server triggers exactly
+  one background incremental note job whose snapshot arrives over
+  `live_note_updated` and the pane settles; a second pause/resume cycle verifies
+  incremental note input and transcript continuity; flag-off runs reconstruct on
+  pause before the note; paused raw edit/delete removes speech and refreshes the
+  note without re-summarising unchanged speech.
 - Two guards live outside this file because the thing they protect is outside
   it. `test_auth_guard.WiringTests.test_the_live_audio_route_forwards_the_websocket_upgrade`
   reads `nginx_snippet.conf` and asserts the `Upgrade`/`Connection` directives,

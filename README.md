@@ -38,7 +38,8 @@ mem-mcp/
 ├── backup.py              # Savepoints: Qdrant snapshot + graph export, and restore
 ├── status_monitor.py      # Ollama status snapshot, change fingerprint, SSE subscribers
 ├── live_notes.py          # Stdlib-only: live-note prompts, budgets, pause tail, audio gate
-├── live_manager.py        # Transcript/segment CRUD, consumption markers, the note job runner
+├── live_transcript.py     # Dependency-light: transcript reconstruction prompt, parser, renderer, note adapter
+├── live_manager.py        # Transcript/segment CRUD, reconstruction/note jobs, consumption markers
 ├── google_auth.py         # OAuth 2.0 authorization-code client over stdlib urllib
 ├── migrate_vault_user.py  # CLI: hand one user's whole vault to another
 ├── reindex_chunks.py      # CLI: backfill chunking for existing long records
@@ -47,7 +48,7 @@ mem-mcp/
 ├── search_diagnostics.py  # CLI: trace one query through Neo4j, Qdrant and the merge, to a jsonl log
 ├── search_batch_test.py   # CLI: run a fixed query suite and print a pass/fail summary table
 ├── search_report.py       # CLI: render that jsonl log as a markdown report
-├── test_*.py              # 30 dependency-light regression suites (see Testing)
+├── test_*.py              # 31 dependency-light regression suites (see Testing)
 ├── skills/                # Markdown skill workflows, loaded at request time
 ├── templates/             # Landing page and dashboard
 ├── requirements.txt
@@ -62,7 +63,7 @@ mem-mcp/
 - **Advanced Metadata** — Facts support rich JSON metadata (tags, source, confidence, etc.).
 - **Knowledge Patterns** — Automatically identifies recurring themes and associations via graph analysis.
 - **Diary** — Narrative entries with Markdown support, LLM-powered keyword extraction, and vector similarity search.
-- **Live Notes** — Point a microphone at a meeting and get one growing, enriched note out of it. Audio is transcribed through `asr-mcp`; every **Pause & summarise** folds the new speech into the same `Fact` in category `Notes`, so the note is an ordinary fact — searchable, visible in Memories and Graph, and in every savepoint. The raw transcript is kept in Neo4j as evidence and is deliberately *never* embedded, because a search for a phrase should return the note rather than the transcript. Notes are about the meeting's topic: small talk and side conversations are dropped, and the facts a note cites are replaced on each pass so early over-linking can be corrected. By default a hard audio gate keeps every LLM and embedding call off the GPU while a recording socket is open; the startup option `MEM_LIVE_BACKGROUND_SUMMARIZE=1` lets summarisation run asynchronously in the background while recording continues (and keeps the live/ASR models resident), folding stored segments into the note continuously (debounced) and pushing each committed note snapshot to the open panel over SSE (`live_note_updated`), reusing Ollama's prompt cache through bounded continuation history. A pause sends real silence then a flush frame — in that order, because a bare close loses the last utterance. A level meter beside the recording state shows whether audio is actually flowing, computed from the same block that was sent: a recorder that is open but silent is otherwise indistinguishable from a quiet room.
+- **Live Notes** — Point a microphone at a meeting and get a reconstructed continuous transcript plus one growing, enriched note out of it. Audio is transcribed through `asr-mcp`; raw ASR batch segments are kept in Neo4j as editable evidence (never embedded, never rewritten by reconstruction), while background reconstruction turns them into faithful speaker-paragraph speech streamed to the open panel over SSE (`live_transcript_updated` / `live_transcript_job`). Every transition to **Pause** (including Stop) triggers a server-side reconstruct-then-incremental-note pass in the background, folding the new speech into the same `Fact` in category `Notes`, so the note is an ordinary fact — searchable, visible in Memories and Graph, and in every savepoint — and no note update runs while recording (Update now/Rebuild are disabled and refused). Notes are about the meeting's topic: small talk and side conversations are dropped, and the facts a note cites are replaced on each pass so early over-linking can be corrected. By default a hard audio gate keeps every LLM and embedding call off the GPU while a recording socket is open; the startup option `MEM_LIVE_BACKGROUND_SUMMARIZE=1` permits continuous transcript reconstruction while recording continues (debounced, coalesced, and keeping both live and ASR models resident), while the note still updates only on pause. Each committed note snapshot is pushed over SSE (`live_note_updated`), reusing Ollama's prompt cache through bounded continuation history. A pause sends real silence then a flush frame — in that order, because a bare close loses the last utterance. A level meter beside the recording state shows whether audio is actually flowing, computed from the same block that was sent: a recorder that is open but silent is otherwise indistinguishable from a quiet room.
 - **Smart Search** — LLM query rewriting (see `MEM_EXTRACT_MODEL`) decomposes natural language into keyword phrases; multi-query expansion merges results from multiple vector searches.
 - **Memory Deduplication** — Scope-aware multi-signal similarity clustering (vector, name, alias, email) with weighted fuzzy evidence, core-member filtering, and a guided merge workflow.
 - **Model Benchmark** — `model_bench.py` runs every installed chat model against every app role's *real* prompt shape — lifted out of the source with `ast`, so a moved prompt fails loudly instead of silently measuring a stale copy — and reports what a human needs to compare them. It scores only what is objective (JSON validity, name recall, retention, filter echo, degenerate decode) and prints the raw answers for the judgement a regex cannot make. Each model is sent the sampling its own model card specifies, because a harness that pins temperature 0 measures itself rather than a model tuned for 0.7. This is the repeatable version of the hand-measured comparisons behind the four-roles-across-two-models split.
@@ -374,7 +375,7 @@ Keep `MEM_EMBEDDER_MODEL` on `nomic-embed-text` regardless of card size.
 ## Testing
 
 Run the focused dependency-light regression suite. Any `python` or `python3` on
-`PATH` runs all thirty of them, and none of them needs Neo4j, Qdrant or
+`PATH` runs all thirty-one of them, and none of them needs Neo4j, Qdrant or
 Ollama:
 
 ```bash
@@ -385,7 +386,7 @@ MEM_SESSION_DIR=/tmp/mem-vault-test-sessions python3 -m unittest -v \
   test_graph_scope test_mobile_layout test_llm_reliability test_env_wiring \
   test_status_monitor test_sessions test_auth_guard test_google_auth \
   test_registration test_vault_migration test_sharing test_share_endpoints \
-  test_sharing_readpaths test_live_notes test_skill_catalogue \
+  test_sharing_readpaths test_live_notes test_live_transcript test_skill_catalogue \
   test_action_items test_briefing test_roster test_model_bench test_decision_log \
   test_timeline test_deliverables test_asr_corrections test_docs_trees
 ```
@@ -402,7 +403,7 @@ extraction windowing, graph scope and capping, the mobile stylesheet, LLM chat
 timeouts and log content, that every documented variable actually reaches the
 container, the session and PSK stores, which credential each gate accepts, the
 OAuth redirect flow, the registration routes, the vault-move planner, the
-sharing policy and its read paths, the live-notes gate and pause tail, skill
+sharing policy and its read paths, the live-notes gate, pause tail and transcript reconstruction, skill
 discovery and registration, the commitments register and its reconciliation,
 the brief's rendering and its degrade-don't-raise contract, and the stakeholder
 roster's query shape.
