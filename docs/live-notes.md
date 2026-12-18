@@ -522,15 +522,22 @@ unrelated work, speech that adds nothing), and `Summarise; do not transcribe`.
 "Return the note unchanged" when a section adds nothing stays, and is what makes
 the silence legitimate rather than a model that gave up.
 
+**The note records spoken thoughts, not only action items.** The prompt defines
+a live note as the thoughts, concepts, topics and ideas spoken out loud — a
+structured map of what was discussed and the ideas derived, not a transcript
+and not only a task list. For a podcast/talk it summarises the topics discussed
+and the ideas, claims, examples, arguments and conclusions the speakers derive;
+action items are derived only when the recording contains them. Scoped
+client/project sessions keep the focus rules above.
+
 **No client/project scope is its own mode.** A recording without a client and
 project (podcast, talk, interview, personal note) gets an explicit
 `Scope: general recording (no client or project identified)` header line and
 the prompt tells the model not to filter by client/project or discard
 substantive discussion as unrelated work: cover every distinct topic, claim,
-example and conclusion from start to finish, including claims/explanations/
+example and conclusion from start to finish, include claims/explanations/
 examples (not only action items), avoid repeating garbled ASR words as note
 bullets, avoid guessing meanings, and never repeat the title or a heading.
-Scoped client/project sessions keep the focus rules above.
 
 The link half had two causes, and the code one mattered as much as the prose:
 

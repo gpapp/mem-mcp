@@ -313,9 +313,21 @@ class PromptTests(unittest.TestCase):
         self.assertIn("only restates another", prompt)
         self.assertIn("hedged commentary", prompt)
 
+    def test_note_prompt_records_thoughts_topics_ideas_and_optional_actions(self):
+        prompt = ln.LIVE_SYSTEM_PROMPT
+        self.assertIn("thoughts, concepts, topics and ideas spoken out loud",
+                      prompt)
+        self.assertIn("topics discussed", prompt)
+        self.assertIn("ideas, claims, examples, arguments and conclusions",
+                      prompt)
+        self.assertIn("action items may be derived", prompt)
+        self.assertIn("not only a task list", prompt)
+        self.assertIn("do not drop ideas merely because they are not decisions",
+                      prompt)
+
     def test_general_recording_prompt_requires_full_coverage_and_no_duplicate_headings(self):
         prompt = ln.LIVE_SYSTEM_PROMPT
-        self.assertIn("when a client or project is identified", prompt)
+        self.assertIn("For a scoped client/project session", prompt)
         self.assertIn("podcast, talk, interview or personal note", prompt)
         self.assertIn("cover every distinct topic, claim, example and conclusion", prompt)
         self.assertIn("Do not repeat the note title as a heading", prompt)
