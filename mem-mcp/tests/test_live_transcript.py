@@ -13,6 +13,52 @@ import unittest
 
 import live_notes as ln
 import live_transcript as lt
+from test_live_notes import (
+    _FakeDriver,
+    _FakeResult,
+    _lift_manager_function,
+)
+
+
+def _lift_manager_functions(names, **extra_globals):
+    """Exec several top-level functions out of `live_manager.py` together.
+
+    `live_manager` cannot be imported here (no web/DB dependencies), so the
+    shipping bodies are lifted with `ast` into one namespace and **called**.
+    Lifting them together lets helpers such as block JSON parsing resolve.
+    """
+    import ast
+    from pathlib import Path
+
+    path = (Path(__file__).resolve().parent.parent
+            / "src/mem_mcp/api/live_manager.py")
+    source = path.read_text(encoding="utf-8")
+    tree = ast.parse(source)
+    wanted_names = set(names)
+    wanted = [node for node in tree.body
+              if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+              and node.name in wanted_names]
+    missing = wanted_names - {node.name for node in wanted}
+    if missing:
+        raise AssertionError(
+            f"live_manager.py has no top-level {sorted(missing)}")
+    module = ast.Module(body=wanted, type_ignores=[])
+    ast.fix_missing_locations(module)
+    namespace = {"__builtins__": __builtins__}
+    namespace.update(extra_globals)
+    exec(compile(module, str(path), "exec"), namespace)
+    return namespace
+
+
+def transcript_snapshot(blocks, revision=0, throughSeq=0, text="",
+                        updatedAt="2026-12-18T10:00:00+00:00"):
+    return {
+        "text": text,
+        "revision": revision,
+        "throughSeq": throughSeq,
+        "blocks": blocks,
+        "updatedAt": updatedAt,
+    }
 
 
 def raw(seg_id, start, text, speaker="Ana", end=None,
@@ -320,6 +366,562 @@ class BlocksToNoteSegmentsTests(unittest.TestCase):
                          msg="each reconstructed block closes its note window")
         self.assertIn("\n\n", ln.format_segments(segments),
                       msg="each reconstructed block is a paragraph boundary")
+
+
+class TranscriptStorageTests(unittest.TestCase):
+    """Persistence helpers for reconstructed transcript blocks.
+
+    These run the real `live_manager.py` bodies against a fake Neo4j driver:
+    the behaviours that matter are what the Cypher is scoped/wired to write
+    and what the read paths parse back out of stored JSON.
+    """
+
+    def _get_transcript(self, driver):
+        namespace = _lift_manager_functions(
+            ("db_get_transcript", "_transcript_dict",
+             "_parse_transcript_blocks", "_stamp"),
+            _require_driver=lambda: driver,
+            json=json,
+            Optional=object,
+        )
+        return namespace["db_get_transcript"]
+
+    def test_get_transcript_absent_fields_default_to_empty_values(self):
+        driver = _FakeDriver(lambda query, params: _FakeResult(single={
+            "text": None, "revision": None, "throughSeq": None,
+            "blocks": None,
+            "updatedAt": "2026-12-18T10:00:00+00:00",
+        }))
+        result = self._get_transcript(driver)("tr-1", "alice")
+        self.assertEqual(result, {
+            "text": "", "revision": 0, "throughSeq": 0, "blocks": [],
+            "updatedAt": "2026-12-18T10:00:00+00:00",
+        })
+        query, params = driver.sessions[0].queries[0]
+        for alias in ("t.reconstructedText AS text",
+                      "t.reconstructedRevision AS revision",
+                      "t.reconstructedThroughSeq AS throughSeq",
+                      "t.reconstructedBlocks AS blocks"):
+            self.assertIn(alias, query)
+        self.assertEqual(params, {"id": "tr-1", "userId": "alice"})
+
+    def test_get_transcript_returns_none_when_transcription_missing(self):
+        driver = _FakeDriver(lambda query, params: _FakeResult(single=None))
+        self.assertIsNone(self._get_transcript(driver)("tr-missing", "alice"))
+
+    def test_get_transcript_parses_blocks_and_degrades_malformed_json(self):
+        blocks = [block("b1", 1, 0, "Hello.")]
+        base = {"text": "[00:00] Ana: Hello.", "revision": 4,
+                "throughSeq": 9, "updatedAt": "stamp"}
+        good = _FakeDriver(lambda query, params: _FakeResult(single={
+            **base, "blocks": json.dumps(blocks)}))
+        result = self._get_transcript(good)("tr-1", "alice")
+        self.assertEqual(result["blocks"], blocks)
+        self.assertEqual(result["revision"], 4)
+        self.assertEqual(result["throughSeq"], 9)
+        self.assertEqual(result["text"], "[00:00] Ana: Hello.")
+        self.assertEqual(result["updatedAt"], "stamp")
+
+        for raw in ("{not json", '{"blocks": []}', "null", "", None):
+            with self.subTest(blocks=raw):
+                driver = _FakeDriver(
+                    lambda query, params, raw=raw: _FakeResult(
+                        single={**base, "blocks": raw}))
+                self.assertEqual(
+                    self._get_transcript(driver)("tr-1", "alice")["blocks"],
+                    [])
+
+    def test_list_transcript_blocks_filters_only_unnoted_blocks(self):
+        blocks = [
+            {**block("b1", 1, 0, "Noted."),
+             "modifiedRevision": 2, "notedRevision": 2},
+            {**block("b2", 2, 5, "New."),
+             "modifiedRevision": 3, "notedRevision": 0},
+            {**block("b3", 3, 10, "Revised."),
+             "modifiedRevision": 4, "notedRevision": 2},
+        ]
+        fn = _lift_manager_function(
+            "db_list_transcript_blocks",
+            db_get_transcript=lambda tid, uid: transcript_snapshot(
+                blocks, revision=4, throughSeq=3),
+        )
+        self.assertEqual(fn("tr-1", "alice"), blocks)
+        self.assertEqual(
+            fn("tr-1", "alice", only_unnoted=True),
+            [blocks[1], blocks[2]],
+        )
+        missing = _lift_manager_function(
+            "db_list_transcript_blocks",
+            db_get_transcript=lambda tid, uid: None,
+        )
+        self.assertEqual(missing("tr-1", "alice"), [])
+
+    def test_list_reconstructable_segments_selects_null_or_zero_revision(self):
+        seg1 = {"id": "s1", "transcriptionId": "tr-1", "seq": 1,
+                "startSec": 0.0, "endSec": 2.0, "speaker": "Ana",
+                "text": "One"}
+        seg2 = {"id": "s2", "transcriptionId": "tr-1", "seq": 2,
+                "startSec": 2.0, "endSec": 4.0, "speaker": "Bo",
+                "text": "Two", "reconstructedRevision": 0}
+        driver = _FakeDriver(lambda query, params: _FakeResult(rows=[
+            {"seg": seg1}, {"seg": seg2}]))
+        namespace = _lift_manager_functions(
+            ("db_list_reconstructable_segments", "_segment_dict", "_stamp"),
+            _require_driver=lambda: driver,
+            Optional=object,
+        )
+        result = namespace["db_list_reconstructable_segments"](
+            "tr-1", "alice")
+        self.assertEqual([item["id"] for item in result], ["s1", "s2"])
+        self.assertEqual([item["reconstructedRevision"] for item in result],
+                         [0, 0])
+        self.assertEqual(result[0]["text"], "One")
+        self.assertEqual(result[0]["seq"], 1)
+        query, params = driver.sessions[0].queries[0]
+        self.assertIn("seg.reconstructedRevision IS NULL", query)
+        self.assertIn("seg.reconstructedRevision = 0", query)
+        self.assertIn("ORDER BY seg.seq ASC", query)
+        self.assertEqual(params, {"id": "tr-1", "userId": "alice"})
+
+    def _commit_fn(self, driver):
+        namespace = _lift_manager_functions(
+            ("db_commit_transcript_revision", "_transcript_dict",
+             "_parse_transcript_blocks", "_stamp"),
+            _require_driver=lambda: driver,
+            render_reconstructed_text=lt.render_reconstructed_text,
+            json=json,
+            Optional=object,
+        )
+        return namespace["db_commit_transcript_revision"]
+
+    def test_commit_transcript_revision_increments_and_marks_segments(self):
+        blocks = [
+            block("b1", 1, 0, "First.", speaker="Ana", source_ids=["s1"]),
+            block("b2", 2, 5, "Second.", speaker="Bo", source_ids=["s2"]),
+        ]
+
+        def handler(query, params):
+            if "SET seg.reconstructedRevision = $revision" in query:
+                return _FakeResult(
+                    single={"marked": len(params["segmentIds"])})
+            if "reconstructedRevision = newRevision" in query:
+                return _FakeResult(single={
+                    "text": params["text"],
+                    "revision": params["baseRevision"] + 1,
+                    "throughSeq": max(7, params["throughSeq"]),
+                    "blocks": params["blocks"],
+                    "updatedAt": "stamped",
+                })
+            raise AssertionError(query)
+
+        driver = _FakeDriver(handler)
+        result = self._commit_fn(driver)(
+            "tr-1", "alice", blocks, ["s1", "s2"],
+            through_seq=5, base_revision=2)
+        expected_text = lt.render_reconstructed_text(blocks)
+        self.assertEqual(result, {
+            "text": expected_text,
+            "revision": 3,
+            "throughSeq": 7,
+            "blocks": blocks,
+            "updatedAt": "stamped",
+        })
+        queries = driver.sessions[0].queries
+        update_query, update_params = queries[0]
+        self.assertIn(
+            "WHERE coalesce(t.reconstructedRevision, 0) = $baseRevision",
+            update_query)
+        self.assertIn("+ 1 AS newRevision", update_query)
+        self.assertIn("WHEN $throughSeq > existingThroughSeq", update_query)
+        self.assertIn("t.reconstructedBlocks = $blocks", update_query)
+        self.assertIn("t.reconstructedText = $text", update_query)
+        self.assertEqual(update_params["baseRevision"], 2)
+        self.assertEqual(update_params["throughSeq"], 5)
+        self.assertEqual(update_params["text"], expected_text)
+        self.assertEqual(json.loads(update_params["blocks"]), blocks)
+
+        mark_query, mark_params = queries[1]
+        self.assertIn("SET seg.reconstructedRevision = $revision", mark_query)
+        self.assertIn("seg.id IN $segmentIds", mark_query)
+        self.assertEqual(mark_params, {
+            "id": "tr-1", "userId": "alice",
+            "segmentIds": ["s1", "s2"], "revision": 3,
+        })
+        self.assertNotIn("seg.text", update_query + mark_query)
+        self.assertNotIn("seg.speaker", update_query + mark_query)
+
+    def test_commit_transcript_revision_rejects_stale_base_revision(self):
+        def handler(query, params):
+            if "SET seg.reconstructedRevision = $revision" in query:
+                raise AssertionError("markers must not be written on mismatch")
+            return _FakeResult(single=None)
+
+        driver = _FakeDriver(handler)
+        result = self._commit_fn(driver)(
+            "tr-1", "alice", [block("b1", 1, 0, "New.")], ["s1"],
+            through_seq=1, base_revision=1)
+        self.assertIsNone(result)
+        self.assertEqual(len(driver.queries), 1)
+        self.assertIn("coalesce(t.reconstructedRevision, 0) = $baseRevision",
+                      driver.queries[0])
+
+    def test_commit_without_included_segments_skips_marker_query(self):
+        driver = _FakeDriver(lambda query, params: _FakeResult(single={
+            "text": "", "revision": 5, "throughSeq": 2,
+            "blocks": "[]", "updatedAt": "t",
+        }))
+        result = self._commit_fn(driver)(
+            "tr-1", "alice", [], [], through_seq=0, base_revision=4)
+        self.assertEqual(result["revision"], 5)
+        self.assertEqual(len(driver.queries), 1)
+
+    def _mark_fn(self, driver):
+        namespace = _lift_manager_functions(
+            ("db_mark_transcript_blocks_noted", "_parse_transcript_blocks"),
+            _require_driver=lambda: driver,
+            json=json,
+            Optional=object,
+        )
+        return namespace["db_mark_transcript_blocks_noted"]
+
+    def test_mark_transcript_blocks_noted_updates_only_matching_revisions(self):
+        stored = [
+            {**block("b1", 1, 0, "A"),
+             "modifiedRevision": 2, "notedRevision": 0},
+            {**block("b2", 2, 5, "B"),
+             "modifiedRevision": 2, "notedRevision": 1},
+            {**block("b3", 3, 10, "C"),
+             "modifiedRevision": 2, "notedRevision": 2},
+            {**block("b4", 4, 15, "D"),
+             "modifiedRevision": 3, "notedRevision": 0},
+            {**block("b5", 5, 20, "E"),
+             "modifiedRevision": 3, "notedRevision": 1},
+        ]
+        writes = []
+
+        def handler(query, params):
+            if "RETURN t.reconstructedBlocks AS blocks" in query:
+                return _FakeResult(single={"blocks": json.dumps(stored)})
+            if "SET t.reconstructedBlocks = $blocks" in query:
+                writes.append(params)
+                return _FakeResult()
+            raise AssertionError(query)
+
+        driver = _FakeDriver(handler)
+        changed = self._mark_fn(driver)(
+            "tr-1", "alice",
+            {"b1": 2, "b2": 2, "b3": 2, "b4": 2, "b5": 2, "missing": 2})
+        self.assertEqual(changed, 2)
+        self.assertEqual(len(writes), 1)
+        self.assertEqual(writes[0]["id"], "tr-1")
+        self.assertEqual(writes[0]["userId"], "alice")
+        saved = json.loads(writes[0]["blocks"])
+        by_id = {item["id"]: item for item in saved}
+        self.assertEqual(by_id["b1"]["notedRevision"], 2)
+        self.assertEqual(by_id["b2"]["notedRevision"], 2)
+        self.assertEqual(by_id["b3"]["notedRevision"], 2)
+        self.assertEqual(by_id["b4"]["notedRevision"], 0)
+        self.assertEqual(by_id["b5"]["notedRevision"], 1)
+        write_query = driver.sessions[0].queries[-1][0]
+        self.assertIn("SET t.reconstructedBlocks = $blocks", write_query)
+        self.assertNotIn("t.reconstructedText =", write_query)
+        self.assertNotIn("t.reconstructedRevision =", write_query)
+
+    def test_mark_transcript_blocks_noted_is_an_idempotent_noop(self):
+        stored = [
+            {**block("b1", 1, 0, "A"),
+             "modifiedRevision": 2, "notedRevision": 2},
+            {**block("b2", 2, 5, "B"),
+             "modifiedRevision": 3, "notedRevision": 0},
+            {**block("b3", 3, 10, "C"),
+             "modifiedRevision": 2, "notedRevision": 3},
+        ]
+        writes = []
+
+        def handler(query, params):
+            if "RETURN t.reconstructedBlocks AS blocks" in query:
+                return _FakeResult(single={"blocks": json.dumps(stored)})
+            if "SET t.reconstructedBlocks = $blocks" in query:
+                writes.append(params)
+                return _FakeResult()
+            raise AssertionError(query)
+
+        driver = _FakeDriver(handler)
+        changed = self._mark_fn(driver)(
+            "tr-1", "alice", {"b1": 2, "b2": 2, "b3": 2})
+        self.assertEqual(changed, 0)
+        self.assertEqual(writes, [])
+        self.assertEqual(len(driver.queries), 1)
+
+        missing_driver = _FakeDriver(
+            lambda query, params: _FakeResult(single=None))
+        self.assertEqual(
+            self._mark_fn(missing_driver)("tr-x", "alice", {"b1": 2}), 0)
+        self.assertEqual(len(missing_driver.queries), 1)
+
+    def test_release_note_segments_clears_block_noted_markers_for_linked(self):
+        blocks = [
+            {**block("b1", 1, 0, "First."),
+             "modifiedRevision": 3, "notedRevision": 3},
+            {**block("b2", 2, 5, "Second."),
+             "modifiedRevision": 4, "notedRevision": 0},
+        ]
+        linked_rows = [{"id": "tr-1", "blocks": json.dumps(blocks)}]
+        histories = []
+
+        def handler(query, params):
+            if "REMOVE seg.consumedBy, seg.consumedAt" in query:
+                return _FakeResult(single={"released": 2})
+            if "REMOVE t.noteId" in query:
+                return _FakeResult(rows=linked_rows)
+            if "SET t.reconstructedBlocks = $blocks" in query:
+                return _FakeResult()
+            raise AssertionError(query)
+
+        driver = _FakeDriver(handler)
+        namespace = _lift_manager_functions(
+            ("release_note_segments", "_parse_transcript_blocks"),
+            _require_driver=lambda: driver,
+            json=json,
+            clear_note_history=lambda tid: histories.append(tid),
+        )
+        released = namespace["release_note_segments"]("note-1", "alice")
+        self.assertEqual(released, 2)
+        self.assertEqual(histories, ["tr-1"])
+
+        queries = driver.sessions[0].queries
+        linked_index = next(
+            index for index, (query, _) in enumerate(queries)
+            if "REMOVE t.noteId" in query)
+        update_index = next(
+            index for index, (query, _) in enumerate(queries)
+            if "SET t.reconstructedBlocks = $blocks" in query)
+        self.assertLess(linked_index, update_index,
+                        msg="blocks must be cleared after collecting links")
+        linked_query = queries[linked_index][0]
+        self.assertIn("RETURN t.id AS id", linked_query)
+        self.assertIn("t.reconstructedBlocks AS blocks", linked_query)
+        update_params = queries[update_index][1]
+        self.assertEqual(update_params["id"], "tr-1")
+        self.assertEqual(update_params["userId"], "alice")
+        saved = json.loads(update_params["blocks"])
+        self.assertEqual([item["notedRevision"] for item in saved], [0, 0])
+        joined = "\n".join(query for query, _ in queries)
+        self.assertNotIn(":Fact", joined)
+
+    def test_release_note_segments_tolerates_malformed_block_json(self):
+        histories = []
+        linked_rows = [{"id": "tr-1", "blocks": "{not json"}]
+
+        def handler(query, params):
+            if "REMOVE seg.consumedBy, seg.consumedAt" in query:
+                return _FakeResult(single={"released": 1})
+            if "REMOVE t.noteId" in query:
+                return _FakeResult(rows=linked_rows)
+            if "SET t.reconstructedBlocks = $blocks" in query:
+                raise AssertionError("malformed blocks should not be rewritten")
+            raise AssertionError(query)
+
+        driver = _FakeDriver(handler)
+        namespace = _lift_manager_functions(
+            ("release_note_segments", "_parse_transcript_blocks"),
+            _require_driver=lambda: driver,
+            json=json,
+            clear_note_history=lambda tid: histories.append(tid),
+        )
+        self.assertEqual(
+            namespace["release_note_segments"]("note-1", "alice"), 1)
+        self.assertEqual(histories, ["tr-1"])
+
+
+class TranscriptInvalidationTests(unittest.TestCase):
+    """Raw segment edits/deletes reopen the blocks that referenced them."""
+
+    def _driver(self, existing, order=("s1", "s2", "s3"), events=None):
+        def handler(query, params):
+            if "SET seg.reconstructedRevision = 0" in query:
+                if events is not None:
+                    events.append(("reset", list(params["segmentIds"])))
+                wanted = set(params["segmentIds"])
+                rows = [{"id": sid} for sid in order
+                        if sid in wanted and sid in existing]
+                return _FakeResult(rows=rows)
+            if "SET t.reconstructedBlocks = $blocks" in query:
+                if events is not None:
+                    events.append(("writeBlocks", params["blocks"]))
+                return _FakeResult()
+            raise AssertionError(query)
+
+        return _FakeDriver(handler)
+
+    def _invalidate(self, driver, transcript, commit=None, events=None):
+        calls = []
+
+        def fake_commit(transcription_id, user_id, blocks,
+                        included_segment_ids, through_seq, base_revision):
+            call = {
+                "transcription_id": transcription_id,
+                "user_id": user_id,
+                "blocks": blocks,
+                "included_segment_ids": included_segment_ids,
+                "through_seq": through_seq,
+                "base_revision": base_revision,
+            }
+            calls.append(call)
+            if events is not None:
+                events.append(("commit", call))
+            return commit
+
+        namespace = _lift_manager_functions(
+            ("db_invalidate_transcript_segments",),
+            _require_driver=lambda: driver,
+            db_get_transcript=lambda tid, uid: transcript,
+            db_commit_transcript_revision=fake_commit,
+            json=json,
+            Optional=object,
+        )
+        return namespace["db_invalidate_transcript_segments"], calls
+
+    def test_edit_invalidation_resets_all_sources_and_strips_edited_id(self):
+        blocks = [
+            {**block("b1", 1, 0, "One two.", source_ids=["s1", "s2"]),
+             "modifiedRevision": 4, "notedRevision": 4},
+            {**block("b2", 2, 10, "Other.", source_ids=["s3"]),
+             "modifiedRevision": 4, "notedRevision": 4},
+        ]
+        transcript = transcript_snapshot(
+            blocks, revision=4, throughSeq=2)
+        events = []
+        driver = self._driver({"s1", "s2", "s3"}, events=events)
+        invalidate, calls = self._invalidate(
+            driver, transcript, events=events)
+
+        result = invalidate("tr-1", "alice", ["s1"])
+        self.assertEqual(result["dirtySegmentIds"], ["s1", "s2"])
+        self.assertEqual(result["removedBlockIds"], [])
+        self.assertEqual(calls, [])
+        self.assertEqual(result["transcript"]["revision"], 4)
+        self.assertEqual(
+            result["transcript"]["blocks"][0]["sourceSegmentIds"], ["s2"])
+
+        reset_query, reset_params = driver.sessions[0].queries[0]
+        self.assertIn("SET seg.reconstructedRevision = 0", reset_query)
+        self.assertIn("WHERE seg.id IN $segmentIds", reset_query)
+        self.assertNotIn("seg.text", reset_query)
+        self.assertNotIn("seg.speaker", reset_query)
+        self.assertEqual(reset_params["segmentIds"], ["s1", "s2"])
+        self.assertEqual(reset_params["id"], "tr-1")
+        self.assertEqual(reset_params["userId"], "alice")
+
+        write_query, write_params = driver.sessions[0].queries[1]
+        self.assertIn("SET t.reconstructedBlocks = $blocks", write_query)
+        self.assertNotIn("t.reconstructedText =", write_query)
+        self.assertNotIn("t.reconstructedRevision =", write_query)
+        saved = json.loads(write_params["blocks"])
+        self.assertEqual(saved[0]["sourceSegmentIds"], ["s2"])
+        self.assertEqual(saved[1]["sourceSegmentIds"], ["s3"])
+
+    def test_deleting_all_sources_of_a_block_drops_it_and_commits(self):
+        blocks = [
+            {**block("b1", 1, 0, "Gone.", source_ids=["s1"]),
+             "modifiedRevision": 2, "notedRevision": 2},
+            {**block("b2", 2, 10, "Stay.", source_ids=["s2"]),
+             "modifiedRevision": 2, "notedRevision": 2},
+        ]
+        transcript = transcript_snapshot(
+            blocks, revision=2, throughSeq=1)
+        committed = transcript_snapshot(
+            [blocks[1]], revision=3, throughSeq=1,
+            text="[00:10] Ana: Stay.")
+        events = []
+        driver = self._driver({"s2"}, events=events)
+        invalidate, calls = self._invalidate(
+            driver, transcript, commit=committed, events=events)
+
+        result = invalidate("tr-1", "alice", ["s1"])
+        self.assertEqual(result["removedBlockIds"], ["b1"])
+        self.assertEqual(result["dirtySegmentIds"], [])
+        self.assertEqual(result["transcript"], committed)
+        self.assertEqual(len(calls), 1)
+        call = calls[0]
+        self.assertEqual(call["transcription_id"], "tr-1")
+        self.assertEqual(call["user_id"], "alice")
+        self.assertEqual([item["id"] for item in call["blocks"]], ["b2"])
+        self.assertEqual(call["included_segment_ids"], [])
+        self.assertEqual(call["through_seq"], 1)
+        self.assertEqual(call["base_revision"], 2)
+        self.assertEqual([event[0] for event in events],
+                         ["reset", "commit"],
+                         msg="deleted speech must be committed after reset")
+
+    def test_deleting_one_of_two_sources_returns_remaining_source_dirty(self):
+        blocks = [
+            {**block("b1", 1, 0, "Gone and kept.",
+                     source_ids=["s1", "s2"]),
+             "modifiedRevision": 2, "notedRevision": 2},
+        ]
+        transcript = transcript_snapshot(
+            blocks, revision=2, throughSeq=2)
+        events = []
+        driver = self._driver({"s2"}, events=events)
+        invalidate, calls = self._invalidate(
+            driver, transcript, events=events)
+
+        result = invalidate("tr-1", "alice", ["s1"])
+        self.assertEqual(result["dirtySegmentIds"], ["s2"])
+        self.assertEqual(result["removedBlockIds"], [])
+        self.assertEqual(calls, [])
+        self.assertEqual(
+            result["transcript"]["blocks"][0]["sourceSegmentIds"], ["s2"])
+        saved = json.loads(driver.sessions[0].queries[1][1]["blocks"])
+        self.assertEqual(saved[0]["sourceSegmentIds"], ["s2"])
+        self.assertEqual([event[0] for event in events],
+                         ["reset", "writeBlocks"])
+
+    def test_editing_a_sole_source_drops_block_but_keeps_source_dirty(self):
+        blocks = [
+            {**block("b1", 1, 0, "Edited.", source_ids=["s1"]),
+             "modifiedRevision": 2, "notedRevision": 2},
+        ]
+        transcript = transcript_snapshot(
+            blocks, revision=2, throughSeq=1)
+        committed = transcript_snapshot([], revision=3, throughSeq=1)
+        driver = self._driver({"s1"})
+        invalidate, calls = self._invalidate(
+            driver, transcript, commit=committed)
+
+        result = invalidate("tr-1", "alice", ["s1"])
+        self.assertEqual(result["dirtySegmentIds"], ["s1"])
+        self.assertEqual(result["removedBlockIds"], ["b1"])
+        self.assertEqual(result["transcript"], committed)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["blocks"], [])
+
+    def test_missing_transcript_or_unaffected_input_is_a_safe_noop(self):
+        driver = self._driver({"s1"})
+        invalidate, calls = self._invalidate(driver, None)
+        self.assertEqual(invalidate("tr-1", "alice", ["s1"]), {
+            "dirtySegmentIds": [], "removedBlockIds": [],
+            "transcript": None,
+        })
+        self.assertEqual(driver.queries, [])
+        self.assertEqual(calls, [])
+
+        blocks = [
+            {**block("b1", 1, 0, "Other.", source_ids=["s2"]),
+             "modifiedRevision": 1, "notedRevision": 1},
+        ]
+        transcript = transcript_snapshot(
+            blocks, revision=1, throughSeq=1)
+        driver = self._driver({"s1", "s2"})
+        invalidate, calls = self._invalidate(driver, transcript)
+        result = invalidate("tr-1", "alice", ["s1"])
+        self.assertEqual(result, {
+            "dirtySegmentIds": [], "removedBlockIds": [],
+            "transcript": transcript,
+        })
+        self.assertEqual(driver.queries, [])
+        self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":

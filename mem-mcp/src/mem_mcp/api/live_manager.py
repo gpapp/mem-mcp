@@ -76,6 +76,7 @@ from live_notes import (
     replace_note_block,
     segment_windows,
 )
+from live_transcript import render_reconstructed_text
 
 NOTE_CATEGORY = "Notes"
 
@@ -1103,6 +1104,323 @@ def db_mark_segments_consumed(transcription_id: str, segment_ids: list,
 
 
 # ---------------------------------------------------------------------------
+# Reconstructed transcript
+# ---------------------------------------------------------------------------
+
+def _parse_transcript_blocks(raw) -> list:
+    """Parse stored reconstructed block JSON, degrading safely to []."""
+    if isinstance(raw, list):
+        value = raw
+    elif isinstance(raw, str) and raw.strip():
+        try:
+            value = json.loads(raw)
+        except (TypeError, ValueError):
+            return []
+    else:
+        return []
+    if not isinstance(value, list):
+        return []
+    return [item for item in value if isinstance(item, dict)]
+
+
+def _transcript_dict(row) -> dict:
+    return {
+        "text": row.get("text") or "",
+        "revision": int(row.get("revision") or 0),
+        "throughSeq": int(row.get("throughSeq") or 0),
+        "blocks": _parse_transcript_blocks(row.get("blocks")),
+        "updatedAt": _stamp(row.get("updatedAt")),
+    }
+
+
+def db_get_transcript(transcription_id: str, user_id: str) -> Optional[dict]:
+    """The reconstructed transcript snapshot for one session.
+
+    Absent fields read as empty text, revision 0, throughSeq 0 and no blocks;
+    malformed block JSON degrades to [] rather than failing the read.
+    """
+    driver = _require_driver()
+    with driver.session() as s:
+        row = s.run(
+            """
+            MATCH (t:Transcription {id: $id, userId: $userId})
+            RETURN t.reconstructedText AS text,
+                   t.reconstructedRevision AS revision,
+                   t.reconstructedThroughSeq AS throughSeq,
+                   t.reconstructedBlocks AS blocks,
+                   t.updatedAt AS updatedAt
+            """,
+            id=transcription_id, userId=user_id,
+        ).single()
+    return _transcript_dict(row) if row else None
+
+
+def db_list_transcript_blocks(transcription_id: str, user_id: str,
+                              only_unnoted: bool = False) -> list:
+    """Blocks in transcript order, optionally only those not yet noted.
+
+    A block is pending note work when its ``notedRevision`` differs from its
+    ``modifiedRevision``, the authoritative selector for incremental notes.
+    """
+    transcript = db_get_transcript(transcription_id, user_id)
+    blocks = list((transcript or {}).get("blocks") or [])
+    if not only_unnoted:
+        return blocks
+    return [
+        block for block in blocks
+        if int(block.get("notedRevision") or 0)
+        != int(block.get("modifiedRevision") or 0)
+    ]
+
+
+def db_list_reconstructable_segments(
+        transcription_id: str, user_id: str) -> list:
+    """Raw segments still dirty for reconstruction, in speaking order.
+
+    ``reconstructedRevision`` absent or 0 is the dirty marker; a positive
+    marker stays valid even when the transcript revision has since advanced.
+    """
+    driver = _require_driver()
+    with driver.session() as s:
+        rows = s.run(
+            """
+            MATCH (t:Transcription {id: $id, userId: $userId})
+                  -[:HAS_SEGMENT]->(seg:TranscriptionSegment {userId: $userId})
+            WHERE seg.reconstructedRevision IS NULL
+               OR seg.reconstructedRevision = 0
+            RETURN seg
+            ORDER BY seg.seq ASC
+            """,
+            id=transcription_id, userId=user_id,
+        ).data()
+    segments = []
+    for row in rows:
+        node = row["seg"]
+        item = _segment_dict(node)
+        item["reconstructedRevision"] = int(
+            node.get("reconstructedRevision") or 0)
+        segments.append(item)
+    return segments
+
+
+def db_commit_transcript_revision(
+        transcription_id: str, user_id: str, blocks: list,
+        included_segment_ids: list, through_seq: int,
+        base_revision: int) -> Optional[dict]:
+    """Commit one reconstructed transcript window at a new revision.
+
+    The revision guard is evaluated in the write query: a stale
+    ``base_revision`` returns ``None`` and marks no segments. A successful
+    commit renders the text from blocks, advances ``reconstructedThroughSeq``
+    monotonically, and stamps included existing raw segments with the new
+    revision. Raw segment text/speaker are never touched.
+    """
+    block_list = list(blocks or [])
+    rendered = render_reconstructed_text(block_list)
+    encoded = json.dumps(block_list, ensure_ascii=False)
+    segment_ids = [str(sid) for sid in (included_segment_ids or []) if sid]
+    driver = _require_driver()
+    with driver.session() as s:
+        row = s.run(
+            """
+            MATCH (t:Transcription {id: $id, userId: $userId})
+            WHERE coalesce(t.reconstructedRevision, 0) = $baseRevision
+            WITH t,
+                 coalesce(t.reconstructedRevision, 0) + 1 AS newRevision,
+                 coalesce(t.reconstructedThroughSeq, 0) AS existingThroughSeq
+            SET t.reconstructedBlocks = $blocks,
+                t.reconstructedText = $text,
+                t.reconstructedRevision = newRevision,
+                t.reconstructedThroughSeq = CASE
+                    WHEN $throughSeq > existingThroughSeq THEN $throughSeq
+                    ELSE existingThroughSeq END,
+                t.updatedAt = datetime()
+            RETURN t.reconstructedText AS text,
+                   t.reconstructedRevision AS revision,
+                   t.reconstructedThroughSeq AS throughSeq,
+                   t.reconstructedBlocks AS blocks,
+                   t.updatedAt AS updatedAt
+            """,
+            id=transcription_id, userId=user_id,
+            blocks=encoded, text=rendered,
+            throughSeq=int(through_seq or 0),
+            baseRevision=int(base_revision or 0),
+        ).single()
+        if not row:
+            return None
+        updated = _transcript_dict(row)
+        if segment_ids:
+            s.run(
+                """
+                MATCH (t:Transcription {id: $id, userId: $userId})
+                      -[:HAS_SEGMENT]->(seg:TranscriptionSegment {
+                          userId: $userId
+                      })
+                WHERE seg.id IN $segmentIds
+                SET seg.reconstructedRevision = $revision
+                """,
+                id=transcription_id, userId=user_id,
+                segmentIds=segment_ids,
+                revision=updated["revision"],
+            )
+    return updated
+
+
+def db_mark_transcript_blocks_noted(
+        transcription_id: str, user_id: str,
+        block_revisions: dict) -> int:
+    """Settle the blocks a committed note window incorporated.
+
+    Only a block whose ``modifiedRevision`` still equals the revision the note
+    used is settled; a block modified since stays unnoted for the next pass.
+    Returns the number of blocks changed.
+    """
+    requested = {}
+    for block_id, revision in (block_revisions or {}).items():
+        try:
+            requested[str(block_id)] = int(revision or 0)
+        except (TypeError, ValueError):
+            continue
+    if not requested:
+        return 0
+    driver = _require_driver()
+    with driver.session() as s:
+        row = s.run(
+            """
+            MATCH (t:Transcription {id: $id, userId: $userId})
+            RETURN t.reconstructedBlocks AS blocks
+            """,
+            id=transcription_id, userId=user_id,
+        ).single()
+        if not row:
+            return 0
+        blocks = _parse_transcript_blocks(row.get("blocks"))
+        changed = 0
+        for block in blocks:
+            block_id = str(block.get("id") or "").strip()
+            if block_id not in requested:
+                continue
+            revision = requested[block_id]
+            try:
+                modified = int(block.get("modifiedRevision") or 0)
+                current = int(block.get("notedRevision") or 0)
+            except (TypeError, ValueError):
+                continue
+            if modified != revision or current >= revision:
+                continue
+            block["notedRevision"] = revision
+            changed += 1
+        if changed:
+            s.run(
+                """
+                MATCH (t:Transcription {id: $id, userId: $userId})
+                SET t.reconstructedBlocks = $blocks,
+                    t.updatedAt = datetime()
+                """,
+                id=transcription_id, userId=user_id,
+                blocks=json.dumps(blocks, ensure_ascii=False),
+            )
+    return changed
+
+
+def db_invalidate_transcript_segments(
+        transcription_id: str, user_id: str, segment_ids: list) -> dict:
+    """Reopen reconstructed blocks whose raw source segments changed.
+
+    Every still-existing raw segment that fed an affected block is reset to
+    ``reconstructedRevision = 0``. Input/deleted ids are stripped from affected
+    source lists and emptied blocks are dropped. Dropped blocks commit a new
+    revision immediately so deleted speech disappears from the rendered text;
+    otherwise the old block text stays until reconstruction replaces it.
+    """
+    transcript = db_get_transcript(transcription_id, user_id)
+    if transcript is None:
+        return {"dirtySegmentIds": [], "removedBlockIds": [],
+                "transcript": None}
+    input_ids = []
+    seen = set()
+    for sid in (segment_ids or []):
+        sid = str(sid or "").strip()
+        if sid and sid not in seen:
+            seen.add(sid)
+            input_ids.append(sid)
+    if not input_ids:
+        return {"dirtySegmentIds": [], "removedBlockIds": [],
+                "transcript": transcript}
+    input_set = set(input_ids)
+    original_blocks = list(transcript.get("blocks") or [])
+    new_blocks = []
+    removed_block_ids = []
+    reset_ids = []
+    reset_seen = set()
+    for block in original_blocks:
+        source_ids = [str(sid) for sid in (block.get("sourceSegmentIds") or [])
+                      if sid]
+        if not input_set.intersection(source_ids):
+            new_blocks.append(block)
+            continue
+        for sid in source_ids:
+            if sid not in reset_seen:
+                reset_seen.add(sid)
+                reset_ids.append(sid)
+        remaining = [sid for sid in source_ids if sid not in input_set]
+        if not remaining:
+            block_id = str(block.get("id") or "").strip()
+            if block_id:
+                removed_block_ids.append(block_id)
+            continue
+        updated_block = dict(block)
+        updated_block["sourceSegmentIds"] = remaining
+        new_blocks.append(updated_block)
+    if not reset_ids:
+        return {"dirtySegmentIds": [], "removedBlockIds": [],
+                "transcript": transcript}
+    driver = _require_driver()
+    with driver.session() as s:
+        rows = s.run(
+            """
+            MATCH (t:Transcription {id: $id, userId: $userId})
+                  -[:HAS_SEGMENT]->(seg:TranscriptionSegment {userId: $userId})
+            WHERE seg.id IN $segmentIds
+            SET seg.reconstructedRevision = 0
+            RETURN seg.id AS id
+            ORDER BY seg.seq ASC
+            """,
+            id=transcription_id, userId=user_id,
+            segmentIds=reset_ids,
+        ).data()
+        dirty_ids = [row["id"] for row in rows if row.get("id")]
+        if removed_block_ids:
+            committed = db_commit_transcript_revision(
+                transcription_id, user_id,
+                blocks=new_blocks,
+                included_segment_ids=[],
+                through_seq=int(transcript.get("throughSeq") or 0),
+                base_revision=int(transcript.get("revision") or 0),
+            )
+            if committed is not None:
+                transcript = committed
+        else:
+            s.run(
+                """
+                MATCH (t:Transcription {id: $id, userId: $userId})
+                SET t.reconstructedBlocks = $blocks,
+                    t.updatedAt = datetime()
+                """,
+                id=transcription_id, userId=user_id,
+                blocks=json.dumps(new_blocks, ensure_ascii=False),
+            )
+            updated = dict(transcript)
+            updated["blocks"] = new_blocks
+            transcript = updated
+    return {
+        "dirtySegmentIds": dirty_ids,
+        "removedBlockIds": removed_block_ids,
+        "transcript": transcript,
+    }
+
+
+# ---------------------------------------------------------------------------
 # Note ↔ transcription links
 # ---------------------------------------------------------------------------
 
@@ -1252,7 +1570,8 @@ def release_note_segments(note_id: str, user_id: str) -> int:
     Called from ``fact_manager.db_delete_memory``. With this missing, deleting
     a note from the Memories tab would leave every segment it used marked as
     consumed, and the next pause would summarise nothing — the vault would look
-    as if the transcript had been lost.
+    as if the transcript had been lost. Linked transcriptions also clear every
+    block's ``notedRevision`` so the next note job can rebuild from the blocks.
     """
     driver = _require_driver()
     with driver.session() as s:
@@ -1270,10 +1589,30 @@ def release_note_segments(note_id: str, user_id: str) -> int:
             MATCH (t:Transcription {noteId: $noteId, userId: $userId})
             REMOVE t.noteId
             SET t.updatedAt = datetime()
-            RETURN t.id AS id
+            RETURN t.id AS id, t.reconstructedBlocks AS blocks
             """,
             noteId=note_id, userId=user_id,
         ).data()
+        for linked_row in linked:
+            transcription_id = linked_row.get("id")
+            if not transcription_id:
+                continue
+            blocks = _parse_transcript_blocks(linked_row.get("blocks"))
+            changed = False
+            for block in blocks:
+                if block.get("notedRevision") != 0:
+                    block["notedRevision"] = 0
+                    changed = True
+            if changed:
+                s.run(
+                    """
+                    MATCH (t:Transcription {id: $id, userId: $userId})
+                    SET t.reconstructedBlocks = $blocks,
+                        t.updatedAt = datetime()
+                    """,
+                    id=transcription_id, userId=user_id,
+                    blocks=json.dumps(blocks, ensure_ascii=False),
+                )
     for linked_row in linked:
         if linked_row.get("id"):
             clear_note_history(linked_row["id"])
