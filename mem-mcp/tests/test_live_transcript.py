@@ -11,6 +11,7 @@ the parser refuses instead of committing as speech.
 import asyncio
 import copy
 import json
+from pathlib import Path
 import re
 import types
 import unittest
@@ -1217,6 +1218,7 @@ class _TranscriptJobHarness:
             "schedule_pause_pipeline",
             "schedule_note_pipeline",
             "_run_pause_pipeline",
+            "_dirty_reconstructable_segments",
         )
         values = {
             "asyncio": asyncio,
@@ -1920,6 +1922,59 @@ class TranscriptJobTests(unittest.TestCase):
         asyncio.run(scenario())
 
 
+class MemoryReexportTests(unittest.TestCase):
+    """The GUI reaches the pause pipeline through ``domain/memory.py``.
+
+    ``memory.py`` is the facade ``gui.py`` imports as ``mem``. A symbol used
+    as ``mem.schedule_pause_pipeline(...)`` that the facade forgets to import
+    raises AttributeError only at the pause/stop socket teardown, where the
+    warning is easy to miss and the automatic note path silently stops working.
+    This is a source/AST pin so the dependency-light suite needs no DB driver.
+    """
+
+    ROOT = Path(__file__).resolve().parent.parent
+
+    def _read(self, relative):
+        return (self.ROOT / relative).read_text(encoding="utf-8")
+
+    def test_pause_pipeline_entry_points_are_reexported_through_memory(self):
+        import ast
+
+        live_manager = ast.parse(
+            self._read("src/mem_mcp/api/live_manager.py"))
+        manager_functions = {
+            node.name for node in live_manager.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        }
+        memory = ast.parse(self._read("src/mem_mcp/domain/memory.py"))
+        from_live_manager = set()
+        for node in memory.body:
+            if isinstance(node, ast.ImportFrom) \
+                    and node.module == "live_manager":
+                for alias in node.names:
+                    from_live_manager.add(alias.asname or alias.name)
+
+        gui = ast.parse(self._read("src/mem_mcp/api/gui.py"))
+        gui_uses = {
+            node.attr for node in ast.walk(gui)
+            if isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "mem"
+            and node.attr in ("schedule_pause_pipeline",
+                              "schedule_note_pipeline")
+        }
+        self.assertIn("schedule_pause_pipeline", gui_uses,
+                      msg="gui live_stream must schedule the pause pipeline")
+        for name in ("schedule_pause_pipeline", "schedule_note_pipeline"):
+            self.assertIn(name, manager_functions)
+            self.assertIn(
+                name, from_live_manager,
+                msg=f"domain/memory.py does not re-export {name} from "
+                    f"live_manager; mem.{name} raises AttributeError",
+            )
+        self.assertEqual(sorted(gui_uses - from_live_manager), [])
+
+
 class PausePipelineTests(unittest.TestCase):
     """Server-side pause pipeline: reconstruct first, then note from blocks."""
 
@@ -2008,6 +2063,76 @@ class PausePipelineTests(unittest.TestCase):
             harness.llm_calls[0]["history"][0]["content"],
             lt.RECONSTRUCT_SYSTEM_PROMPT,
         )
+
+    def test_pause_pipeline_refuses_llm_work_while_recording_open_with_background_off(self):
+        harness = _TranscriptJobHarness(
+            [raw("s1", 0, "new speech")], background=False)
+        namespace = harness.namespace()
+        harness.gate.begin_recording("alice")
+
+        async def scenario():
+            try:
+                task = self._schedule_and_await(namespace)
+                await asyncio.wait_for(task, timeout=2)
+            finally:
+                harness.gate.end_recording("alice")
+            self.assertEqual(namespace["_PAUSE_PIPELINES"], {})
+
+        asyncio.run(scenario())
+        self.assertEqual(harness.llm_calls, [],
+                         msg="default audio-first mode must not start an LLM "
+                             "call while the recording socket is open")
+        self.assertEqual(harness.commits, [])
+        self.assertEqual(harness.note_starts, [])
+        self.assertEqual(
+            [item["id"] for item in harness.list_reconstructable(
+                "tr-1", "alice")],
+            ["s1"],
+            msg="the refused segment must stay dirty for the next pause",
+        )
+        self.assertTrue(
+            any("pause pipeline" in message
+                for message in harness.warnings),
+            msg=f"expected a warning for the audio-first refusal: {harness.logs}",
+        )
+
+    def test_cancelling_pause_pipeline_does_not_cancel_in_flight_transcript_job(self):
+        harness = _TranscriptJobHarness(
+            [raw("s1", 0, "hello")], background=False)
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def reply(call, state):
+            started.set()
+            await release.wait()
+            return reconstruct_reply(call["prompt"])
+
+        harness.llm_reply = reply
+        namespace = harness.namespace()
+
+        async def scenario():
+            pipeline = self._schedule_and_await(namespace)
+            await started.wait()
+            child = namespace["_TRANSCRIPT_JOBS"]["tr-1"]["task"]
+            pipeline.cancel()
+            try:
+                await pipeline
+            except asyncio.CancelledError:
+                pass
+            release.set()
+            await asyncio.wait_for(child, timeout=2)
+            await asyncio.sleep(0)
+            return child
+
+        child = asyncio.run(scenario())
+        self.assertEqual(namespace["_TRANSCRIPT_JOBS"]["tr-1"]["status"],
+                         "done",
+                         msg="cancelling the pipeline must not cancel the "
+                             "in-flight reconstruction job")
+        self.assertFalse(child.cancelled())
+        self.assertEqual(len(harness.commits), 1)
+        self.assertEqual(harness.note_starts, [],
+                         msg="a cancelled pipeline must not run the note stage")
 
     def test_repeated_pause_requests_coalesce_and_noop_when_no_new_speech(self):
         harness = _TranscriptJobHarness(
@@ -2449,6 +2574,7 @@ class _NoteJobHarness:
             "_preflight_prompt",
             "_still_current",
             "_user_lock",
+            "_dirty_reconstructable_segments",
         )
         namespace = _lift_manager_functions(
             names,

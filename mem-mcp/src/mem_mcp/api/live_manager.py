@@ -2124,6 +2124,16 @@ def _preflight_prompt(transcription: dict, note, segments: list,
     return budget
 
 
+def _dirty_reconstructable_segments(transcription_id: str,
+                                     user_id: str) -> list:
+    """Raw segments still awaiting reconstruction, ignoring blank rows."""
+    dirty = db_list_reconstructable_segments(transcription_id, user_id)
+    return [
+        segment for segment in (dirty or [])
+        if str(segment.get("text") or "").strip()
+    ]
+
+
 def start_note_job(transcription_id: str, user_id: str,
                    mode: str = "unconsumed") -> Optional[dict]:
     """Start a summarise/rebuild job and return its status immediately.
@@ -2149,11 +2159,7 @@ def start_note_job(transcription_id: str, user_id: str,
                 and current.get("status") in ("queued", "running"):
             return _job_public(current)
 
-    dirty = db_list_reconstructable_segments(transcription_id, user_id)
-    dirty = [
-        segment for segment in (dirty or [])
-        if str(segment.get("text") or "").strip()
-    ]
+    dirty = _dirty_reconstructable_segments(transcription_id, user_id)
     if dirty:
         raise TranscriptReconstructionPending(
             "Transcript reconstruction is still pending; wait for it to "
@@ -2171,20 +2177,6 @@ def start_note_job(transcription_id: str, user_id: str,
             if mode == "unconsumed" else
             "This transcription has no transcript blocks to rebuild from."
         )
-    block_map = {}
-    for item in blocks or []:
-        if not isinstance(item, dict):
-            continue
-        block_id = str(item.get("id") or "").strip()
-        if not block_id:
-            continue
-        block_map[block_id] = {
-            "sourceSegmentIds": [
-                str(sid) for sid in (item.get("sourceSegmentIds") or [])
-                if sid
-            ],
-            "modifiedRevision": int(item.get("modifiedRevision") or 0),
-        }
 
     rebuilding = mode == "all"
     referenced = [] if rebuilding else db_get_note_references(
@@ -2208,7 +2200,7 @@ def start_note_job(transcription_id: str, user_id: str,
         "generation": LIVE_GATE.current_generation(user_id),
         "baseStatus": transcription.get("status") or "idle",
         "noteId": note["id"] if note else None,
-        "blocks": block_map,
+        "blocks": {},
         "consumedSegments": 0,
         "consumedIds": [],
         "changed": False,
@@ -2385,7 +2377,7 @@ async def _run_pause_pipeline(transcription_id: str, user_id: str,
                 )
             if active_task is not None:
                 try:
-                    await active_task
+                    await asyncio.shield(active_task)
                 except asyncio.CancelledError:
                     raise
                 except Exception:  # noqa: BLE001 -- status carries the error
@@ -2414,12 +2406,8 @@ async def _run_pause_pipeline(transcription_id: str, user_id: str,
                 abort = True
 
             if not abort:
-                dirty = db_list_reconstructable_segments(
+                dirty = _dirty_reconstructable_segments(
                     transcription_id, user_id)
-                dirty = [
-                    segment for segment in (dirty or [])
-                    if str(segment.get("text") or "").strip()
-                ]
                 if dirty:
                     try:
                         start_transcript_job(transcription_id, user_id)
@@ -2444,7 +2432,7 @@ async def _run_pause_pipeline(transcription_id: str, user_id: str,
                             )
                         if task is not None:
                             try:
-                                await task
+                                await asyncio.shield(task)
                             except asyncio.CancelledError:
                                 raise
                             except Exception:  # noqa: BLE001
@@ -2502,7 +2490,7 @@ async def _run_pause_pipeline(transcription_id: str, user_id: str,
                             )
                         if note_task is not None:
                             try:
-                                await note_task
+                                await asyncio.shield(note_task)
                             except asyncio.CancelledError:
                                 raise
                             except Exception:  # noqa: BLE001
@@ -2688,11 +2676,7 @@ def start_transcript_job(transcription_id: str,
         if current and current.get("userId") == user_id \
                 and current.get("status") in ("queued", "running"):
             return _transcript_job_public(current)
-    dirty = db_list_reconstructable_segments(transcription_id, user_id)
-    dirty = [
-        segment for segment in dirty
-        if str(segment.get("text") or "").strip()
-    ]
+    dirty = _dirty_reconstructable_segments(transcription_id, user_id)
     if not dirty:
         raise ValueError("There is no speech to reconstruct yet.")
     transcript = db_get_transcript(transcription_id, user_id) or {}
@@ -2782,11 +2766,7 @@ async def _run_transcript_job(job: dict) -> None:
 async def _refresh_transcript(job: dict) -> None:
     user_id = job["userId"]
     transcription_id = job["transcriptionId"]
-    dirty = db_list_reconstructable_segments(transcription_id, user_id)
-    dirty = [
-        segment for segment in dirty
-        if str(segment.get("text") or "").strip()
-    ]
+    dirty = _dirty_reconstructable_segments(transcription_id, user_id)
     if not dirty:
         raise ValueError("There is no speech to reconstruct yet.")
 

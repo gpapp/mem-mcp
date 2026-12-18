@@ -1480,29 +1480,53 @@ class AsrProxyTests(unittest.TestCase):
         pause = route.index('if kind == "pause":')
         resume = route.index('elif kind == "resume":', pause)
         branch = route[pause:resume]
-        self.assertIn(
-            "mem.schedule_pause_pipeline(transcription_id, user_id)", branch)
-        self.assertNotIn("await mem.schedule_pause_pipeline", branch,
-                         msg="the socket writer must not await the pipeline")
-        announce = branch.index(
-            "await _announce_gate_release(user_id, transcription_id)")
-        schedule = branch.index(
-            "mem.schedule_pause_pipeline(transcription_id, user_id)")
-        self.assertLess(announce, schedule)
-        self.assertGreaterEqual(
-            branch.count(
-                "mem.schedule_pause_pipeline(transcription_id, user_id)"), 2,
-            msg="both pause acknowledgements schedule the pipeline",
+        schedule_stmt = "mem.schedule_pause_pipeline(transcription_id, user_id)"
+        announce_stmt = "await _announce_gate_release(user_id, transcription_id)"
+        upstream_none = branch.index("if upstream is None:")
+        empty_continue = branch.index("continue", upstream_none)
+        empty_upstream = branch[upstream_none:empty_continue]
+        normal_pause = branch[empty_continue:]
+        for name, segment in (("empty-upstream", empty_upstream),
+                              ("normal", normal_pause)):
+            with self.subTest(branch=name):
+                self.assertIn(schedule_stmt, segment,
+                              msg=f"{name} pause branch must schedule")
+                self.assertNotIn("await mem.schedule_pause_pipeline", segment,
+                                 msg="the socket writer must not await "
+                                     "the pipeline")
+                announce = segment.rindex(
+                    announce_stmt, 0, segment.index(schedule_stmt))
+                self.assertLess(
+                    announce, segment.index(schedule_stmt),
+                    msg=f"{name} pause must schedule after gate release",
+                )
+                self.assertLess(
+                    segment.index("LIVE_GATE.end_recording(user_id)"),
+                    segment.index(schedule_stmt),
+                    msg=f"{name} pause must release the gate first",
+                )
+        self.assertLess(
+            normal_pause.index('"paused",'),
+            normal_pause.index(schedule_stmt),
+            msg="normal pause must persist paused before scheduling the pipeline",
         )
 
     def test_stop_schedules_pause_pipeline_after_gate_release_without_awaiting(self):
         route = self._route_source()
-        finally_at = route.index("    finally:")
+        finally_at = route.rindex("    finally:")
         cleanup = route[finally_at:]
+        schedule_stmt = "mem.schedule_pause_pipeline(transcription_id, user_id)"
+        announce_stmt = "await _announce_gate_release(user_id, transcription_id)"
         gate = cleanup.index("mem.LIVE_GATE.end_recording(user_id)")
-        schedule = cleanup.index(
-            "mem.schedule_pause_pipeline(transcription_id, user_id)")
-        self.assertLess(gate, schedule)
+        announce = cleanup.index(announce_stmt)
+        schedule = cleanup.index(schedule_stmt)
+        self.assertLess(gate, announce)
+        self.assertLess(announce, schedule)
+        self.assertLess(
+            cleanup.index('"paused",'),
+            schedule,
+            msg="Stop must persist paused before scheduling the pipeline",
+        )
         self.assertNotIn("await mem.schedule_pause_pipeline", cleanup,
                          msg="the socket teardown must not await the pipeline")
 
