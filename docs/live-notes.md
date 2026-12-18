@@ -250,15 +250,27 @@ Forwarding to the browser is best-effort and stays before parsing/queueing so
 live latency is unchanged, but a failed `send_text`/`send_bytes` (for example the
 browser closed its socket) must not abort the reader: it disables only further
 forwards, and later upstream messages are still parsed — so the decoded tail is
-queued/stored and `stats` still sets `drained`. `asyncio.CancelledError` still
-re-raises. `LiveCapture.stop()` likewise keeps its safety `ws.close()` fallback
-at `LIVE_STOP_CLOSE_GRACE_MS` (40 s), longer than the server's bounded stop
-cleanup (20 s tail drain + 6 s reader wait + 5 s writer/queue join), so a normal
-stop lets the server deliver the tail and close first while a stuck socket is
-still bounded. `StopCleanupTests` drives a browser send failure with a tail
-transcript + stats after flush (tail stored before `paused`, cleanup finished, no
-tail-loss/drain-timeout warning), and `LiveCaptureAudioOrderTests` pins the close
-grace.
+queued/stored and `stats` still sets `drained`. The forward-failure warning is
+logged once, not per message; a send that succeeds and a later one fails behaves
+the same. `asyncio.CancelledError` still re-raises and is never classified as an
+ordinary browser disconnect. `LiveCapture.stop()` likewise keeps its safety
+`ws.close()` fallback at `LIVE_STOP_CLOSE_GRACE_MS` (40 s), longer than the
+server's bounded stop cleanup (20 s tail drain + 6 s reader wait + 5 s
+writer/queue join), so a normal stop lets the server deliver the tail and close
+first while a stuck socket is still bounded.
+
+Because a stopped socket can outlive its capture for that grace window,
+`_openSocket` makes each socket handler check ownership (`this.ws === ws`). A
+late open/error/message/close from a socket that no longer owns `this.ws` is
+ignored: it cannot change `active`, tear down a newer capture's audio, or
+dispatch through the newer session's handlers. The active socket's own
+`error`/`close` still emits normally, and an intentional `stop()` clears state
+and emits `stopped` once before the server's delayed close arrives (which is then
+ignored). `StopCleanupTests` drives a browser send failure — including an earlier
+success followed by failure — with a tail transcript + stats after flush (tail
+stored before `paused`, cleanup finished, warning-once, no tail-loss/drain-timeout
+warning) and pins `CancelledError` propagation; `LiveCaptureAudioOrderTests` pins
+the close grace, old-socket isolation after a new start, and normal stop.
 
 Cleanup also cannot be skipped by task cancellation. In Python 3.11+
 `asyncio.CancelledError` is a `BaseException`, not an `Exception`, so awaiting
@@ -545,12 +557,21 @@ the stop path therefore awaits `live_gate_released` with
 `LIVE_STOP_GATE_WAIT_MS` (40 s; `settleLiveGate` keeps its 1.5 s default for
 other callers), then re-fetches both the detail and the sidebar list so the pane
 and row show `Paused` with the final segments instead of lingering on the stale
-Recording snapshot. It stays SSE-driven (zero `/status` calls), and a
+Recording snapshot. It stays SSE-driven (zero `/status` calls). A
 `liveStopRefreshToken` plus the active transcription id invalidate stale timers
-and partial awaits when a recording is switched, stopped again or restarted.
+between awaits when a recording is switched, stopped again or restarted; and
+because `openLiveTranscription` assigns after its own `api.get`, it also checks a
+request generation (`liveOpenRequestToken`) plus the stop refresh's `staleIf`
+predicate after awaiting and before mutating state, so a response that lands
+after a switch or a newer gate cycle on the same id is ignored. A failed Start
+with no ASR key also leaves the pending stop refresh timer intact
+(`cancelLiveStopRefresh` runs only after the no-start guards pass).
 `LivePanelPushTests` drives a release arriving at 3.5 s with fake timers and
 asserts the post-release detail/list reads, `Paused · 9 segments`, and the final
-tail segment; reverting the waiter or the post-release refresh fails it.
+tail segment; a switch/new-cycle-while-in-flight case resolves stale detail after
+the newer selection and asserts it survives; a missing-key Start case asserts the
+pending timer is not cancelled. Reverting the waiter, post-release refresh, stale
+guard or guard ordering fails those tests.
 
 `onLiveJobEvent` and `onLiveGateReleased` guard their `renderLiveControls` call
 on an open transcription: an event can arrive before a pane is showing one, and
@@ -979,7 +1000,9 @@ Two consequences worth keeping:
   against a fake socket/upstream to pin Stop teardown under writer/watchdog
   cancellation, tail flush failure, drain timeout and a cancelled reader, plus a
   browser socket that disconnects mid-stop (the tail is still queued/stored and
-  the `stats` ack still drains).
+  the `stats` ack still drains, the forward warning logs once, a failure after an
+  earlier success still stores the tail, and `CancelledError` from forwarding
+  propagates instead of being swallowed).
 - New classes in `test_live_notes.py` pin the continuous contract:
   `LiveContinuationTests` (canonical assistant turn, history char count,
   budget incl. history, system-prompt authority sentence, exported debounce

@@ -1968,6 +1968,9 @@
   let liveGateReleased = null;
   let liveStopRefreshTimer = null;
   let liveStopRefreshToken = 0;
+  // Incremented by every detail read so a slower, older response cannot
+  // assign its transcription over a newer selection while it was in flight.
+  let liveOpenRequestToken = 0;
   let liveEditingSegmentId = null;
   let liveOffset = 0;
   let selectedFactId = null;
@@ -2204,6 +2207,10 @@
         let settled = false;
         const ws = new WebSocket(this._wsUrl(transcriptionId));
         this.ws = ws;
+        // A stopped socket can outlive its capture for the safety-close grace
+        // window. Only the socket that still owns `this.ws` may mutate capture
+        // state or dispatch through the current session's handlers.
+        const owns = () => this.ws === ws;
         const timer = setTimeout(() => {
           if (settled) return;
           settled = true;
@@ -2215,6 +2222,10 @@
           if (settled) return;
           settled = true;
           clearTimeout(timer);
+          if (!owns()) {
+            reject(new Error('The live transcription connection was stopped.'));
+            return;
+          }
           this._emit('open', {});
           resolve();
         };
@@ -2223,7 +2234,7 @@
             settled = true;
             clearTimeout(timer);
             reject(new Error('Could not open the live transcription connection.'));
-          } else {
+          } else if (owns()) {
             this._emit('error', new Error('The live transcription connection failed.'));
           }
         };
@@ -2233,6 +2244,7 @@
             clearTimeout(timer);
             reject(new Error(ev.reason || 'The live transcription connection was refused.'));
           }
+          if (!owns()) return;
           const wasActive = this.active;
           this.active = false;
           this._teardownAudio();
@@ -2240,6 +2252,7 @@
           this._emit('closed', {code: ev.code, reason: ev.reason, wasActive});
         };
         ws.onmessage = (ev) => {
+          if (!owns()) return;
           let payload = ev.data;
           if (typeof payload === 'string') {
             try { payload = JSON.parse(payload); } catch (e) { return; }
@@ -4009,8 +4022,14 @@
       renderLive();
       return;
     }
+    const openToken = ++liveOpenRequestToken;
+    const staleResponse = () => (
+      openToken !== liveOpenRequestToken ||
+      (typeof opts.staleIf === 'function' && opts.staleIf())
+    );
     try {
       const detail = await api.get('live/transcriptions/' + encodeURIComponent(id));
+      if (staleResponse()) return;
       activeLiveTranscriptionId = id;
       liveDetail = detail;
       liveJob = detail.job || null;
@@ -4023,6 +4042,7 @@
       renderLive();
       scheduleLivePoll();
     } catch (e) {
+      if (staleResponse()) return;
       toastApiError(e, 'Could not open that transcription');
     }
   }
@@ -4542,7 +4562,6 @@
     }
     // A recording closes the gate: any remembered release is from before it.
     liveGateReleased = null;
-    cancelLiveStopRefresh();
     if (!asrTokenSet) {
       await loadAsrToken({force: true});
       if (!asrTokenSet) {
@@ -4550,6 +4569,7 @@
         return;
       }
     }
+    cancelLiveStopRefresh();
     stopLivePoll();
     const startToken = ++liveStartToken;
     liveRecording = true;
@@ -4652,6 +4672,10 @@
     if (!wasRecording) return;
     cancelLiveStopRefresh();
     const stopToken = liveStopRefreshToken;
+    const stopIsStale = () => (
+      stopToken !== liveStopRefreshToken ||
+      activeLiveTranscriptionId !== id
+    );
     const abandonIfStale = () => {
       if (stopToken !== liveStopRefreshToken) return true;
       if (activeLiveTranscriptionId === id) return false;
@@ -4662,16 +4686,23 @@
     // The server drains its segment writer and ASR tail on stop; give it a
     // beat before the first read, then wait (SSE-driven) for the gate release
     // and read again so the final segments and `paused` label land together.
+    // `staleIf` protects the assignment inside openLiveTranscription too: a
+    // response that lands after the user switched or restarted must not
+    // overwrite the newer selection while this refresh was awaiting it.
     liveStopRefreshTimer = setTimeout(async () => {
       liveStopRefreshTimer = null;
       if (abandonIfStale()) return;
-      await openLiveTranscription(id, {force: true, silent: true});
+      await openLiveTranscription(id, {
+        force: true, silent: true, staleIf: stopIsStale,
+      });
       if (abandonIfStale()) return;
       await loadLive({force: true});
       if (abandonIfStale()) return;
       await awaitLiveGate(id, LIVE_STOP_GATE_WAIT_MS);
       if (abandonIfStale()) return;
-      await openLiveTranscription(id, {force: true, silent: true});
+      await openLiveTranscription(id, {
+        force: true, silent: true, staleIf: stopIsStale,
+      });
       if (abandonIfStale()) return;
       await loadLive({force: true});
     }, LIVE_STOP_REFRESH_DELAY_MS);

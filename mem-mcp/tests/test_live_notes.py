@@ -2360,6 +2360,223 @@ class LiveCaptureAudioOrderTests(unittest.TestCase):
         self.assertLessEqual(ms, 60000,
                              msg="the stuck-socket fallback must stay bounded")
 
+    def _socket_fakes(self):
+        return r"""
+      const sockets = [];
+      const tracks = [];
+      window.setTimeout = () => 1;
+      window.clearTimeout = () => {};
+      class FakeCtx {
+        constructor() {
+          this.state = 'running';
+          this.sampleRate = 48000;
+          this.closed = false;
+          this.audioWorklet = { addModule: async () => {} };
+        }
+        async resume() {}
+        createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+        close() { this.state = 'closed'; this.closed = true; }
+      }
+      window.AudioContext = FakeCtx;
+      navigator.mediaDevices = {
+        getUserMedia: async () => {
+          const track = { stopped: false, stop() { this.stopped = true; } };
+          tracks.push(track);
+          return { getTracks: () => [track] };
+        },
+      };
+      window.AudioWorkletNode = class {
+        constructor() { this.port = {}; }
+        connect() {}
+        disconnect() {}
+      };
+      class FakeWS {
+        constructor(url) {
+          this.url = url;
+          this.readyState = 0;
+          this.sent = [];
+          sockets.push(this);
+        }
+        send(data) { this.sent.push(data); }
+        close() { this.readyState = 3; }
+        open() { this.readyState = 1; if (this.onopen) this.onopen({}); }
+        closeFromServer(code, reason) {
+          this.readyState = 3;
+          if (this.onclose) this.onclose({ code: code || 1006, reason: reason || '' });
+        }
+        message(data) { if (this.onmessage) this.onmessage({ data: data }); }
+        error() { if (this.onerror) this.onerror({}); }
+      }
+      FakeWS.OPEN = 1;
+      window.WebSocket = FakeWS;
+      const flush = () => new Promise(resolve => setImmediate(resolve));
+    """
+
+    def test_an_old_socket_close_after_a_new_start_does_not_tear_down_the_new_capture(self):
+        expr = ("(async () => { %s\n"
+                "  const events1 = [];\n"
+                "  const events2 = [];\n"
+                "  const handlers1 = {\n"
+                "    open: () => events1.push('open'),\n"
+                "    closed: () => events1.push('closed'),\n"
+                "    message: () => events1.push('message'),\n"
+                "    error: () => events1.push('error'),\n"
+                "    started: () => events1.push('started'),\n"
+                "    stopped: () => events1.push('stopped'),\n"
+                "  };\n"
+                "  const handlers2 = {\n"
+                "    open: () => events2.push('open'),\n"
+                "    closed: (info) => events2.push(['closed', info && info.wasActive]),\n"
+                "    message: (p) => events2.push(['message', p && p.type]),\n"
+                "    error: (e) => events2.push(['error', e && e.message]),\n"
+                "    started: () => events2.push('started'),\n"
+                "    stopped: () => events2.push('stopped'),\n"
+                "  };\n"
+                "  const starting1 = LiveCapture.start('t1', handlers1);\n"
+                "  for (let i = 0; i < 5 && sockets.length < 1; i++) await flush();\n"
+                "  const ws1 = sockets[0];\n"
+                "  if (!ws1) return { fatal: 'first socket was not created' };\n"
+                "  ws1.open();\n"
+                "  await starting1;\n"
+                "  LiveCapture._clearSilenceWatch();\n"
+                "  events1.length = 0;\n"
+                "  await LiveCapture.stop(false);\n"
+                "  const stoppedEvents = events1.slice();\n"
+                "  const starting2 = LiveCapture.start('t2', handlers2);\n"
+                "  for (let i = 0; i < 5 && sockets.length < 2; i++) await flush();\n"
+                "  const ws2 = sockets[1];\n"
+                "  if (!ws2) return { fatal: 'second socket was not created' };\n"
+                "  ws2.open();\n"
+                "  await starting2;\n"
+                "  LiveCapture._clearSilenceWatch();\n"
+                "  const ctx2 = LiveCapture.ctx;\n"
+                "  const stream2 = LiveCapture.stream;\n"
+                "  const node2 = LiveCapture.node;\n"
+                "  const source2 = LiveCapture.source;\n"
+                "  const activeBefore = LiveCapture.active;\n"
+                "  const ownerBefore = LiveCapture.ws === ws2;\n"
+                "  events2.length = 0;\n"
+                "  ws1.error();\n"
+                "  ws1.message(JSON.stringify({ type: 'paused' }));\n"
+                "  ws1.message(JSON.stringify({ type: 'transcript', text: 'old tail', speaker: 'Old', start: 0, end: 1 }));\n"
+                "  ws1.closeFromServer(1006, 'old socket closed late');\n"
+                "  const afterOld = {\n"
+                "    active: LiveCapture.active,\n"
+                "    ownerIs2: LiveCapture.ws === ws2,\n"
+                "    ctxSame: LiveCapture.ctx === ctx2,\n"
+                "    ctxClosed: !!(ctx2 && ctx2.closed),\n"
+                "    streamSame: LiveCapture.stream === stream2,\n"
+                "    trackStopped: !!(tracks[1] && tracks[1].stopped),\n"
+                "    nodeSame: LiveCapture.node === node2,\n"
+                "    sourceSame: LiveCapture.source === source2,\n"
+                "    paused: LiveCapture.paused,\n"
+                "    events2: events2.slice(),\n"
+                "  };\n"
+                "  ws2.error();\n"
+                "  const eventsAfterError = events2.slice();\n"
+                "  ws2.closeFromServer(1001, 'bye');\n"
+                "  const afterActiveClose = {\n"
+                "    active: LiveCapture.active,\n"
+                "    ws: LiveCapture.ws,\n"
+                "    ctxClosed: !!(ctx2 && ctx2.closed),\n"
+                "    trackStopped: !!(tracks[1] && tracks[1].stopped),\n"
+                "    eventsAfterError: eventsAfterError,\n"
+                "    events2: events2.slice(),\n"
+                "  };\n"
+                "  return {\n"
+                "    stoppedEvents: stoppedEvents,\n"
+                "    activeBefore: activeBefore,\n"
+                "    ownerBefore: ownerBefore,\n"
+                "    afterOld: afterOld,\n"
+                "    afterActiveClose: afterActiveClose,\n"
+                "  };\n"
+                "})()" % self._socket_fakes())
+        result = self._run([("old", expr)])["old"]
+        self.assertNotIsInstance(result, str, msg=result)
+        self.assertNotIn("fatal", result, msg=result.get("fatal"))
+        self.assertEqual(result["stoppedEvents"], ["stopped"],
+                         msg="an intentional Stop must still announce once")
+        self.assertTrue(result["activeBefore"])
+        self.assertTrue(result["ownerBefore"])
+        old = result["afterOld"]
+        self.assertTrue(old["active"],
+                        msg="the old socket's late close deactivated the new recording")
+        self.assertTrue(old["ownerIs2"],
+                        msg="the old socket's late close cleared the new socket")
+        self.assertTrue(old["ctxSame"])
+        self.assertFalse(old["ctxClosed"],
+                         msg="the old socket's late close tore down the new audio context")
+        self.assertTrue(old["streamSame"])
+        self.assertFalse(old["trackStopped"],
+                         msg="the old socket's late close stopped the new microphone track")
+        self.assertTrue(old["nodeSame"])
+        self.assertTrue(old["sourceSame"])
+        self.assertFalse(old["paused"],
+                         msg="the old socket's message mutated the new capture's state")
+        self.assertEqual(old["events2"], [],
+                         msg=f"the old socket dispatched through the new handlers: {old['events2']}")
+        closed = result["afterActiveClose"]
+        self.assertFalse(closed["active"])
+        self.assertIsNone(closed["ws"])
+        self.assertTrue(closed["ctxClosed"])
+        self.assertTrue(closed["trackStopped"])
+        self.assertEqual(closed["eventsAfterError"],
+                         [["error", "The live transcription connection failed."]],
+                         msg="an active socket error must still reach its handlers")
+        self.assertEqual(closed["events2"][-1], ["closed", True],
+                         msg=f"the active socket close must still emit closed: {closed['events2']}")
+
+    def test_an_intentional_stop_still_announces_once_and_ignores_the_late_close(self):
+        expr = ("(async () => { %s\n"
+                "  const events = [];\n"
+                "  const handlers = {\n"
+                "    open: () => events.push('open'),\n"
+                "    closed: () => events.push('closed'),\n"
+                "    message: () => events.push('message'),\n"
+                "    error: () => events.push('error'),\n"
+                "    started: () => events.push('started'),\n"
+                "    stopped: () => events.push('stopped'),\n"
+                "  };\n"
+                "  const starting = LiveCapture.start('t1', handlers);\n"
+                "  for (let i = 0; i < 5 && sockets.length < 1; i++) await flush();\n"
+                "  const ws = sockets[0];\n"
+                "  if (!ws) return { fatal: 'socket was not created' };\n"
+                "  ws.open();\n"
+                "  await starting;\n"
+                "  LiveCapture._clearSilenceWatch();\n"
+                "  events.length = 0;\n"
+                "  await LiveCapture.stop(false);\n"
+                "  const afterStop = {\n"
+                "    events: events.slice(),\n"
+                "    active: LiveCapture.active,\n"
+                "    ws: LiveCapture.ws,\n"
+                "    ctx: LiveCapture.ctx,\n"
+                "    trackStopped: !!(tracks[0] && tracks[0].stopped),\n"
+                "  };\n"
+                "  ws.closeFromServer(1000, 'server finished');\n"
+                "  ws.message(JSON.stringify({ type: 'transcript', text: 'late', speaker: 'A', start: 0, end: 1 }));\n"
+                "  return {\n"
+                "    afterStop: afterStop,\n"
+                "    eventsAfterLateClose: events.slice(),\n"
+                "    activeAfterLateClose: LiveCapture.active,\n"
+                "    wsAfterLateClose: LiveCapture.ws,\n"
+                "  };\n"
+                "})()" % self._socket_fakes())
+        result = self._run([("stop", expr)])["stop"]
+        self.assertNotIsInstance(result, str, msg=result)
+        self.assertNotIn("fatal", result, msg=result.get("fatal"))
+        after = result["afterStop"]
+        self.assertEqual(after["events"], ["stopped"],
+                         msg="an intentional Stop must announce stopped exactly once")
+        self.assertFalse(after["active"])
+        self.assertIsNone(after["ws"])
+        self.assertIsNone(after["ctx"])
+        self.assertTrue(after["trackStopped"])
+        self.assertEqual(result["eventsAfterLateClose"], ["stopped"],
+                         msg="the stopped socket's late server close/messages must be ignored")
+        self.assertFalse(result["activeAfterLateClose"])
+        self.assertIsNone(result["wsAfterLateClose"])
+
 
 class PauseTailTests(unittest.TestCase):
     """A pause must end the stream, not merely hang up on it.
@@ -2460,7 +2677,8 @@ class StopCleanupTests(unittest.TestCase):
 
     def _run_stop(self, *, fail_send=False, send_stats=True,
                   cancel_reader=False, drain_timeout=0.5,
-                  browser_send_fails=False, tail_text=None,
+                  browser_send_fails=False, browser_fail_after=None,
+                  browser_send_cancels=False, tail_text=None,
                   tail_binary=False):
         import asyncio
         import json
@@ -2497,6 +2715,7 @@ class StopCleanupTests(unittest.TestCase):
                 self.sent_json = []
                 self.sent_text = []
                 self.closed = []
+                self.browser_send_attempts = 0
 
             async def accept(self):
                 events.append(("ws_accept",))
@@ -2505,16 +2724,24 @@ class StopCleanupTests(unittest.TestCase):
                 events.append(("ws_send_json", payload))
                 self.sent_json.append(payload)
 
+            def _maybe_interrupt_browser_send(self):
+                self.browser_send_attempts += 1
+                if browser_send_cancels:
+                    raise asyncio.CancelledError()
+                if browser_send_fails and (
+                    browser_fail_after is None
+                    or self.browser_send_attempts > browser_fail_after
+                ):
+                    raise FakeDisconnect("browser socket closed")
+
             async def send_text(self, raw):
                 events.append(("ws_send_text", raw))
-                if browser_send_fails:
-                    raise FakeDisconnect("browser socket closed")
+                self._maybe_interrupt_browser_send()
                 self.sent_text.append(raw)
 
             async def send_bytes(self, raw):
                 events.append(("ws_send_bytes", raw))
-                if browser_send_fails:
-                    raise FakeDisconnect("browser socket closed")
+                self._maybe_interrupt_browser_send()
 
             async def receive(self):
                 events.append(("ws_receive",))
@@ -2785,6 +3012,64 @@ class StopCleanupTests(unittest.TestCase):
             any(level == "warning" and "tail of tr-1 did not arrive" in msg
                 for level, msg in result.logs),
             msg="the stats ack was not processed after the browser send failed",
+        )
+        self.assertEqual(
+            len([msg for level, msg in result.logs
+                 if level == "warning" and "browser forward failed" in msg]),
+            1,
+            msg="a closed browser must be reported once, not on every later message",
+        )
+
+    def test_a_browser_send_that_fails_after_an_earlier_success_still_stores_the_tail(self):
+        import json
+        tail = "spoken words before the browser closed"
+        result = self._run_stop(
+            browser_send_fails=True, browser_fail_after=1,
+            tail_text=tail, tail_binary=False,
+            drain_timeout=1.0, send_stats=True,
+        )
+        self._assert_cleanup_finished(result)
+        self.assertEqual(len(result.ws.sent_text), 1,
+                         msg="the first transcript should have been forwarded; "
+                             "the failing stats send must not be recorded as sent")
+        self.assertEqual(json.loads(result.ws.sent_text[0])["text"], tail)
+        stored = [event[1] for event in result.events
+                  if event[0] == "db_append_segment"]
+        self.assertTrue(
+            any(args[2] == tail for args in stored),
+            msg=f"the transcript sent before the browser closed was not stored: "
+                f"stored={stored}; logs={result.logs}",
+        )
+        self.assertEqual(
+            len([msg for level, msg in result.logs
+                 if level == "warning" and "browser forward failed" in msg]),
+            1,
+            msg="only the first failed browser send should warn",
+        )
+        self.assertFalse(
+            any(level == "warning" and "tail of tr-1 did not arrive" in msg
+                for level, msg in result.logs),
+            msg="the stats ack was not processed after the later browser send failed",
+        )
+
+    def test_cancelled_browser_forwarding_propagates_instead_of_becoming_a_disconnect(self):
+        tail = "must not be parsed after cancellation"
+        result = self._run_stop(
+            browser_send_cancels=True, tail_text=tail, tail_binary=False,
+            drain_timeout=1.0, send_stats=True,
+        )
+        self._assert_cleanup_finished(result)
+        stored = [event[1] for event in result.events
+                  if event[0] == "db_append_segment"]
+        self.assertFalse(
+            any(args[2] == tail for args in stored),
+            msg=f"CancelledError was swallowed and the reader continued: stored={stored}",
+        )
+        self.assertFalse(
+            any(level == "warning" and "browser forward failed" in msg
+                for level, msg in result.logs),
+            msg="CancelledError must propagate, not be logged as an ordinary "
+                "browser disconnect",
         )
 
     def test_stop_cleanup_survives_a_tail_drain_timeout(self):
@@ -4091,6 +4376,339 @@ class LivePanelPushTests(unittest.TestCase):
             out["listCalls"], out["beforeRelease"]["list"],
             msg="the stop path did not refresh the sidebar after release",
         )
+
+    def test_a_stale_stop_refresh_cannot_override_a_newer_selection(self):
+        out = self._run([("stale-selection", r"""
+(async () => {
+  const realSetTimeout = window.setTimeout;
+  const realClearTimeout = window.clearTimeout;
+  const originalGet = api.get;
+  const timers = [];
+  let now = 0;
+  window.setTimeout = (fn, ms) => {
+    const id = timers.length + 1;
+    timers.push({ id: id, fn: fn, ms: Number(ms || 0), due: now + Number(ms || 0), cancelled: false });
+    return id;
+  };
+  window.clearTimeout = (id) => {
+    const timer = timers.find(t => t.id === id);
+    if (timer) timer.cancelled = true;
+  };
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  const clone = (x) => JSON.parse(JSON.stringify(x));
+  try {
+    let detail1Calls = 0;
+    let resolveStale = null;
+    const oldDetail = {
+      transcription: {
+        id: 't1', name: 'Old selection', status: 'paused', segmentCount: 9,
+        clientId: null, contextId: null, language: 'auto',
+      },
+      segments: [{ id: 's1', text: 'old tail words', speaker: 'Ana', startSec: 0, endSec: 171 }],
+      note: null, job: null,
+    };
+    const newDetail = {
+      transcription: {
+        id: 't2', name: 'New selection', status: 'paused', segmentCount: 2,
+        clientId: null, contextId: null, language: 'auto',
+      },
+      segments: [{ id: 'n1', text: 'new selection words', speaker: 'Bea', startSec: 0, endSec: 2 }],
+      note: null, job: null,
+    };
+    api.get = async (url) => {
+      const u = String(url);
+      if (u === 'live/transcriptions/t1') {
+        detail1Calls += 1;
+        if (detail1Calls === 1) {
+          return await new Promise(resolve => { resolveStale = resolve; });
+        }
+        return clone(oldDetail);
+      }
+      if (u === 'live/transcriptions/t2') return clone(newDetail);
+      if (u === 'live/transcriptions') {
+        return { transcriptions: [
+          clone(oldDetail).transcription,
+          clone(newDetail).transcription,
+        ] };
+      }
+      return {};
+    };
+    activeLiveTranscriptionId = 't1';
+    liveRecording = true;
+    livePaused = false;
+    liveGatePending = false;
+    liveGateReleased = null;
+    liveLoaded = true;
+    liveLoadedTranscriptionId = 't1';
+    liveJob = null;
+    liveSessions = [
+      clone(oldDetail).transcription,
+      clone(newDetail).transcription,
+    ];
+    liveDetail = clone(oldDetail);
+    liveOffset = 171;
+    liveEditingSegmentId = null;
+    asrTokenSet = true;
+    await onLiveCaptureStopped('t1');
+    const first = timers.find(t => !t.cancelled && t.ms === 1800);
+    if (!first) return { fatal: 'stop refresh timer was not scheduled' };
+    now = first.due;
+    first.cancelled = true;
+    first.fn();
+    await flush();
+    if (!resolveStale) return { fatal: 'stop refresh detail fetch did not start' };
+    await openLiveTranscription('t2', { force: true });
+    const beforeStale = {
+      id: activeLiveTranscriptionId,
+      detailId: liveDetail.transcription.id,
+      loaded: liveLoadedTranscriptionId,
+      offset: liveOffset,
+    };
+    resolveStale(clone(oldDetail));
+    for (let i = 0; i < 8; i++) await flush();
+    const afterStale = {
+      id: activeLiveTranscriptionId,
+      detailId: liveDetail.transcription.id,
+      detailName: liveDetail.transcription.name,
+      detailStatus: liveDetail.transcription.status,
+      loaded: liveLoadedTranscriptionId,
+      offset: liveOffset,
+      editing: liveEditingSegmentId,
+      state: document.getElementById('live-state').textContent,
+      segments: document.getElementById('live-segments').innerHTML,
+      sessions: document.getElementById('live-session-list').innerHTML,
+    };
+    return { beforeStale: beforeStale, afterStale: afterStale };
+  } finally {
+    api.get = originalGet;
+    window.setTimeout = realSetTimeout;
+    window.clearTimeout = realClearTimeout;
+  }
+})()
+""")])["stale-selection"]
+        self.assertNotIsInstance(out, str, msg=out)
+        self.assertNotIn("fatal", out, msg=out.get("fatal"))
+        self.assertEqual(out["beforeStale"], {
+            "id": "t2", "detailId": "t2", "loaded": "t2", "offset": 2,
+        })
+        after = out["afterStale"]
+        self.assertEqual(after["id"], "t2",
+                         msg="a stale stop-refresh response overwrote the new selection")
+        self.assertEqual(after["detailId"], "t2",
+                         msg="a stale stop-refresh response replaced the new detail")
+        self.assertEqual(after["detailName"], "New selection")
+        self.assertEqual(after["detailStatus"], "paused")
+        self.assertEqual(after["loaded"], "t2")
+        self.assertEqual(after["offset"], 2,
+                         msg="a stale stop-refresh response reset the new offset")
+        self.assertIsNone(after["editing"])
+        self.assertEqual(after["state"], "Paused · 2 segments")
+        self.assertIn("new selection words", after["segments"])
+        self.assertNotIn("old tail words", after["segments"],
+                         msg="the stale transcript rendered over the new selection")
+        self.assertIn("New selection", after["sessions"])
+
+    def test_a_stale_stop_refresh_cannot_override_a_newer_gate_cycle_on_the_same_id(self):
+        out = self._run([("stale-token", r"""
+(async () => {
+  const realSetTimeout = window.setTimeout;
+  const realClearTimeout = window.clearTimeout;
+  const originalGet = api.get;
+  const timers = [];
+  let now = 0;
+  window.setTimeout = (fn, ms) => {
+    const id = timers.length + 1;
+    timers.push({ id: id, fn: fn, ms: Number(ms || 0), due: now + Number(ms || 0), cancelled: false });
+    return id;
+  };
+  window.clearTimeout = (id) => {
+    const timer = timers.find(t => t.id === id);
+    if (timer) timer.cancelled = true;
+  };
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  const clone = (x) => JSON.parse(JSON.stringify(x));
+  try {
+    let detailCalls = 0;
+    let resolveStale = null;
+    const oldDetail = {
+      transcription: {
+        id: 't1', name: 'Old gate cycle', status: 'paused', segmentCount: 9,
+        clientId: null, contextId: null, language: 'auto',
+      },
+      segments: [{ id: 's1', text: 'old tail words', speaker: 'Ana', startSec: 0, endSec: 171 }],
+      note: null, job: null,
+    };
+    const freshDetail = {
+      transcription: {
+        id: 't1', name: 'Fresh gate cycle', status: 'paused', segmentCount: 1,
+        clientId: null, contextId: null, language: 'auto',
+      },
+      segments: [{ id: 'f1', text: 'fresh state words', speaker: 'Cid', startSec: 0, endSec: 5 }],
+      note: null, job: null,
+    };
+    api.get = async (url) => {
+      const u = String(url);
+      if (u === 'live/transcriptions/t1') {
+        detailCalls += 1;
+        if (detailCalls === 1) {
+          return await new Promise(resolve => { resolveStale = resolve; });
+        }
+        return clone(oldDetail);
+      }
+      if (u === 'live/transcriptions') {
+        return { transcriptions: [clone(freshDetail).transcription] };
+      }
+      return {};
+    };
+    activeLiveTranscriptionId = 't1';
+    liveRecording = true;
+    livePaused = false;
+    liveGatePending = false;
+    liveGateReleased = null;
+    liveLoaded = true;
+    liveLoadedTranscriptionId = 't1';
+    liveJob = null;
+    liveSessions = [clone(oldDetail).transcription];
+    liveDetail = clone(oldDetail);
+    liveOffset = 171;
+    liveEditingSegmentId = null;
+    asrTokenSet = true;
+    await onLiveCaptureStopped('t1');
+    const first = timers.find(t => !t.cancelled && t.ms === 1800);
+    if (!first) return { fatal: 'stop refresh timer was not scheduled' };
+    now = first.due;
+    first.cancelled = true;
+    first.fn();
+    await flush();
+    if (!resolveStale) return { fatal: 'stop refresh detail fetch did not start' };
+    // A new capture cycle replaces the stop refresh state on the same id.
+    cancelLiveStopRefresh();
+    liveGatePending = false;
+    liveDetail = clone(freshDetail);
+    liveLoadedTranscriptionId = 't1';
+    liveOffset = 5;
+    liveEditingSegmentId = null;
+    liveSessions = [clone(freshDetail).transcription];
+    renderLive();
+    const beforeStale = {
+      id: activeLiveTranscriptionId,
+      detailName: liveDetail.transcription.name,
+      segments: document.getElementById('live-segments').innerHTML,
+      state: document.getElementById('live-state').textContent,
+    };
+    resolveStale(clone(oldDetail));
+    for (let i = 0; i < 8; i++) await flush();
+    const afterStale = {
+      id: activeLiveTranscriptionId,
+      detailName: liveDetail.transcription.name,
+      detailStatus: liveDetail.transcription.status,
+      loaded: liveLoadedTranscriptionId,
+      offset: liveOffset,
+      state: document.getElementById('live-state').textContent,
+      segments: document.getElementById('live-segments').innerHTML,
+      sessions: document.getElementById('live-session-list').innerHTML,
+    };
+    return { beforeStale: beforeStale, afterStale: afterStale };
+  } finally {
+    api.get = originalGet;
+    window.setTimeout = realSetTimeout;
+    window.clearTimeout = realClearTimeout;
+  }
+})()
+""")])["stale-token"]
+        self.assertNotIsInstance(out, str, msg=out)
+        self.assertNotIn("fatal", out, msg=out.get("fatal"))
+        self.assertEqual(out["beforeStale"]["state"], "Paused · 1 segments")
+        self.assertIn("fresh state words", out["beforeStale"]["segments"])
+        after = out["afterStale"]
+        self.assertEqual(after["id"], "t1")
+        self.assertEqual(after["detailName"], "Fresh gate cycle",
+                         msg="the old gate cycle's stop refresh overwrote the new cycle")
+        self.assertEqual(after["detailStatus"], "paused")
+        self.assertEqual(after["loaded"], "t1")
+        self.assertEqual(after["offset"], 5,
+                         msg="the old gate cycle's stop refresh reset the offset")
+        self.assertEqual(after["state"], "Paused · 1 segments")
+        self.assertIn("fresh state words", after["segments"])
+        self.assertNotIn("old tail words", after["segments"],
+                         msg="the old stop refresh rendered stale segments over the new cycle")
+        self.assertIn("Fresh gate cycle", after["sessions"])
+
+    def test_a_failed_start_without_a_key_keeps_the_pending_stop_refresh(self):
+        out = self._run([("missing-key", r"""
+(async () => {
+  const realSetTimeout = window.setTimeout;
+  const realClearTimeout = window.clearTimeout;
+  const originalGet = api.get;
+  const timers = [];
+  let now = 0;
+  window.setTimeout = (fn, ms) => {
+    const id = timers.length + 1;
+    timers.push({ id: id, fn: fn, ms: Number(ms || 0), due: now + Number(ms || 0), cancelled: false });
+    return id;
+  };
+  window.clearTimeout = (id) => {
+    const timer = timers.find(t => t.id === id);
+    if (timer) timer.cancelled = true;
+  };
+  try {
+    api.get = async (url) => {
+      if (String(url) === 'settings/asr-token') return { set: false };
+      return {};
+    };
+    activeLiveTranscriptionId = 't1';
+    liveDetail = {
+      transcription: {
+        id: 't1', name: 'Kickoff', status: 'paused', segmentCount: 2,
+        clientId: null, contextId: null, language: 'auto',
+      },
+      segments: [], note: null, job: null,
+    };
+    liveRecording = true;
+    livePaused = false;
+    liveGatePending = false;
+    liveGateReleased = null;
+    liveLoaded = true;
+    liveJob = null;
+    liveSessions = [liveDetail.transcription];
+    asrTokenLoaded = false;
+    asrTokenSet = false;
+    await onLiveCaptureStopped('t1');
+    const timer = timers.find(t => !t.cancelled && t.ms === 1800);
+    if (!timer) return { fatal: 'stop did not schedule its pending refresh' };
+    const tokenBefore = liveStopRefreshToken;
+    const timerRefBefore = liveStopRefreshTimer;
+    await startLiveRecording();
+    return {
+      liveRecording: liveRecording,
+      asrTokenSet: asrTokenSet,
+      tokenBefore: tokenBefore,
+      tokenAfter: liveStopRefreshToken,
+      timerRefBefore: timerRefBefore,
+      timerRefAfter: liveStopRefreshTimer,
+      timerCancelled: timer.cancelled,
+      pending: liveGatePending,
+    };
+  } finally {
+    api.get = originalGet;
+    window.setTimeout = realSetTimeout;
+    window.clearTimeout = realClearTimeout;
+  }
+})()
+""")])["missing-key"]
+        self.assertNotIsInstance(out, str, msg=out)
+        self.assertNotIn("fatal", out, msg=out.get("fatal"))
+        self.assertFalse(out["asrTokenSet"])
+        self.assertFalse(out["liveRecording"],
+                         msg="a failed Start must not start recording")
+        self.assertNotEqual(out["timerRefBefore"], None)
+        self.assertFalse(out["timerCancelled"],
+                         msg="a failed Start without a key cancelled the pending stop refresh")
+        self.assertEqual(out["tokenAfter"], out["tokenBefore"],
+                         msg="a failed Start incremented the stop refresh token")
+        self.assertEqual(out["timerRefAfter"], out["timerRefBefore"])
+        self.assertTrue(out["pending"],
+                        msg="the pending stop gate state was lost by a failed Start")
 
     def test_settle_live_gate_never_calls_the_status_endpoint(self):
         out = self._run([("gate", """
