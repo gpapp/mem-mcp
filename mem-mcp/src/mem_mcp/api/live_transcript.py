@@ -25,13 +25,15 @@ from live_notes import LiveNoteError, format_timestamp
 
 RECONSTRUCT_OUTPUT_SCHEMA = (
     '{"blocks":[{"speaker":"Speaker 1","startSec":0.0,"endSec":12.5,'
-    '"text":"reconstructed speech","sourceSegmentIds":["segment-id"]}]}'
+    '"text":"reconstructed speech","segmentIndexes":[1]}]}'
 )
 
-# Ollama native JSON-schema mode for the reconstruction call.  The grammar
-# keeps the small live model from dropping the required source ids or returning
-# truncated/unquoted JSON; membership of the ids is still validated by the
-# parser.  Models that reject a format request fall back to plain prompting in
+# Ollama native JSON-schema mode for the reconstruction call.  The small live
+# model reliably copies short 1-based segment numbers but not UUIDs, so the
+# model-facing contract uses integer indexes; the parser resolves them to raw
+# segment ids before validation.  The grammar prevents missing/empty fields
+# and truncated JSON; membership and coverage remain the parser's job.  Models
+# that reject a format request fall back to plain prompting in
 # get_llm_response, so the parser stays the authority on what is committed.
 RECONSTRUCT_RESPONSE_FORMAT = {
     "type": "object",
@@ -45,22 +47,26 @@ RECONSTRUCT_RESPONSE_FORMAT = {
                     "speaker": {"type": "string"},
                     "startSec": {"type": "number"},
                     "endSec": {"type": "number"},
-                    "text": {"type": "string"},
-                    "sourceSegmentIds": {
+                    "text": {"type": "string", "minLength": 1},
+                    "segmentIndexes": {
                         "type": "array",
-                        "items": {"type": "string"},
+                        "items": {"type": "integer", "minimum": 1},
                         "minItems": 1,
+                    },
+                    "priorBlockIndexes": {
+                        "type": "array",
+                        "items": {"type": "integer", "minimum": 1},
                     },
                 },
                 "required": [
                     "speaker", "startSec", "endSec", "text",
-                    "sourceSegmentIds",
+                    "segmentIndexes",
                 ],
             },
         },
-        "droppedBlockIds": {
+        "droppedPriorBlockIndexes": {
             "type": "array",
-            "items": {"type": "string"},
+            "items": {"type": "integer", "minimum": 1},
         },
     },
     "required": ["blocks"],
@@ -86,9 +92,9 @@ RECONSTRUCT_SYSTEM_PROMPT = (
     "\"remove the last sentence\" or similar, rewrite the reconstructed "
     "speech to the corrected final wording or instruction result. Raw ASR "
     "segments remain unchanged.\n"
-    "Each output block must supply sourceSegmentIds chosen from the provided "
-    "raw segment ids; cover every provided raw segment exactly once and never "
-    "reference unknown ids.\n"
+    "Each output block must supply segmentIndexes chosen from the numbered "
+    "raw segments (1..N); cover every provided raw segment number exactly "
+    "once and never use a number outside 1..N.\n"
     "Return one JSON object only, with no markdown fences or prose, in this "
     "exact schema:\n"
     + RECONSTRUCT_OUTPUT_SCHEMA
@@ -218,14 +224,10 @@ def context_tail_blocks(blocks, max_chars):
 
 
 def _prior_block_label(block, index):
-    block_id = str(block.get("id") or "").strip() or f"prior-{index}"
-    source_ids = ", ".join(
-        str(sid) for sid in (block.get("sourceSegmentIds") or []) if sid)
     modified = int(block.get("modifiedRevision") or 0)
     noted = int(block.get("notedRevision") or 0)
     state = "settled" if modified > 0 and noted == modified else "unnoted"
-    return (f"{index}. block {block_id} ({state}) "
-            f"sourceSegmentIds=[{source_ids}] {_render_block(block)}")
+    return f"{index}. ({state}) {_render_block(block)}"
 
 
 def build_reconstruct_prompt(previous_text, dirty_segments, prior_blocks=None):
@@ -233,22 +235,20 @@ def build_reconstruct_prompt(previous_text, dirty_segments, prior_blocks=None):
 
     ``previous_text`` is the read-only rendered transcript tail; the dirty
     segments are the required input the answer must cover, each shown with its
-    id, timestamp range, speaker and verbatim text.  ``prior_blocks`` are the
-    earlier blocks the answer may revise, merge or explicitly drop when the
-    new speech gives a spoken correction/editing instruction; blocks omitted
+    1-based number, timestamp range, speaker and verbatim text.  ``prior_blocks``
+    are the earlier blocks the answer may revise, merge or explicitly drop when
+    the new speech gives a spoken correction/editing instruction; blocks omitted
     from that editable set remain read-only context.
     """
     previous = str(previous_text or "").strip() or "(none)"
     segment_lines = []
     for index, segment in enumerate(dirty_segments or [], start=1):
-        seg_id = _segment_id(segment)
         start = _segment_start(segment)
         end = max(start, _segment_end(segment))
         speaker = str(_value(segment, "speaker", "") or "").strip() or "Speaker"
         text = str(_value(segment, "text", "") or "").strip()
         segment_lines.append(
-            f"{index}. id={seg_id} "
-            f"[{format_timestamp(start)}-{format_timestamp(end)}] "
+            f"{index}. [{format_timestamp(start)}-{format_timestamp(end)}] "
             f"{speaker}: {text}"
         )
     prior = [item for item in (prior_blocks or []) if isinstance(item, dict)]
@@ -269,22 +269,24 @@ def build_reconstruct_prompt(previous_text, dirty_segments, prior_blocks=None):
             "",
         ])
     parts.extend([
-        "### RAW ASR SEGMENTS TO RECONSTRUCT",
+        "### RAW ASR SEGMENTS TO RECONSTRUCT (numbered "
+        f"1..{len(dirty_segments or [])})",
         "\n".join(segment_lines) or "(none)",
         "",
-        "Reconstruct all raw segments above into faithful continuous speech. "
-        "Cover every provided raw segment id exactly once, honour spoken "
-        "self-corrections, and output only the JSON object in this schema:",
+        "Reconstruct all numbered raw segments above into faithful continuous "
+        "speech. Cover every provided segment number exactly once using "
+        "segmentIndexes, honour spoken self-corrections, and output only the "
+        "JSON object in this schema:",
         RECONSTRUCT_OUTPUT_SCHEMA,
     ])
     if prior:
         parts.append(
-            "Prior blocks are context: keep each unchanged unless new speech "
-            "merges with it or the speaker explicitly corrects/edits it. To "
-            "revise or merge a prior block, include its sourceSegmentIds in "
-            "the output block. If a spoken editing instruction removes a "
-            "prior block, name that prior block id in an optional "
-            "\"droppedBlockIds\" array on the same JSON object; never drop a "
+            f"PRIOR BLOCKS are numbered 1..{len(prior)}. Keep each unchanged "
+            "unless new speech merges with it or the speaker explicitly "
+            "corrects/edits it. To revise or merge prior block number K, "
+            "include K in that output block's priorBlockIndexes array. If a "
+            "spoken editing instruction removes prior block number K, list K "
+            "in the top-level droppedPriorBlockIndexes array; never drop a "
             "prior block silently.")
     return "\n".join(parts)
 
@@ -330,11 +332,14 @@ def parse_reconstruction_result(raw, window_segments, prior_blocks=None):
 
     The required dirty window segments must all be covered exactly once unless
     they belong to an explicitly dropped prior block (a spoken editing
-    instruction such as "remove the last sentence").  Prior blocks may be
-    revised or merged by naming their source ids in output blocks; omitting a
-    prior block entirely requires naming it in ``droppedBlockIds`` so no
-    context is lost silently.  Returns the content-only blocks plus the prior
-    block ids that were revised or explicitly dropped.
+    instruction such as "remove the last sentence").  The model-facing form
+    uses 1-based ``segmentIndexes`` / ``priorBlockIndexes`` and top-level
+    ``droppedPriorBlockIndexes``; legacy answers naming ``sourceSegmentIds`` /
+    ``droppedBlockIds`` are also accepted.  Prior blocks may be revised or
+    merged by including their prior index (or source ids); omitting a prior
+    block entirely requires dropping it explicitly so no context is lost
+    silently.  Returns the content-only blocks plus the prior block ids that
+    were revised or explicitly dropped.
     """
     data = _json_object(raw)
     raw_blocks = data.get("blocks")
@@ -344,6 +349,7 @@ def parse_reconstruction_result(raw, window_segments, prior_blocks=None):
     prior_list = [item for item in (prior_blocks or [])
                   if isinstance(item, dict)]
     prior_by_id = {}
+    prior_order = []
     prior_sources = {}
     prior_source_blocks = {}
     for item in prior_list:
@@ -354,6 +360,7 @@ def parse_reconstruction_result(raw, window_segments, prior_blocks=None):
             raise LiveNoteError(
                 f"duplicate prior block id '{block_id}' in reconstruction")
         prior_by_id[block_id] = item
+        prior_order.append(block_id)
         ids = [str(sid).strip()
                for sid in (item.get("sourceSegmentIds") or [])
                if str(sid).strip()]
@@ -377,6 +384,25 @@ def parse_reconstruction_result(raw, window_segments, prior_blocks=None):
             if block_id in dropped_ids:
                 raise LiveNoteError(
                     f"droppedBlockIds repeated prior block id '{block_id}'")
+            dropped_ids.append(block_id)
+    raw_dropped_indexes = data.get("droppedPriorBlockIndexes")
+    if raw_dropped_indexes is not None:
+        if not isinstance(raw_dropped_indexes, list):
+            raise LiveNoteError(
+                "droppedPriorBlockIndexes must be a list of prior block indexes")
+        for raw_index in raw_dropped_indexes:
+            if isinstance(raw_index, bool) or not isinstance(raw_index, int):
+                raise LiveNoteError(
+                    "droppedPriorBlockIndexes named an invalid prior block index")
+            if raw_index < 1 or raw_index > len(prior_order):
+                raise LiveNoteError(
+                    "droppedPriorBlockIndexes named unknown prior block index "
+                    f"{raw_index}")
+            block_id = prior_order[raw_index - 1]
+            if block_id in dropped_ids:
+                raise LiveNoteError(
+                    "droppedPriorBlockIndexes repeated prior block index "
+                    f"{raw_index}")
             dropped_ids.append(block_id)
     dropped_sources = set()
     for block_id in dropped_ids:
@@ -414,6 +440,51 @@ def parse_reconstruction_result(raw, window_segments, prior_blocks=None):
                 }
                 prior_anchors[sid] = anchor
             by_id[sid] = anchor
+
+    # Translate the model-facing integer references into actual raw segment
+    # ids before the strict validator runs.  Legacy string ``sourceSegmentIds``
+    # answers remain accepted for parser callers and fallback prompts.
+    for block_index, item in enumerate(raw_blocks, start=1):
+        if not isinstance(item, dict):
+            continue
+        has_segment_indexes = "segmentIndexes" in item
+        has_prior_indexes = "priorBlockIndexes" in item
+        if not has_segment_indexes and not has_prior_indexes:
+            continue
+        combined = []
+        legacy_ids = item.get("sourceSegmentIds")
+        if isinstance(legacy_ids, list):
+            combined.extend(legacy_ids)
+        raw_segments = item.get("segmentIndexes")
+        if raw_segments is not None:
+            if not isinstance(raw_segments, list):
+                raise LiveNoteError(
+                    f"block {block_index} segmentIndexes must be a list")
+            for raw_index in raw_segments:
+                if isinstance(raw_index, bool) or not isinstance(raw_index, int):
+                    raise LiveNoteError(
+                        f"block {block_index} named an invalid source segment index")
+                if raw_index < 1 or raw_index > len(window_ids):
+                    raise LiveNoteError(
+                        f"block {block_index} named unknown source segment index "
+                        f"{raw_index}")
+                combined.append(window_ids[raw_index - 1])
+        raw_prior = item.get("priorBlockIndexes")
+        if raw_prior is not None:
+            if not isinstance(raw_prior, list):
+                raise LiveNoteError(
+                    f"block {block_index} priorBlockIndexes must be a list")
+            for raw_index in raw_prior:
+                if isinstance(raw_index, bool) or not isinstance(raw_index, int):
+                    raise LiveNoteError(
+                        f"block {block_index} named an invalid prior block index")
+                if raw_index < 1 or raw_index > len(prior_order):
+                    raise LiveNoteError(
+                        f"block {block_index} named unknown prior block index "
+                        f"{raw_index}")
+                prior_block_id = prior_order[raw_index - 1]
+                combined.extend(prior_sources.get(prior_block_id) or [])
+        item["sourceSegmentIds"] = combined
 
     run_by_id = {}
     run = 0

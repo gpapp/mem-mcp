@@ -2978,7 +2978,6 @@ async def _refresh_transcript(job: dict) -> None:
             str(segment.get("id") or "").strip()
             for segment in window if str(segment.get("id") or "").strip()
         }
-        context = context_tail_blocks(blocks, LIVE_WINDOW // 2)
         # Prior blocks that may be revised/merged: every unnoted block and a
         # bounded tail of settled blocks.  Blocks intersecting this raw window
         # are already being replaced, so they are not prior context.
@@ -3019,6 +3018,19 @@ async def _refresh_transcript(job: dict) -> None:
                 continue
             seen_prior.add(block_id)
             editable_prior.append(existing)
+        # Editable prior blocks already carry their text in PRIOR BLOCKS;
+        # repeating them in read-only context makes the small model merge or
+        # duplicate them, so keep only older settled context there.
+        editable_ids = {
+            str(item.get("id") or "").strip()
+            for item in editable_prior
+        }
+        context = context_tail_blocks(
+            [item for item in blocks
+             if not (isinstance(item, dict)
+                     and str(item.get("id") or "").strip() in editable_ids)],
+            LIVE_WINDOW // 2,
+        )
         prompt = build_reconstruct_prompt(
             render_reconstructed_text(context), window,
             prior_blocks=editable_prior)

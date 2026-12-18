@@ -172,11 +172,11 @@ class ReconstructPromptTests(unittest.TestCase):
         self.assertIn("spoken editing instructions", prompt)
         self.assertIn("sorry, I meant", prompt)
         self.assertIn("remove the last sentence", prompt)
-        self.assertIn("sourceSegmentIds", prompt)
-        self.assertIn("provided raw segment ids", prompt)
+        self.assertIn("segmentIndexes", prompt)
+        self.assertIn("numbered raw segments", prompt)
         self.assertIn('"blocks"', prompt)
         for key in ('"speaker"', '"startSec"', '"endSec"',
-                    '"text"', '"sourceSegmentIds"'):
+                    '"text"', '"segmentIndexes"'):
             self.assertIn(key, prompt)
 
     def test_build_prompt_includes_previous_context_and_raw_segment_lines(self):
@@ -186,21 +186,20 @@ class ReconstructPromptTests(unittest.TestCase):
         ]
         prompt = lt.build_reconstruct_prompt("Earlier transcript text.", segments)
         self.assertIn("Earlier transcript text.", prompt)
-        self.assertIn("id=seg-1", prompt)
-        self.assertIn("[00:05-00:12]", prompt)
-        self.assertIn("Ana: we meet Tuesday", prompt)
-        self.assertIn("id=seg-2", prompt)
-        self.assertIn("[01:10-01:15]", prompt)
-        self.assertIn("Bo: sorry, Wednesday", prompt)
+        self.assertIn("1. [00:05-00:12] Ana: we meet Tuesday", prompt)
+        self.assertIn("2. [01:10-01:15] Bo: sorry, Wednesday", prompt)
         self.assertIn('"blocks"', prompt)
-        self.assertIn('"sourceSegmentIds"', prompt)
+        self.assertIn('"segmentIndexes"', prompt)
+        self.assertNotIn("seg-1", prompt)
+        self.assertNotIn("seg-2", prompt)
 
     def test_build_prompt_marks_missing_previous_transcript_as_none(self):
         prompt = lt.build_reconstruct_prompt("   ", [raw("seg-1", 0, "hello")])
         self.assertIn("(none)", prompt)
-        self.assertIn("id=seg-1", prompt)
+        self.assertIn("1. [00:00-00:05] Ana: hello", prompt)
+        self.assertNotIn("seg-1", prompt)
 
-    def test_structured_output_schema_requires_blocks_and_source_segment_ids(self):
+    def test_structured_output_schema_requires_blocks_and_segment_indexes(self):
         schema = lt.RECONSTRUCT_RESPONSE_FORMAT
         self.assertEqual(schema["type"], "object")
         self.assertIn("blocks", schema["required"])
@@ -209,15 +208,21 @@ class ReconstructPromptTests(unittest.TestCase):
         block_schema = blocks["items"]
         self.assertEqual(
             set(block_schema["required"]),
-            {"speaker", "startSec", "endSec", "text", "sourceSegmentIds"},
+            {"speaker", "startSec", "endSec", "text", "segmentIndexes"},
         )
-        source_ids = block_schema["properties"]["sourceSegmentIds"]
-        self.assertEqual(source_ids["type"], "array")
-        self.assertEqual(source_ids["items"]["type"], "string")
-        self.assertGreaterEqual(int(source_ids.get("minItems") or 0), 1)
-        dropped = schema["properties"]["droppedBlockIds"]
+        self.assertGreaterEqual(
+            int(block_schema["properties"]["text"].get("minLength") or 0), 1)
+        indexes = block_schema["properties"]["segmentIndexes"]
+        self.assertEqual(indexes["type"], "array")
+        self.assertEqual(indexes["items"]["type"], "integer")
+        self.assertGreaterEqual(int(indexes["items"].get("minimum") or 0), 1)
+        self.assertGreaterEqual(int(indexes.get("minItems") or 0), 1)
+        prior_indexes = block_schema["properties"]["priorBlockIndexes"]
+        self.assertEqual(prior_indexes["type"], "array")
+        self.assertEqual(prior_indexes["items"]["type"], "integer")
+        dropped = schema["properties"]["droppedPriorBlockIndexes"]
         self.assertEqual(dropped["type"], "array")
-        self.assertEqual(dropped["items"]["type"], "string")
+        self.assertEqual(dropped["items"]["type"], "integer")
 
 
 class ParseReconstructionTests(unittest.TestCase):
@@ -421,8 +426,64 @@ class ParseReconstructionTests(unittest.TestCase):
             "Settled.", [raw("s2", 5, "actually changed")],
             prior_blocks=prior)
         self.assertIn("PRIOR BLOCKS", prompt)
-        self.assertIn("block b1 (settled)", prompt)
-        self.assertIn("droppedBlockIds", prompt)
+        self.assertIn("1. (settled)", prompt)
+        self.assertIn("priorBlockIndexes", prompt)
+        self.assertIn("droppedPriorBlockIndexes", prompt)
+        self.assertNotIn("b1", prompt)
+        self.assertNotIn("s1", prompt)
+
+    def test_parse_maps_indexed_window_and_prior_references_to_segment_ids(self):
+        prior = [{**block("b1", 1, 0, "Meet Tuesday.",
+                          source_ids=["s1"]),
+                  "modifiedRevision": 2, "notedRevision": 2}]
+        window = [raw("s2", 5, "actually Wednesday", end=8),
+                  raw("s3", 10, "and notes", end=12)]
+        result = lt.parse_reconstruction_result(
+            json.dumps({"blocks": [
+                {"speaker": "Ana", "text": "Meet Wednesday.",
+                 "segmentIndexes": [1], "priorBlockIndexes": [1]},
+                {"speaker": "Ana", "text": "And notes.",
+                 "segmentIndexes": [2]},
+            ]}),
+            window, prior_blocks=prior)
+        self.assertEqual(len(result["blocks"]), 2)
+        self.assertEqual(
+            sorted(result["blocks"][0]["sourceSegmentIds"]), ["s1", "s2"])
+        self.assertEqual(result["blocks"][1]["sourceSegmentIds"], ["s3"])
+        self.assertEqual(result["editedBlockIds"], ["b1"])
+        self.assertEqual(result["droppedBlockIds"], [])
+
+    def test_parse_maps_dropped_prior_block_indexes(self):
+        prior = [{**block("b1", 1, 0, "Delete this.",
+                          source_ids=["s1"]),
+                  "modifiedRevision": 2, "notedRevision": 2}]
+        window = [raw("s2", 5, "new speech", end=8)]
+        result = lt.parse_reconstruction_result(
+            json.dumps({"blocks": [
+                {"speaker": "Ana", "text": "New speech.",
+                 "segmentIndexes": [1]},
+            ], "droppedPriorBlockIndexes": [1]}),
+            window, prior_blocks=prior)
+        self.assertEqual(result["blocks"][0]["sourceSegmentIds"], ["s2"])
+        self.assertEqual(result["droppedBlockIds"], ["b1"])
+        self.assertEqual(result["editedBlockIds"], [])
+
+    def test_parse_rejects_out_of_range_index_references(self):
+        window = [raw("s1", 0, "hello", end=5)]
+        with self.assertRaisesRegex(ln.LiveNoteError,
+                                    "unknown source segment index"):
+            lt.parse_reconstruction_result(
+                json.dumps({"blocks": [{
+                    "speaker": "Ana", "text": "Hello.",
+                    "segmentIndexes": [2]}]}),
+                window)
+        with self.assertRaisesRegex(ln.LiveNoteError,
+                                    "unknown prior block index"):
+            lt.parse_reconstruction_result(
+                json.dumps({"blocks": [{
+                    "speaker": "Ana", "text": "Hello.",
+                    "segmentIndexes": [1], "priorBlockIndexes": [1]}]}),
+                window)
 
 
 class BlocksToNoteSegmentsTests(unittest.TestCase):
@@ -1298,14 +1359,16 @@ class TranscriptInvalidationTests(unittest.TestCase):
 
 
 def reconstruct_reply(prompt, texts=None):
-    """A valid reconstruction answer covering every raw id in the prompt."""
-    ids = re.findall(r"^\d+\. id=(\S+)", prompt, re.M)
+    """A valid indexed reconstruction answer covering every numbered segment."""
+    raw_section = prompt.split("### RAW ASR SEGMENTS TO RECONSTRUCT", 1)[-1]
+    indexes = [int(num) for num in re.findall(r"^(\d+)\. \[", raw_section, re.M)]
     blocks = []
-    for sid in ids:
+    for index in indexes:
         blocks.append({
             "speaker": "Ana",
-            "text": (texts or {}).get(sid, f"Corrected {sid}."),
-            "sourceSegmentIds": [sid],
+            "text": (texts or {}).get(str(index),
+                                      f"Corrected segment {index}."),
+            "segmentIndexes": [index],
         })
     return json.dumps({"blocks": blocks})
 
@@ -1713,12 +1776,12 @@ class TranscriptJobTests(unittest.TestCase):
         first_prompt = harness.llm_calls[0]["prompt"]
         second_prompt = harness.llm_calls[1]["prompt"]
         self.assertIn("(none)", first_prompt)
-        self.assertIn("id=s1", first_prompt)
-        self.assertNotIn("id=s2", first_prompt)
-        self.assertIn("id=s2", second_prompt)
-        self.assertIn("id=s3", second_prompt)
-        self.assertNotIn("id=s1", second_prompt)
-        self.assertIn("[00:00] Ana: Corrected s1.", second_prompt)
+        self.assertIn("1. [00:00-00:05] Ana: meet Tuesday", first_prompt)
+        self.assertNotIn("sorry", first_prompt)
+        self.assertIn("1. [00:05-00:10] Ana: sorry", second_prompt)
+        self.assertIn("2. [00:10-00:15] Ana: Wednesday", second_prompt)
+        self.assertNotIn("meet Tuesday", second_prompt)
+        self.assertIn("[00:00] Ana: Corrected segment 1.", second_prompt)
         self.assertEqual(
             [call["label"] for call in harness.llm_calls],
             ["live_transcript tr-1 w1/2", "live_transcript tr-1 w2/2"],
@@ -1806,15 +1869,17 @@ class TranscriptJobTests(unittest.TestCase):
         self.assertEqual(first_transcript["revision"], 1)
         self.assertEqual(first_transcript["throughSeq"], 1)
         self.assertEqual(
-            first_transcript["text"], "[00:00] Ana: Corrected s1.")
+            first_transcript["text"], "[00:00] Ana: Corrected segment 1.")
         self.assertEqual(
             updates[1][1]["transcript"]["revision"], 2)
         self.assertEqual(
             updates[1][1]["transcript"]["throughSeq"], 3)
-        self.assertIn(
-            "Corrected s2.", updates[1][1]["transcript"]["text"])
-        self.assertIn(
-            "Corrected s3.", updates[1][1]["transcript"]["text"])
+        self.assertEqual(
+            updates[1][1]["transcript"]["text"],
+            "[00:00] Ana: Corrected segment 1.\n\n"
+            "[00:05] Ana: Corrected segment 1.\n\n"
+            "[00:10] Ana: Corrected segment 2.",
+        )
 
     def test_first_reconstruction_preserves_existing_consumed_note(self):
         consumed = _TranscriptJobHarness([
@@ -1841,10 +1906,12 @@ class TranscriptJobTests(unittest.TestCase):
             len(mixed.llm_calls), 2,
             msg="windows must not merge different consumed states",
         )
-        self.assertIn("id=s1", mixed.llm_calls[0]["prompt"])
-        self.assertNotIn("id=s2", mixed.llm_calls[0]["prompt"])
-        self.assertIn("id=s2", mixed.llm_calls[1]["prompt"])
-        self.assertNotIn("id=s1", mixed.llm_calls[1]["prompt"])
+        self.assertIn("1. [00:00-00:05] Ana: old",
+                      mixed.llm_calls[0]["prompt"])
+        self.assertNotIn("new", mixed.llm_calls[0]["prompt"])
+        self.assertIn("1. [00:05-00:10] Ana: new",
+                      mixed.llm_calls[1]["prompt"])
+        self.assertNotIn("old", mixed.llm_calls[1]["prompt"])
         blocks = mixed.transcript["blocks"]
         first = next(item for item in blocks
                      if "s1" in item["sourceSegmentIds"])
@@ -1999,8 +2066,13 @@ class TranscriptJobTests(unittest.TestCase):
         self._run_job(namespace)
         prompt = harness.llm_calls[0]["prompt"]
         self.assertIn("PRIOR BLOCKS", prompt)
-        self.assertIn("block b1", prompt)
-        self.assertIn("sourceSegmentIds=[s1]", prompt)
+        self.assertIn("1. (unnoted)", prompt)
+        self.assertNotIn("b1", prompt)
+        self.assertNotIn("s1", prompt)
+        self.assertEqual(
+            prompt.count("We should meet."), 1,
+            msg="editable prior blocks must not be duplicated as read-only context",
+        )
         self.assertEqual(len(harness.commits), 1)
         self.assertEqual(harness.commits[0]["base_revision"], 1)
         self.assertEqual(harness.commits[0]["included_segment_ids"], ["s2"])
@@ -2042,7 +2114,7 @@ class TranscriptJobTests(unittest.TestCase):
         )
         namespace = harness.namespace()
         self._run_job(namespace)
-        self.assertIn("block b1 (settled)", harness.llm_calls[0]["prompt"])
+        self.assertIn("1. (settled)", harness.llm_calls[0]["prompt"])
         self.assertEqual(len(harness.commits), 1)
         self.assertEqual(harness.commits[0]["base_revision"], 2)
         blocks = harness.transcript["blocks"]
@@ -3304,7 +3376,7 @@ class PausePipelineTests(unittest.TestCase):
             self.assertEqual(start["dirty"], 0)
             self.assertEqual(
                 [item["text"] for item in start["blocks"]],
-                ["Corrected s1."],
+                ["Corrected segment 1."],
             )
 
             # Second pause with nothing new: no reconstruction and no note job.
@@ -3357,7 +3429,7 @@ class PausePipelineTests(unittest.TestCase):
         self.assertEqual(len(harness.note_starts), 1)
         start = harness.note_starts[0]
         self.assertEqual(start["commits"], 1)
-        self.assertEqual(start["blocks"][0]["text"], "Corrected s1.")
+        self.assertEqual(start["blocks"][0]["text"], "Corrected segment 1.")
         self.assertEqual(
             harness.llm_calls[0]["history"][0]["content"],
             lt.RECONSTRUCT_SYSTEM_PROMPT,
