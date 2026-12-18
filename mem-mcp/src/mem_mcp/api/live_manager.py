@@ -1410,7 +1410,7 @@ def db_list_reconstructable_segments(
 def db_commit_transcript_revision(
         transcription_id: str, user_id: str, blocks: list,
         included_segment_ids: list, through_seq: int,
-        base_revision: int) -> Optional[dict]:
+        base_revision: int, source_texts: Optional[dict] = None) -> Optional[dict]:
     """Commit one reconstructed transcript window at a new revision.
 
     The revision guard is evaluated in the write query: a stale
@@ -1454,18 +1454,31 @@ def db_commit_transcript_revision(
             return None
         updated = _transcript_dict(row)
         if segment_ids:
+            texts = {
+                str(k): str(v)
+                for k, v in (source_texts or {}).items()
+                if str(k).strip()
+            }
+            marked = [
+                {"id": sid, "text": texts.get(sid)}
+                for sid in segment_ids
+            ]
             s.run(
                 """
+                UNWIND $marked AS mark
                 MATCH (t:Transcription {id: $id, userId: $userId})
                       -[:HAS_SEGMENT]->(seg:TranscriptionSegment {
-                          userId: $userId
+                          userId: $userId, id: mark.id
                       })
-                WHERE seg.id IN $segmentIds
-                SET seg.reconstructedRevision = $revision,
-                    seg.reconstructedSourceText = seg.text
+                SET seg.reconstructedSourceText =
+                        coalesce(mark.text, seg.text),
+                    seg.reconstructedRevision = CASE
+                        WHEN seg.text = coalesce(mark.text, seg.text)
+                        THEN $revision
+                        ELSE 0 END
                 """,
                 id=transcription_id, userId=user_id,
-                segmentIds=segment_ids,
+                marked=marked,
                 revision=updated["revision"],
             )
     return updated
@@ -3236,45 +3249,6 @@ async def _refresh_transcript(job: dict) -> None:
             sid for sid, fingerprint in window_fingerprint.items()
             if current_segments.get(sid) != fingerprint
         }
-        changed_kept_sources = set()
-        if changed_ids:
-            for existing in blocks:
-                if not isinstance(existing, dict):
-                    continue
-                existing_sources = {
-                    str(sid).strip()
-                    for sid in (existing.get("sourceSegmentIds") or [])
-                    if str(sid).strip()
-                }
-                if existing_sources & changed_ids:
-                    changed_kept_sources.update(existing_sources)
-        if changed_ids:
-            parsed = [
-                content for content in parsed
-                if not ({
-                    str(sid).strip()
-                    for sid in (content.get("sourceSegmentIds") or [])
-                    if str(sid).strip()
-                } & (changed_ids | changed_kept_sources))
-            ]
-            active_sources = {
-                str(sid).strip()
-                for content in parsed
-                for sid in (content.get("sourceSegmentIds") or [])
-                if str(sid).strip()
-            }
-            edited_prior_ids = {
-                block_id for block_id in edited_prior_ids
-                if {
-                    str(sid).strip()
-                    for sid in (
-                        prior_by_id.get(block_id, {}).get("sourceSegmentIds")
-                        or []
-                    )
-                    if str(sid).strip()
-                } & active_sources
-            }
-
         window_segments = {}
         seq_by_id = {}
         for position, segment in enumerate(window):
@@ -3327,14 +3301,8 @@ async def _refresh_transcript(job: dict) -> None:
             ]
             block_id = str(existing.get("id") or "").strip()
             intersects_window = bool(set(source_ids) & window_ids)
-            intersects_changed = bool(set(source_ids) & changed_ids)
             explicit_drop = block_id in dropped_prior_ids
             edited_prior = block_id in edited_prior_ids
-            if intersects_changed:
-                # Keep the old processed text visible while its raw segment
-                # grows; the pending suffix carries only the added speech.
-                retained.append(dict(existing))
-                continue
             if intersects_window or explicit_drop or edited_prior:
                 if intersects_window or edited_prior:
                     for sid in source_ids:
@@ -3343,8 +3311,6 @@ async def _refresh_transcript(job: dict) -> None:
             else:
                 retained.append(dict(existing))
 
-        if changed_ids and not parsed and not dropped:
-            continue
         new_revision = current_revision + 1
         created = []
         for content_index, content in enumerate(parsed):
@@ -3439,11 +3405,15 @@ async def _refresh_transcript(job: dict) -> None:
             for sid in (content.get("sourceSegmentIds") or [])
             if str(sid).strip()
         }
-        through_values = []
+        mark_ids = []
         included_ids = []
+        through_values = []
         for segment in window:
             sid = str(segment.get("id") or "").strip()
             if not sid or sid not in processed_source_ids:
+                continue
+            mark_ids.append(sid)
+            if sid in changed_ids:
                 continue
             included_ids.append(sid)
             try:
@@ -3451,9 +3421,14 @@ async def _refresh_transcript(job: dict) -> None:
             except (TypeError, ValueError):
                 through_values.append(0)
         through_seq = max(through_values) if through_values else 0
+        source_texts = {
+            sid: fingerprint[0]
+            for sid, fingerprint in window_fingerprint.items()
+        }
         committed = db_commit_transcript_revision(
-            transcription_id, user_id, combined, included_ids,
-            through_seq=through_seq, base_revision=current_revision)
+            transcription_id, user_id, combined, mark_ids,
+            through_seq=through_seq, base_revision=current_revision,
+            source_texts=source_texts)
         if committed is None:
             raise TranscriptCommitConflict(
                 "the transcript changed while committing a reconstruction window")

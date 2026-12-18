@@ -829,9 +829,9 @@ class TranscriptStorageTests(unittest.TestCase):
         ]
 
         def handler(query, params):
-            if "SET seg.reconstructedRevision = $revision" in query:
+            if "UNWIND $marked AS mark" in query:
                 return _FakeResult(
-                    single={"marked": len(params["segmentIds"])})
+                    single={"marked": len(params["marked"])})
             if "reconstructedRevision = newRevision" in query:
                 return _FakeResult(single={
                     "text": params["text"],
@@ -845,7 +845,8 @@ class TranscriptStorageTests(unittest.TestCase):
         driver = _FakeDriver(handler)
         result = self._commit_fn(driver)(
             "tr-1", "alice", blocks, ["s1", "s2"],
-            through_seq=5, base_revision=2)
+            through_seq=5, base_revision=2,
+            source_texts={"s1": "raw one", "s2": "raw two"})
         expected_text = lt.render_reconstructed_text(blocks)
         self.assertEqual(result, {
             "text": expected_text,
@@ -869,12 +870,19 @@ class TranscriptStorageTests(unittest.TestCase):
         self.assertEqual(json.loads(update_params["blocks"]), blocks)
 
         mark_query, mark_params = queries[1]
-        self.assertIn("SET seg.reconstructedRevision = $revision", mark_query)
-        self.assertIn("seg.id IN $segmentIds", mark_query)
-        self.assertIn("seg.reconstructedSourceText = seg.text", mark_query)
+        self.assertIn("UNWIND $marked AS mark", mark_query)
+        self.assertIn("seg.reconstructedSourceText", mark_query)
+        self.assertIn("WHEN seg.text = coalesce(mark.text, seg.text)",
+                      mark_query)
+        self.assertIn("THEN $revision", mark_query)
+        self.assertIn("ELSE 0 END", mark_query)
         self.assertEqual(mark_params, {
             "id": "tr-1", "userId": "alice",
-            "segmentIds": ["s1", "s2"], "revision": 3,
+            "marked": [
+                {"id": "s1", "text": "raw one"},
+                {"id": "s2", "text": "raw two"},
+            ],
+            "revision": 3,
         })
         self.assertNotIn("seg.speaker", update_query + mark_query)
 
@@ -1622,7 +1630,8 @@ class _TranscriptJobHarness:
         return cleared
 
     def commit(self, transcription_id, user_id, blocks,
-               included_segment_ids, through_seq, base_revision):
+               included_segment_ids, through_seq, base_revision,
+               source_texts=None):
         self.commits.append({
             "transcription_id": transcription_id,
             "user_id": user_id,
@@ -1630,6 +1639,7 @@ class _TranscriptJobHarness:
             "included_segment_ids": list(included_segment_ids or []),
             "through_seq": through_seq,
             "base_revision": base_revision,
+            "source_texts": copy.deepcopy(source_texts or {}),
         })
         current_revision = int(self.transcript.get("revision") or 0)
         if base_revision != current_revision:
@@ -1647,9 +1657,15 @@ class _TranscriptJobHarness:
             "updatedAt": self.now(),
         }
         wanted = set(included_segment_ids or [])
+        texts = source_texts or {}
         for segment in self.segments:
             if segment["id"] in wanted:
-                segment["reconstructedRevision"] = new_revision
+                snapshot = texts.get(segment["id"], segment.get("text"))
+                segment["reconstructedSourceText"] = snapshot
+                if str(segment.get("text") or "") == str(snapshot or ""):
+                    segment["reconstructedRevision"] = new_revision
+                else:
+                    segment["reconstructedRevision"] = 0
         return copy.deepcopy(self.transcript)
 
     async def publish(self, user_id, event_type, payload):
@@ -2529,7 +2545,7 @@ class TranscriptJobTests(unittest.TestCase):
                     [],
                 )
 
-    def test_segment_updated_during_llm_call_stays_unprocessed(self):
+    def test_segment_growing_during_llm_commits_snapshot_and_stays_pending(self):
         def reply(call, _harness):
             # A new ASR slice rewrites the open segment while the model is
             # answering the older snapshot.
@@ -2548,23 +2564,24 @@ class TranscriptJobTests(unittest.TestCase):
 
         self.assertEqual(job["status"], "done")
         self.assertEqual(harness.errors, [])
-        self.assertEqual(harness.commits[-1]["included_segment_ids"], ["s1"])
+        self.assertEqual(harness.commits[-1]["included_segment_ids"], ["s1", "s2"])
         self.assertEqual(harness.commits[-1]["through_seq"], 1)
         self.assertEqual(harness.segments[0]["reconstructedRevision"], 1)
         self.assertEqual(harness.segments[1]["reconstructedRevision"], 0)
+        self.assertEqual(harness.segments[1]["reconstructedSourceText"],
+                         "older words")
         self.assertEqual(harness.segments[1]["text"],
                          "older words plus newer slice")
+        self.assertIn("Corrected segment 2.", harness.transcript["text"])
         self.assertEqual(
             [seg["id"] for seg in harness.list_reconstructable("tr-1", "alice")],
             ["s2"],
         )
-        self.assertNotIn("older words", harness.transcript["text"])
-        self.assertIn("Corrected segment 1.", harness.transcript["text"])
         updates = [payload for _uid, event_type, payload in harness.events
                    if event_type == "live_transcript_updated"]
         self.assertEqual(updates[-1]["reconstructedSegmentIds"], ["s1"])
 
-    def test_changed_segment_keeps_old_block_and_skips_stale_commit(self):
+    def test_growing_segment_replaces_block_with_snapshot_and_stays_dirty(self):
         old_blocks = [
             {**block("b1", 1, 0, "Processed prefix.",
                      source_ids=["s1"]),
@@ -2595,9 +2612,15 @@ class TranscriptJobTests(unittest.TestCase):
 
         self.assertEqual(job["status"], "done")
         self.assertEqual(harness.errors, [])
-        self.assertEqual(harness.commits, [])
-        self.assertEqual(harness.transcript, transcript)
+        self.assertEqual(len(harness.commits), 1)
+        self.assertEqual(harness.commits[0]["included_segment_ids"], ["s1"])
+        self.assertEqual(harness.commits[0]["source_texts"],
+                         {"s1": "first words"})
+        self.assertEqual(harness.transcript["revision"], 3)
         self.assertEqual(harness.segments[0]["reconstructedRevision"], 0)
+        self.assertEqual(harness.segments[0]["reconstructedSourceText"],
+                         "first words")
+        self.assertIn("Corrected segment 1.", harness.transcript["text"])
         self.assertEqual(
             [seg["id"] for seg in harness.list_reconstructable("tr-1", "alice")],
             ["s1"],

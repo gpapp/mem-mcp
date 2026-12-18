@@ -777,10 +777,13 @@ slices grow `seg.text` and the segment API exposes only the added suffix as
 light gray (`.live-pending-raw`) inline at the end of the processed text
 instead of graying the whole segment or adding a separate gray segment block. Once
 reconstruction commits, the new block replaces the old text and
-`reconstructedSegmentIds` marks the raw row processed. The commit checks each
-window segment's raw fingerprint against the LLM snapshot; changed segments
-are not stamped reconstructed, their old block is kept, and a changed-only
-window issues no stale commit. The next pass absorbs them. While
+`reconstructedSegmentIds` marks the raw row processed. If a segment grows while
+the model is answering, the pass still commits the block for the snapshot it
+processed: the new block replaces the old text, `reconstructedSourceText`
+records that snapshot, and the segment's `reconstructedRevision` stays 0 so
+the newer raw suffix remains pending/gray for the next pass. Progressive
+processing therefore never halts waiting for the open segment to become
+stable, and a changed segment is never stamped as fully processed. While
 `MEM_LIVE_BACKGROUND_SUMMARIZE=1`, a per-recording ticker also marks the open
 segment dirty at least every `LIVE_LLM_MAX_INTERVAL_SEC` (10s), even if no new
 slice arrived, and calls `notify_live_segments_stored` so reconstruction runs
