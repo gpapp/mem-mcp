@@ -1194,8 +1194,9 @@ def db_list_reconstructable_segments(
             """
             MATCH (t:Transcription {id: $id, userId: $userId})
                   -[:HAS_SEGMENT]->(seg:TranscriptionSegment {userId: $userId})
-            WHERE seg.reconstructedRevision IS NULL
-               OR seg.reconstructedRevision = 0
+            WHERE (seg.reconstructedRevision IS NULL
+                   OR seg.reconstructedRevision = 0)
+              AND trim(coalesce(seg.text, '')) <> ''
             RETURN seg
             ORDER BY seg.seq ASC
             """,
@@ -1205,6 +1206,8 @@ def db_list_reconstructable_segments(
     for row in rows:
         node = row["seg"]
         item = _segment_dict(node)
+        if not str(item.get("text") or "").strip():
+            continue
         item["reconstructedRevision"] = int(
             node.get("reconstructedRevision") or 0)
         segments.append(item)
@@ -1331,6 +1334,39 @@ def db_mark_transcript_blocks_noted(
     return changed
 
 
+def db_clear_transcript_segment_consumption(
+        transcription_id: str, user_id: str, segment_ids: list) -> int:
+    """Clear note consumption markers on raw segments reopened for a new note.
+
+    Reconstructing a settled block changes its ``modifiedRevision``; the old
+    note no longer accounts for its raw speech, so the raw segment must stop
+    naming that note as its consumer. Returns the number of segments touched.
+    """
+    ids = []
+    seen = set()
+    for sid in (segment_ids or []):
+        sid = str(sid or "").strip()
+        if sid and sid not in seen:
+            seen.add(sid)
+            ids.append(sid)
+    if not ids:
+        return 0
+    driver = _require_driver()
+    with driver.session() as s:
+        row = s.run(
+            """
+            MATCH (t:Transcription {id: $id, userId: $userId})
+                  -[:HAS_SEGMENT]->(seg:TranscriptionSegment {userId: $userId})
+            WHERE seg.id IN $segmentIds
+            REMOVE seg.consumedBy, seg.consumedAt
+            RETURN count(seg) AS cleared
+            """,
+            id=transcription_id, userId=user_id,
+            segmentIds=ids,
+        ).single()
+    return int(row["cleared"] or 0) if row else 0
+
+
 def db_invalidate_transcript_segments(
         transcription_id: str, user_id: str, segment_ids: list) -> dict:
     """Reopen reconstructed blocks whose raw source segments changed.
@@ -1391,6 +1427,7 @@ def db_invalidate_transcript_segments(
                   -[:HAS_SEGMENT]->(seg:TranscriptionSegment {userId: $userId})
             WHERE seg.id IN $segmentIds
             SET seg.reconstructedRevision = 0
+            REMOVE seg.consumedBy, seg.consumedAt
             RETURN seg.id AS id
             ORDER BY seg.seq ASC
             """,
@@ -2346,6 +2383,8 @@ def clear_transcript_job_state(transcription_id: str) -> None:
     with _JOB_LOCK:
         job = _TRANSCRIPT_JOBS.pop(transcription_id, None)
         task = job.get("task") if job else None
+        if job is not None:
+            job["cleared"] = True
     if task is not None and not task.done():
         task.cancel()
     with _CONTINUOUS_LOCK:
@@ -2365,12 +2404,12 @@ def transcript_job_status(transcription_id: str,
         job = _TRANSCRIPT_JOBS.get(transcription_id)
         if job and job.get("userId") == user_id:
             return _transcript_job_public(job)
+    transcript = db_get_transcript(transcription_id, user_id) or {}
     return {
         "transcriptionId": transcription_id,
         "status": "idle",
         "phase": None,
-        "revision": int(
-            transcription.get("reconstructedRevision") or 0),
+        "revision": int(transcript.get("revision") or 0),
         "error": None,
         "startedAt": None,
         "finishedAt": None,
@@ -2387,6 +2426,10 @@ def start_transcript_job(transcription_id: str,
                 and current.get("status") in ("queued", "running"):
             return _transcript_job_public(current)
     dirty = db_list_reconstructable_segments(transcription_id, user_id)
+    dirty = [
+        segment for segment in dirty
+        if str(segment.get("text") or "").strip()
+    ]
     if not dirty:
         raise ValueError("There is no speech to reconstruct yet.")
     transcript = db_get_transcript(transcription_id, user_id) or {}
@@ -2405,6 +2448,15 @@ def start_transcript_job(transcription_id: str,
         "task": None,
     }
     with _JOB_LOCK:
+        finished = [
+            (current.get("finishedAt") or "", job_id, current)
+            for job_id, current in _TRANSCRIPT_JOBS.items()
+            if current.get("status") in ("done", "error", "deferred")
+        ]
+        if len(finished) > 50:
+            finished.sort(key=lambda item: item[0])
+            for _, job_id, _job in finished[:-50]:
+                _TRANSCRIPT_JOBS.pop(job_id, None)
         _TRANSCRIPT_JOBS[transcription_id] = job
     _announce_transcript(job)
     job["task"] = asyncio.create_task(_run_transcript_job(job))
@@ -2417,6 +2469,8 @@ async def _run_transcript_job(job: dict) -> None:
 
     def _set_status(status=None, phase=None, error=None):
         with _JOB_LOCK:
+            if job.get("cleared"):
+                return
             if status is not None:
                 job["status"] = status
             if phase is not None:
@@ -2439,10 +2493,11 @@ async def _run_transcript_job(job: dict) -> None:
             await _refresh_transcript(job)
             _set_status(status="done", phase="done")
     except asyncio.CancelledError:
-        _set_status(status="deferred", phase="deferred")
-        logger.info(
-            "live transcript: transcript job deferred by recording for %s",
-            transcription_id)
+        if not job.get("cleared"):
+            _set_status(status="deferred", phase="deferred")
+            logger.info(
+                "live transcript: transcript job deferred by recording for %s",
+                transcription_id)
     except (NoteJobDeferred, RecordingActiveError) as exc:
         _set_status(status="deferred", phase="deferred", error=str(exc))
     except (LiveNoteTooLong, LiveNoteError) as exc:
@@ -2465,6 +2520,10 @@ async def _refresh_transcript(job: dict) -> None:
     user_id = job["userId"]
     transcription_id = job["transcriptionId"]
     dirty = db_list_reconstructable_segments(transcription_id, user_id)
+    dirty = [
+        segment for segment in dirty
+        if str(segment.get("text") or "").strip()
+    ]
     if not dirty:
         raise ValueError("There is no speech to reconstruct yet.")
 
@@ -2653,6 +2712,18 @@ async def _refresh_transcript(job: dict) -> None:
         if committed is None:
             raise LiveNoteError(
                 "the transcript changed while committing a reconstruction window")
+        if dropped:
+            reopen_ids = []
+            seen_reopen = set()
+            for existing in dropped:
+                for sid in (existing.get("sourceSegmentIds") or []):
+                    sid = str(sid).strip()
+                    if sid and sid not in seen_reopen:
+                        seen_reopen.add(sid)
+                        reopen_ids.append(sid)
+            if reopen_ids:
+                db_clear_transcript_segment_consumption(
+                    transcription_id, user_id, reopen_ids)
         committed_revision = int(committed.get("revision") or 0)
         with _JOB_LOCK:
             job["revision"] = committed_revision

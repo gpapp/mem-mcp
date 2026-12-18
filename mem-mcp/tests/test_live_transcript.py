@@ -488,6 +488,64 @@ class TranscriptStorageTests(unittest.TestCase):
         self.assertIn("ORDER BY seg.seq ASC", query)
         self.assertEqual(params, {"id": "tr-1", "userId": "alice"})
 
+    def test_list_reconstructable_segments_skips_blank_text(self):
+        silent = {"id": "s1", "transcriptionId": "tr-1", "seq": 1,
+                  "startSec": 0.0, "endSec": 2.0, "speaker": "Ana",
+                  "text": "   "}
+        empty = {"id": "s2", "transcriptionId": "tr-1", "seq": 2,
+                 "startSec": 2.0, "endSec": 4.0, "speaker": "Ana",
+                 "text": ""}
+        spoken = {"id": "s3", "transcriptionId": "tr-1", "seq": 3,
+                  "startSec": 4.0, "endSec": 6.0, "speaker": "Bo",
+                  "text": "Real speech."}
+        driver = _FakeDriver(lambda query, params: _FakeResult(rows=[
+            {"seg": silent}, {"seg": empty}, {"seg": spoken}]))
+        namespace = _lift_manager_functions(
+            ("db_list_reconstructable_segments", "_segment_dict", "_stamp"),
+            _require_driver=lambda: driver,
+            Optional=object,
+        )
+        result = namespace["db_list_reconstructable_segments"](
+            "tr-1", "alice")
+        self.assertEqual([item["id"] for item in result], ["s3"])
+        query, _params = driver.sessions[0].queries[0]
+        self.assertIn("trim(coalesce(seg.text", query)
+
+    def test_clear_transcript_segment_consumption_removes_note_markers(self):
+        driver = _FakeDriver(
+            lambda query, params: _FakeResult(single={"cleared": 2}))
+        namespace = _lift_manager_functions(
+            ("db_clear_transcript_segment_consumption",),
+            _require_driver=lambda: driver,
+            Optional=object,
+        )
+        cleared = namespace["db_clear_transcript_segment_consumption"](
+            "tr-1", "alice", ["s1", "s2", "", None])
+        self.assertEqual(cleared, 2)
+        query, params = driver.sessions[0].queries[0]
+        self.assertIn("REMOVE seg.consumedBy, seg.consumedAt", query)
+        self.assertIn("seg.id IN $segmentIds", query)
+        self.assertNotIn("seg.text", query)
+        self.assertNotIn("seg.reconstructedRevision", query)
+        self.assertEqual(params, {
+            "id": "tr-1", "userId": "alice",
+            "segmentIds": ["s1", "s2"],
+        })
+
+        empty_driver = _FakeDriver(
+            lambda query, params: _FakeResult(single={"cleared": 0}))
+        empty_namespace = _lift_manager_functions(
+            ("db_clear_transcript_segment_consumption",),
+            _require_driver=lambda: empty_driver,
+            Optional=object,
+        )
+        self.assertEqual(
+            empty_namespace["db_clear_transcript_segment_consumption"](
+                "tr-1", "alice", []),
+            0,
+        )
+        self.assertEqual(empty_driver.queries, [])
+
     def _commit_fn(self, driver):
         namespace = _lift_manager_functions(
             ("db_commit_transcript_revision", "_transcript_dict",
@@ -811,6 +869,7 @@ class TranscriptInvalidationTests(unittest.TestCase):
 
         reset_query, reset_params = driver.sessions[0].queries[0]
         self.assertIn("SET seg.reconstructedRevision = 0", reset_query)
+        self.assertIn("REMOVE seg.consumedBy, seg.consumedAt", reset_query)
         self.assertIn("WHERE seg.id IN $segmentIds", reset_query)
         self.assertNotIn("seg.text", reset_query)
         self.assertNotIn("seg.speaker", reset_query)
@@ -970,6 +1029,7 @@ class _TranscriptJobHarness:
         self.warnings = []
         self.logs = []
         self.scheduled = []
+        self.consumption_cleared = []
         self.llm_reply = llm_reply
         self.tick = 0
         self.NoteJobDeferred = type("NoteJobDeferred", (RuntimeError,), {})
@@ -1007,8 +1067,6 @@ class _TranscriptJobHarness:
             "userId": user_id,
             "status": "paused",
             "noteId": "note-1",
-            "reconstructedRevision": int(
-                self.transcript.get("revision") or 0),
         }
 
     def get_transcript(self, transcription_id, user_id):
@@ -1018,9 +1076,24 @@ class _TranscriptJobHarness:
         dirty = [
             copy.deepcopy(segment) for segment in self.segments
             if not int(segment.get("reconstructedRevision") or 0)
+            and str(segment.get("text") or "").strip()
         ]
         dirty.sort(key=lambda item: int(item.get("seq") or 0))
         return dirty
+
+    def clear_consumption(self, transcription_id, user_id, segment_ids):
+        ids = [str(sid) for sid in (segment_ids or []) if sid]
+        self.consumption_cleared.append(ids)
+        wanted = set(ids)
+        cleared = 0
+        for segment in self.segments:
+            if segment["id"] in wanted:
+                if segment.get("consumedBy") is not None \
+                        or segment.get("consumedAt") is not None:
+                    cleared += 1
+                segment["consumedBy"] = None
+                segment["consumedAt"] = None
+        return cleared
 
     def commit(self, transcription_id, user_id, blocks,
                included_segment_ids, through_seq, base_revision):
@@ -1134,6 +1207,7 @@ class _TranscriptJobHarness:
             "db_get_transcript": self.get_transcript,
             "db_list_reconstructable_segments": self.list_reconstructable,
             "db_commit_transcript_revision": self.commit,
+            "db_clear_transcript_segment_consumption": self.clear_consumption,
             "RECONSTRUCT_SYSTEM_PROMPT": lt.RECONSTRUCT_SYSTEM_PROMPT,
             "render_reconstructed_text": lt.render_reconstructed_text,
             "context_tail_blocks": lt.context_tail_blocks,
@@ -1205,7 +1279,11 @@ class TranscriptJobTests(unittest.TestCase):
                 self.assertEqual(harness.events, [])
 
     def test_transcript_job_status_and_active_reflect_job_state(self):
-        harness = _TranscriptJobHarness([raw("s1", 0, "hello")])
+        harness = _TranscriptJobHarness(
+            [raw("s1", 0, "hello")],
+            transcript=transcript_snapshot(
+                [], revision=3, throughSeq=2, text="[00:00] Ana: hi"),
+        )
         namespace = harness.namespace()
         self.assertFalse(namespace["transcript_job_active"]("tr-1", "alice"))
         self.assertEqual(
@@ -1214,7 +1292,7 @@ class TranscriptJobTests(unittest.TestCase):
                 "transcriptionId": "tr-1",
                 "status": "idle",
                 "phase": None,
-                "revision": 0,
+                "revision": 3,
                 "error": None,
                 "startedAt": None,
                 "finishedAt": None,
@@ -1465,6 +1543,55 @@ class TranscriptJobTests(unittest.TestCase):
             [segment["text"] for segment in harness.segments],
             ["old raw", "meet Tuesday... sorry Wednesday"],
         )
+        self.assertIsNone(
+            harness.segments[1]["consumedBy"],
+            msg="reopening a settled block must clear raw note markers",
+        )
+        self.assertEqual(harness.consumption_cleared, [["s2"]])
+
+        # Sole-source invalidation: Task 2 drops the block and clears the raw
+        # marker; the re-derived block must still be pending for the next note.
+        invalidated_blocks = [old_blocks[0]]
+        invalidated_transcript = transcript_snapshot(
+            invalidated_blocks, revision=3, throughSeq=2,
+            text=lt.render_reconstructed_text(invalidated_blocks),
+            updatedAt="2026-12-18T10:05:00+00:00",
+        )
+        sole = _TranscriptJobHarness(
+            [
+                {**raw("s1", 0, "old raw", end=5,
+                       consumedBy="note-1"),
+                 "seq": 1, "reconstructedRevision": 2},
+                {**raw("s2", 10, "meet Tuesday... sorry Wednesday",
+                       end=15, consumedBy=None),
+                 "seq": 2, "reconstructedRevision": 0},
+            ],
+            transcript=invalidated_transcript,
+            llm_reply=lambda call, _h: json.dumps({"blocks": [{
+                "speaker": "Ana",
+                "text": "Let's meet Wednesday.",
+                "sourceSegmentIds": ["s2"],
+            }]}),
+        )
+        sole_namespace = sole.namespace()
+        self._run_job(sole_namespace)
+        self.assertEqual(sole.transcript["revision"], 4)
+        sole_blocks = sole.transcript["blocks"]
+        self.assertEqual(
+            next(item for item in sole_blocks
+                 if "s1" in item["sourceSegmentIds"]),
+            old_blocks[0],
+        )
+        rederived = next(item for item in sole_blocks
+                         if "s2" in item["sourceSegmentIds"])
+        self.assertEqual(rederived["text"], "Let's meet Wednesday.")
+        self.assertEqual(rederived["modifiedRevision"], 4)
+        self.assertEqual(
+            rederived["notedRevision"], 0,
+            msg="edited sole-source speech must be picked up by the next note",
+        )
+        self.assertEqual(sole.segments[1]["reconstructedRevision"], 4)
+        self.assertIsNone(sole.segments[1]["consumedBy"])
 
     def test_transcript_job_failure_leaves_previous_transcript_intact(self):
         old_blocks = [
@@ -1625,6 +1752,82 @@ class TranscriptJobTests(unittest.TestCase):
         self.assertEqual(
             [segment["text"] for segment in harness.segments],
             ["first", "second"],
+        )
+
+    def test_blank_dirty_segment_is_not_treated_as_speech(self):
+        harness = _TranscriptJobHarness([raw("s1", 0, "   ")])
+        namespace = harness.namespace()
+
+        async def scenario():
+            with self.assertRaisesRegex(
+                    ValueError, "There is no speech to reconstruct yet."):
+                namespace["start_transcript_job"]("tr-1", "alice")
+            self.assertEqual(namespace["_TRANSCRIPT_JOBS"], {})
+
+        asyncio.run(scenario())
+
+    def test_terminal_transcript_jobs_are_capped(self):
+        harness = _TranscriptJobHarness([raw("s1", 0, "hello")])
+        namespace = harness.namespace()
+        for index in range(60):
+            job_id = f"old-{index:02d}"
+            namespace["_TRANSCRIPT_JOBS"][job_id] = {
+                "transcriptionId": job_id,
+                "userId": "alice",
+                "status": "done",
+                "phase": "done",
+                "revision": 1,
+                "error": None,
+                "startedAt": "2026-12-18T09:00:00+00:00",
+                "finishedAt": f"2026-12-18T09:00:{index:02d}+00:00",
+                "task": None,
+            }
+        self._run_job(namespace)
+        jobs = namespace["_TRANSCRIPT_JOBS"]
+        self.assertIn("tr-1", jobs)
+        self.assertNotIn("old-00", jobs)
+        self.assertLessEqual(len(jobs), 51)
+
+    def test_clearing_active_job_suppresses_stale_deferred_event(self):
+        harness = _TranscriptJobHarness([raw("s1", 0, "hello")])
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def reply(call, state):
+            started.set()
+            await release.wait()
+            return reconstruct_reply(call["prompt"])
+
+        harness.llm_reply = reply
+        namespace = harness.namespace()
+
+        async def scenario():
+            namespace["start_transcript_job"]("tr-1", "alice")
+            job = namespace["_TRANSCRIPT_JOBS"]["tr-1"]
+            task = job["task"]
+            await started.wait()
+            namespace["clear_transcript_job_state"]("tr-1")
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+
+        asyncio.run(scenario())
+        self.assertNotIn("tr-1", namespace["_TRANSCRIPT_JOBS"])
+        self.assertEqual(harness.commits, [])
+        self.assertEqual(
+            [payload["status"]
+             for _uid, event_type, payload in harness.events
+             if event_type == "live_transcript_job"],
+            ["queued", "running"],
+            msg="a cleared job must not announce a deferred state",
+        )
+        self.assertFalse(
+            any("deferred by recording" in message
+                for _level, message in harness.logs),
+            msg=f"cleared job should not log deferred: {harness.logs}",
         )
 
     def test_clear_transcript_job_state_cancels_job_and_timer(self):
