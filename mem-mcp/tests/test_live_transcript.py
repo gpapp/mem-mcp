@@ -1673,6 +1673,8 @@ class _TranscriptJobHarness:
             "is_repeat_abort": ln.is_repeat_abort,
             "LiveNoteError": ln.LiveNoteError,
             "LiveNoteTooLong": ln.LiveNoteTooLong,
+            "TranscriptCommitConflict": type(
+                "TranscriptCommitConflict", (ln.LiveNoteError,), {}),
             "TranscriptReconstructionPending":
                 ln.TranscriptReconstructionPending,
             "NoteJobDeferred": self.NoteJobDeferred,
@@ -2437,6 +2439,39 @@ class TranscriptJobTests(unittest.TestCase):
                      if event_type == "live_transcript_updated"],
                     [],
                 )
+
+    def test_commit_conflict_retries_instead_of_failing_the_job(self):
+        state = {"bumped": False}
+
+        def reply(call, _harness):
+            if not state["bumped"]:
+                # Simulate an ASR slice invalidating the old block while the
+                # model was answering: the revision moves under the commit.
+                state["bumped"] = True
+                _harness.transcript["revision"] = 1
+            return reconstruct_reply(call["prompt"])
+
+        harness = _TranscriptJobHarness(
+            [raw("s1", 0, "hello", end=5)],
+            llm_reply=reply,
+        )
+        namespace = harness.namespace()
+        job = self._run_job(namespace)
+
+        self.assertEqual(len(harness.llm_calls), 2)
+        self.assertEqual([c["base_revision"] for c in harness.commits], [0, 1])
+        self.assertEqual(harness.errors, [])
+        self.assertEqual(job["status"], "done")
+        self.assertEqual(job["phase"], "done")
+        self.assertTrue(job["error"] is None)
+        self.assertEqual(harness.transcript["revision"], 2)
+        self.assertEqual(harness.segments[0]["reconstructedRevision"], 2)
+        self.assertEqual(
+            [payload["status"]
+             for _uid, event_type, payload in harness.events
+             if event_type == "live_transcript_job"],
+            ["queued", "running", "done"],
+        )
 
     def test_dirty_segments_retry_after_restart_or_failed_job(self):
         state = {"fail": True}

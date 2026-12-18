@@ -99,6 +99,16 @@ LIVE_GATE = LivePriorityGate(background_summarize=LIVE_BACKGROUND_SUMMARIZE)
 # least this often, even when no new ASR slice has arrived since the last pass.
 LIVE_LLM_MAX_INTERVAL_SEC = 10.0
 
+
+class TranscriptCommitConflict(LiveNoteError):
+    """A reconstruction window lost its revision CAS race.
+
+    A new ASR slice can invalidate a reconstructed block while the model is
+    answering, bumping the transcript revision. The LLM result is then stale
+    for the new revision, so the job re-runs the dirty pass against fresh
+    state instead of surfacing the collision as an error.
+    """
+
 TRANSCRIPTION_STATUSES = (
     "idle", "recording", "paused", "processing", "deferred", "error",
 )
@@ -2971,7 +2981,22 @@ async def _run_transcript_job(job: dict) -> None:
             job["generation"] = LIVE_GATE.current_generation(user_id)
             job["startedAt"] = job.get("startedAt") or _now()
             _set_status(status="running", phase="reconstructing")
-            await _refresh_transcript(job)
+            attempts = 3
+            for attempt in range(attempts):
+                try:
+                    await _refresh_transcript(job)
+                    break
+                except TranscriptCommitConflict:
+                    if attempt + 1 >= attempts:
+                        raise
+                    logger.info(
+                        "live transcript: reconstruction commit conflicted "
+                        "for %s; retrying against fresh transcript "
+                        "(%d/%d)", transcription_id, attempt + 1, attempts)
+                    with _JOB_LOCK:
+                        job["phase"] = "reconstructing"
+                        job["updatedAt"] = _now()
+                    await asyncio.sleep(0)
             _set_status(status="done", phase="done")
     except asyncio.CancelledError:
         if not job.get("cleared"):
@@ -3292,7 +3317,7 @@ async def _refresh_transcript(job: dict) -> None:
             transcription_id, user_id, combined, included_ids,
             through_seq=through_seq, base_revision=current_revision)
         if committed is None:
-            raise LiveNoteError(
+            raise TranscriptCommitConflict(
                 "the transcript changed while committing a reconstruction window")
         if dropped:
             reopen_ids = []
