@@ -82,6 +82,7 @@ from live_transcript import (
     RECONSTRUCT_RESPONSE_FORMAT,
     RECONSTRUCT_SYSTEM_PROMPT,
     blocks_to_note_segments,
+    build_reconstruct_response_format,
     build_reconstruct_prompt,
     context_tail_blocks,
     parse_reconstruction_json,
@@ -3020,16 +3021,48 @@ async def _refresh_transcript(job: dict) -> None:
             raise LiveNoteTooLong(
                 f"{len(window)} segment(s) do not fit the transcript window: "
                 f"{budget['reason']}")
-        parsed_result = await _call_live_llm(
-            job, prompt, RECONSTRUCT_SYSTEM_PROMPT, budget["budget"],
-            parse=lambda raw, _window=window,
-            _prior=editable_prior: parse_reconstruction_result(
-                raw, _window, prior_blocks=_prior),
-            label=(f"live_transcript {transcription_id} "
-                   f"w{window_index}/{total_windows}"),
-            subject="transcript",
-            response_format=RECONSTRUCT_RESPONSE_FORMAT,
-        )
+        job_label = (f"live_transcript {transcription_id} "
+                     f"w{window_index}/{total_windows}")
+        response_format = build_reconstruct_response_format(
+            len(window), len(editable_prior))
+        try:
+            parsed_result = await _call_live_llm(
+                job, prompt, RECONSTRUCT_SYSTEM_PROMPT, budget["budget"],
+                parse=lambda raw, _window=window,
+                _prior=editable_prior: parse_reconstruction_result(
+                    raw, _window, prior_blocks=_prior),
+                label=job_label,
+                subject="transcript",
+                response_format=response_format,
+            )
+        except LiveNoteError as exc:
+            if not editable_prior:
+                raise
+            # The small live model can still get lost in the prior-block
+            # fields after two attempts.  Retrying with only the dirty raw
+            # window preserves reconstruction progress (and lets the pause
+            # pipeline reach the note stage); prior blocks stay untouched.
+            logger.warning(
+                "live transcript: prior-aware reconstruction failed for %s "
+                "(%s); retrying raw-only", transcription_id, exc)
+            fallback_prompt = build_reconstruct_prompt("", window)
+            fallback_budget = live_output_budget(
+                len(fallback_prompt) + len(RECONSTRUCT_SYSTEM_PROMPT),
+                history_chars=0)
+            if not fallback_budget["ok"]:
+                raise LiveNoteTooLong(
+                    f"{len(window)} segment(s) do not fit the transcript "
+                    f"window: {fallback_budget['reason']}")
+            parsed_result = await _call_live_llm(
+                job, fallback_prompt, RECONSTRUCT_SYSTEM_PROMPT,
+                fallback_budget["budget"],
+                parse=lambda raw, _window=window: parse_reconstruction_result(
+                    raw, _window, prior_blocks=[]),
+                label=f"{job_label} raw-only",
+                subject="transcript",
+                response_format=build_reconstruct_response_format(
+                    len(window), 0),
+            )
         parsed = parsed_result.get("blocks") or []
         dropped_prior_ids = set(parsed_result.get("droppedBlockIds") or [])
         edited_prior_ids = set(parsed_result.get("editedBlockIds") or [])

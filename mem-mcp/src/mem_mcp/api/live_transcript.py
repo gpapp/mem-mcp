@@ -72,6 +72,34 @@ RECONSTRUCT_RESPONSE_FORMAT = {
     "required": ["blocks"],
 }
 
+def build_reconstruct_response_format(segment_count, prior_count=0):
+    """Copy the structured-output schema bounded to one call's index ranges.
+
+    Ollama's grammar enforces ``minimum``/``maximum``, so the model cannot
+    invent an out-of-range raw segment or prior-block index.  Prior-block
+    fields are omitted entirely when the call has no editable priors.
+    """
+    schema = json.loads(json.dumps(RECONSTRUCT_RESPONSE_FORMAT))
+    block_props = schema["properties"]["blocks"]["items"]["properties"]
+    try:
+        segment_max = max(1, int(segment_count or 0))
+    except (TypeError, ValueError):
+        segment_max = 1
+    block_props["segmentIndexes"]["items"]["maximum"] = segment_max
+    try:
+        prior_max = max(0, int(prior_count or 0))
+    except (TypeError, ValueError):
+        prior_max = 0
+    if prior_max > 0:
+        block_props["priorBlockIndexes"]["items"]["maximum"] = prior_max
+        schema["properties"]["droppedPriorBlockIndexes"]["items"][
+            "maximum"] = prior_max
+    else:
+        block_props.pop("priorBlockIndexes", None)
+        schema["properties"].pop("droppedPriorBlockIndexes", None)
+    return schema
+
+
 RECONSTRUCT_SYSTEM_PROMPT = (
     "You reconstruct faithful continuous speech from raw ASR batch segments "
     "of a live recording.\n"

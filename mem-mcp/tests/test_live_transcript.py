@@ -225,6 +225,23 @@ class ReconstructPromptTests(unittest.TestCase):
         self.assertEqual(dropped["items"]["type"], "integer")
 
 
+    def test_structured_output_schema_bounds_indexes_to_current_counts(self):
+        schema = lt.build_reconstruct_response_format(3, 2)
+        props = schema["properties"]["blocks"]["items"]["properties"]
+        self.assertEqual(
+            props["segmentIndexes"]["items"]["maximum"], 3)
+        self.assertEqual(
+            props["priorBlockIndexes"]["items"]["maximum"], 2)
+        self.assertEqual(
+            schema["properties"]["droppedPriorBlockIndexes"]["items"]["maximum"], 2)
+        bare = lt.build_reconstruct_response_format(2, 0)
+        bare_props = bare["properties"]["blocks"]["items"]["properties"]
+        self.assertNotIn("priorBlockIndexes", bare_props)
+        self.assertNotIn("droppedPriorBlockIndexes", bare["properties"])
+        self.assertEqual(
+            bare_props["segmentIndexes"]["items"]["maximum"], 2)
+
+
 class ParseReconstructionTests(unittest.TestCase):
     def window(self):
         return [
@@ -1629,6 +1646,8 @@ class _TranscriptJobHarness:
             "db_clear_transcript_segment_consumption": self.clear_consumption,
             "RECONSTRUCT_SYSTEM_PROMPT": lt.RECONSTRUCT_SYSTEM_PROMPT,
             "RECONSTRUCT_RESPONSE_FORMAT": lt.RECONSTRUCT_RESPONSE_FORMAT,
+            "build_reconstruct_response_format":
+                lt.build_reconstruct_response_format,
             "render_reconstructed_text": lt.render_reconstructed_text,
             "context_tail_blocks": lt.context_tail_blocks,
             "build_reconstruct_prompt": lt.build_reconstruct_prompt,
@@ -1760,8 +1779,14 @@ class TranscriptJobTests(unittest.TestCase):
         self._run_job(namespace)
 
         self.assertEqual(len(harness.llm_calls), 2)
-        for call in harness.llm_calls:
-            self.assertEqual(call["format"], lt.RECONSTRUCT_RESPONSE_FORMAT)
+        self.assertEqual(
+            harness.llm_calls[0]["format"],
+            lt.build_reconstruct_response_format(1, 0),
+        )
+        self.assertEqual(
+            harness.llm_calls[1]["format"],
+            lt.build_reconstruct_response_format(2, 1),
+        )
 
     def test_transcript_job_commits_windows_and_publishes_updates(self):
         harness = _TranscriptJobHarness([
@@ -2079,6 +2104,64 @@ class TranscriptJobTests(unittest.TestCase):
         self.assertIn("Old three.", prior_section)
         self.assertIn("1. (settled)", prior_section)
         self.assertIn("2. (unnoted)", prior_section)
+
+    def test_failed_prior_aware_answer_falls_back_to_raw_only_reconstruction(self):
+        old_blocks = [
+            {**block("b1", 1, 0, "Meet Tuesday.",
+                     source_ids=["s1"]),
+             "modifiedRevision": 2, "notedRevision": 2},
+        ]
+        transcript = transcript_snapshot(
+            old_blocks, revision=2, throughSeq=1,
+            text=lt.render_reconstructed_text(old_blocks),
+            updatedAt="2026-12-18T10:00:00+00:00",
+        )
+
+        def reply(call, _harness):
+            if "PRIOR BLOCKS" in call["prompt"]:
+                return "not json"
+            return reconstruct_reply(
+                call["prompt"], texts={"1": "Recovered new speech."})
+
+        harness = _TranscriptJobHarness(
+            [
+                {**raw("s1", 0, "meet tuesday", end=5,
+                       consumedBy="note-1"),
+                 "seq": 1, "reconstructedRevision": 2},
+                {**raw("s2", 5, "actually wednesday", end=10),
+                 "seq": 2, "reconstructedRevision": 0},
+            ],
+            transcript=transcript,
+            llm_reply=reply,
+        )
+        namespace = harness.namespace()
+        job = self._run_job(namespace)
+        self.assertEqual(job["status"], "done")
+        self.assertEqual(len(harness.llm_calls), 3)
+        self.assertIn("PRIOR BLOCKS", harness.llm_calls[0]["prompt"])
+        self.assertNotIn("PRIOR BLOCKS", harness.llm_calls[2]["prompt"])
+        self.assertEqual(
+            harness.llm_calls[2]["format"],
+            lt.build_reconstruct_response_format(1, 0),
+        )
+        self.assertEqual(
+            harness.commits[0]["included_segment_ids"], ["s2"])
+        blocks = harness.transcript["blocks"]
+        self.assertEqual(len(blocks), 2)
+        self.assertEqual(
+            next(item for item in blocks
+                 if "s1" in item["sourceSegmentIds"]),
+            old_blocks[0],
+        )
+        self.assertEqual(
+            next(item for item in blocks
+                 if "s2" in item["sourceSegmentIds"])["text"],
+            "Recovered new speech.",
+        )
+        self.assertTrue(
+            any("raw-only" in message for message in harness.warnings),
+            msg=harness.logs,
+        )
 
     def test_new_batch_merges_unnoted_prior_block_and_keeps_raw_unchanged(self):
         old_blocks = [

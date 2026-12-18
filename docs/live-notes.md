@@ -185,10 +185,14 @@ the serialized jobs; `live_notes.py` remains stdlib-only.
   resolves those indexes to raw segment ids (and still accepts legacy
   `sourceSegmentIds` / `droppedBlockIds` answers) before strict validation. The
   LLM call also sends Ollama's native JSON-schema mode
-  (`RECONSTRUCT_RESPONSE_FORMAT`) so it cannot omit required fields, emit empty
-  text or return truncated/unquoted JSON (models that reject a format request
-  fall back to plain prompting, with the strict parser still guarding the
-  commit).
+  (`build_reconstruct_response_format`, bounded to that window's and prior
+  tail's counts) so it cannot omit required fields, emit empty text, invent
+  out-of-range indexes or return truncated/unquoted JSON (models that reject a
+  format request fall back to plain prompting, with the strict parser still
+  guarding the commit). If a prior-aware answer still fails validation twice,
+  `_refresh_transcript` retries once with the dirty window only (prior blocks
+  untouched) so a small-model slip does not block the transcript or the
+  pause-triggered note pipeline.
 - **Windows and context.** Dirty raw segments are selected by
   `reconstructedRevision` absent/0 in `seq` order, split by existing
   `segment_windows` without splitting a raw segment, with split points at raw
