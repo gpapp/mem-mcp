@@ -199,6 +199,18 @@ class ReconstructPromptTests(unittest.TestCase):
         self.assertIn("1. [00:00-00:05] Ana: hello", prompt)
         self.assertNotIn("seg-1", prompt)
 
+    def test_reconstruct_prompt_includes_forced_language_directive_when_set(self):
+        segments = [raw("seg-1", 0, "hello")]
+        prompt = lt.build_reconstruct_prompt(
+            "", segments, language="hu")
+        self.assertIn("LANGUAGE DIRECTIVE", prompt)
+        self.assertIn("Hungarian", prompt)
+        self.assertIn("reconstructed transcript", prompt)
+        for value in ("", "auto", None):
+            self.assertNotIn(
+                "LANGUAGE DIRECTIVE",
+                lt.build_reconstruct_prompt("", segments, language=value))
+
     def test_structured_output_schema_requires_blocks_and_segment_indexes(self):
         schema = lt.RECONSTRUCT_RESPONSE_FORMAT
         self.assertEqual(schema["type"], "object")
@@ -1394,7 +1406,8 @@ class _TranscriptJobHarness:
     """In-memory graph, gate, LLM and event bus for the lifted job bodies."""
 
     def __init__(self, segments, *, transcript=None, llm_reply=None,
-                 background=True, transcription_exists=True):
+                 background=True, transcription_exists=True, language=""):
+        self.language = language
         self.segments = []
         for index, segment in enumerate(segments, start=1):
             item = dict(segment)
@@ -1458,6 +1471,7 @@ class _TranscriptJobHarness:
             "userId": user_id,
             "status": "paused",
             "noteId": "note-1",
+            "language": self.language,
         }
 
     def get_transcript(self, transcription_id, user_id):
@@ -2061,6 +2075,16 @@ class TranscriptJobTests(unittest.TestCase):
         )
         self.assertEqual(sole.segments[1]["reconstructedRevision"], 4)
         self.assertIsNone(sole.segments[1]["consumedBy"])
+
+    def test_transcript_job_passes_forced_language_to_reconstruction_prompt(self):
+        harness = _TranscriptJobHarness(
+            [raw("s1", 0, "jó napot", end=5)], language="hu")
+        namespace = harness.namespace()
+        self._run_job(namespace)
+        prompt = harness.llm_calls[0]["prompt"]
+        self.assertIn("LANGUAGE DIRECTIVE", prompt)
+        self.assertIn("Hungarian", prompt)
+        self.assertIn("reconstructed transcript", prompt)
 
     def test_editable_prior_blocks_are_bounded_to_recent_tail(self):
         old_blocks = [
@@ -3881,7 +3905,8 @@ class _NoteJobHarness:
 
     def __init__(self, blocks, *, segments=None, note=None, references=None,
                  background=False, transcription_status="paused",
-                 llm_reply=None, fail_note_write=False):
+                 llm_reply=None, fail_note_write=False, language=""):
+        self.language = language
         self.blocks = copy.deepcopy(blocks)
         self.segments = copy.deepcopy(segments or [])
         self.note = copy.deepcopy(note) if note is not None else None
@@ -3945,6 +3970,7 @@ class _NoteJobHarness:
             "contextId": None,
             "contextName": "Project",
             "noteId": self.note["id"] if self.note else None,
+            "language": self.language,
         }
 
     def get_note(self, transcription_id, user_id):
@@ -4192,6 +4218,27 @@ class _NoteJobHarness:
 
 class NoteFromTranscriptTests(unittest.TestCase):
     """Incremental and rebuild note jobs consume reconstructed blocks only."""
+
+    def test_note_job_passes_forced_language_to_note_prompt(self):
+        blocks = [
+            {**block("b1", 1, 0, "Jó napot kívánok.",
+                     source_ids=["s1"]),
+             "modifiedRevision": 1, "notedRevision": 0},
+        ]
+        harness = _NoteJobHarness(
+            blocks,
+            segments=[{**raw("s1", 0, "jó napot"),
+                       "reconstructedRevision": 1}],
+            note={"id": "note-1", "name": "Live notes", "text": ""},
+            language="hu",
+        )
+        namespace = harness.namespace()
+        harness.run_job(namespace)
+        self.assertTrue(harness.prompts)
+        for prompt in harness.prompts:
+            self.assertIn("LANGUAGE DIRECTIVE", prompt)
+            self.assertIn("Hungarian", prompt)
+            self.assertIn("Write the note in Hungarian", prompt)
 
     def test_incremental_note_uses_only_unnoted_or_reopened_blocks(self):
         blocks = [
@@ -4528,6 +4575,42 @@ class LiveTranscriptPanelTests(unittest.TestCase):
         self.assertIn("first raw", result["segmentsHtml"])
         self.assertIn("No reconstructed speech yet.", result["emptyHtml"])
         self.assertEqual(result["emptyText"], "")
+
+    def test_live_language_select_loads_asr_languages_and_keeps_hu_selection(self):
+        result = self._run([("lang", """
+(async () => {
+  liveLanguagesLoaded = false;
+  liveDetail = { transcription: { id: 't1', language: 'hu' } };
+  const originalGet = api.get;
+  const calls = [];
+  api.get = async function (url) {
+    calls.push(String(url));
+    return {
+      source: 'asr', backend: 'whisper', supports_auto: true,
+      languages: [
+        { code: 'en', name: 'English' },
+        { code: 'hu', name: 'Hungarian' },
+        { code: 'de', name: 'German' },
+      ],
+    };
+  };
+  try {
+    await loadLiveLanguages();
+    const sel = document.getElementById('live-language');
+    return { calls: calls, html: sel.innerHTML, value: sel.value };
+  } finally {
+    api.get = originalGet;
+  }
+})()
+""")])["lang"]
+        self.assertNotIsInstance(result, str, msg=result)
+        self.assertEqual(result["calls"], ["live/languages"])
+        self.assertIn('<option value="auto">Auto language</option>',
+                      result["html"])
+        self.assertIn('<option value="hu">Hungarian</option>',
+                      result["html"])
+        self.assertIn('value="de">German', result["html"])
+        self.assertEqual(result["value"], "hu")
 
     def test_dashboard_subscribes_to_transcript_sse_events(self):
         body = self._body("initSSE")

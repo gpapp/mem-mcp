@@ -68,7 +68,7 @@ import sharing
 import skill_catalogue
 from matching_utils import (MergeDraftTooLarge, execute_merge,
                              format_people_merge_text, merge_draft_output_budget)
-from live_notes import asr_segment
+from live_notes import LIVE_LANGUAGE_FALLBACK, asr_segment
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from sse_starlette.sse import EventSourceResponse
 
@@ -3709,6 +3709,68 @@ async def api_live_transcription_status(request: Request,
 # The value is written here and read only by the WebSocket proxy. No GET ever
 # returns it: `hint` is the last four characters, which is enough to recognise
 # which token is stored and not enough to authenticate with it.
+
+def _live_language_fallback() -> dict:
+    return {
+        "backend": None,
+        "supports_auto": True,
+        "source": "fallback",
+        "languages": [
+            {"code": code, "name": name}
+            for code, name in LIVE_LANGUAGE_FALLBACK
+        ],
+    }
+
+
+async def _live_languages_payload(user_id: str) -> dict:
+    """Language list from asr-mcp, falling back to a small offline list."""
+    fallback = _live_language_fallback()
+    token = await asyncio.to_thread(vault_sessions.get_asr_token, user_id)
+    if not token:
+        return fallback
+    url = mem.asr_languages_url(mem.ASR_WS_URL)
+    if not url:
+        return fallback
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.get(url, headers={"X-API-Key": token})
+        if response.status_code != 200:
+            mem.logger.warning(
+                f"live notes: ASR languages route returned HTTP "
+                f"{response.status_code}")
+            return fallback
+        data = response.json()
+        if not isinstance(data, dict):
+            return fallback
+        languages = []
+        for item in data.get("languages") or []:
+            if not isinstance(item, dict):
+                continue
+            code = str(item.get("code") or "").strip().lower()
+            if not code:
+                continue
+            name = str(item.get("name") or code).strip() or code
+            languages.append({"code": code, "name": name})
+        if not languages:
+            return fallback
+        return {
+            "backend": str(data.get("backend") or ""),
+            "supports_auto": bool(data.get("supports_auto", True)),
+            "source": "asr",
+            "languages": languages,
+        }
+    except Exception as exc:  # noqa: BLE001 -- UI list must still render
+        mem.logger.warning(
+            f"live notes: could not load ASR languages: "
+            f"{type(exc).__name__}: {exc}")
+        return fallback
+
+
+@web_app.get("/api/live/languages", response_class=JSONResponse)
+async def api_live_languages(request: Request):
+    user_id = _require_user(request)
+    return await _live_languages_payload(user_id)
+
 
 @web_app.get("/api/settings/asr-token", response_class=JSONResponse)
 async def api_get_asr_token(request: Request):

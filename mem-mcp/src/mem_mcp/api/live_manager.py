@@ -2192,6 +2192,7 @@ def _preflight_prompt(transcription: dict, note, segments: list,
         working, segments, referenced, candidates,
         client=transcription.get("clientName") or "",
         context=transcription.get("contextName") or "",
+        language=transcription.get("language") or "",
     )
     budget = live_output_budget(len(prompt))
     if not budget["ok"]:
@@ -2937,6 +2938,8 @@ async def _run_transcript_job(job: dict) -> None:
 async def _refresh_transcript(job: dict) -> None:
     user_id = job["userId"]
     transcription_id = job["transcriptionId"]
+    transcription = db_get_transcription(transcription_id, user_id) or {}
+    language = transcription.get("language") or ""
     dirty = _dirty_reconstructable_segments(transcription_id, user_id)
     if not dirty:
         raise ValueError("There is no speech to reconstruct yet.")
@@ -3014,7 +3017,7 @@ async def _refresh_transcript(job: dict) -> None:
         )
         prompt = build_reconstruct_prompt(
             render_reconstructed_text(context), window,
-            prior_blocks=editable_prior)
+            prior_blocks=editable_prior, language=language)
         budget = live_output_budget(
             len(prompt) + len(RECONSTRUCT_SYSTEM_PROMPT), history_chars=0)
         if not budget["ok"]:
@@ -3045,7 +3048,8 @@ async def _refresh_transcript(job: dict) -> None:
             logger.warning(
                 "live transcript: prior-aware reconstruction failed for %s "
                 "(%s); retrying raw-only", transcription_id, exc)
-            fallback_prompt = build_reconstruct_prompt("", window)
+            fallback_prompt = build_reconstruct_prompt(
+                "", window, language=language)
             fallback_budget = live_output_budget(
                 len(fallback_prompt) + len(RECONSTRUCT_SYSTEM_PROMPT),
                 history_chars=0)
@@ -3748,6 +3752,7 @@ async def _refresh_note(job: dict) -> None:
             working, window, referenced, candidates,
             client=transcription.get("clientName") or "",
             context=transcription.get("contextName") or "",
+            language=transcription.get("language") or "",
         )
         budget = live_output_budget(
             len(prompt) + len(LIVE_SYSTEM_PROMPT),
@@ -3833,6 +3838,7 @@ async def _refresh_note(job: dict) -> None:
                 _window, _refs, _cands,
                 client=transcription.get("clientName") or "",
                 context=transcription.get("contextName") or "",
+                language=transcription.get("language") or "",
             )
 
         def parse_answer(text, _allowed=allowed_ids, _refs=referenced):

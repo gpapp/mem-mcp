@@ -193,6 +193,17 @@ the serialized jobs; `live_notes.py` remains stdlib-only.
   `_refresh_transcript` retries once with the dirty window only (prior blocks
   untouched) so a small-model slip does not block the transcript or the
   pause-triggered note pipeline.
+- **Forced language.** A transcription can be set to `auto` or a forced
+  ISO 639-1 code (`hu`, `en`, ...); the chosen language is sent to asr-mcp as
+  the WebSocket `language` query parameter instead of detecting per stream.
+  The Live toolbar loads the backend's language list from
+  `GET /api/live/languages` (a token-authenticated proxy of asr-mcp's
+  `/api/asr/languages`, with a small offline fallback that includes Hungarian)
+  and disables the selector while recording. When a forced language is set,
+  both the reconstruction prompt and the note prompt carry a `LANGUAGE
+  DIRECTIVE` telling the LLM to write that output in the selected language and
+  not translate it; `auto`/empty adds no directive.
+
 - **Windows and context.** Dirty raw segments are selected by
   `reconstructedRevision` absent/0 in `seq` order, split by existing
   `segment_windows` without splitting a raw segment, with split points at raw

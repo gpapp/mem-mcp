@@ -1212,9 +1212,11 @@
                  onchange="renameLiveTranscription()">
           <select id="live-client" onchange="updateLiveScope()" title="Client"></select>
           <select id="live-context" onchange="updateLiveScope()" title="Project"></select>
-          <select id="live-language" onchange="updateLiveLanguage()" title="Language">
+          <select id="live-language" onchange="updateLiveLanguage()"
+                  title="Language — forces ASR, transcript reconstruction and notes">
             <option value="auto">Auto language</option>
             <option value="en">English</option>
+            <option value="hu">Hungarian</option>
             <option value="de">German</option>
             <option value="fr">French</option>
             <option value="es">Spanish</option>
@@ -1955,6 +1957,7 @@
   let liveJob = null;
   let liveTranscriptJob = null;
   let liveLoaded = false;
+  let liveLanguagesLoaded = false;
   let liveLoadInFlight = null;
   let liveLoadedTranscriptionId = null;
   let livePollTimer = null;
@@ -2840,6 +2843,7 @@
     if (tab === 'actions') loadMyActions();
     if (tab === 'live') {
       switchLiveTab(liveTab, {silent: true});
+      loadLiveLanguages();
       loadLive({force: true});
     }
     if (tab === 'setup') {
@@ -3998,6 +4002,35 @@
     return 'Idle';
   }
 
+  async function loadLiveLanguages(force) {
+    if (liveLanguagesLoaded && !force) return;
+    try {
+      const data = await api.get('live/languages');
+      const langs = (data && Array.isArray(data.languages)) ? data.languages : [];
+      const sel = document.getElementById('live-language');
+      if (!sel) return;
+      const current = (liveDetail && liveDetail.transcription &&
+        liveDetail.transcription.language) || sel.value || 'auto';
+      const autoLabel = (data && data.supports_auto === false)
+        ? 'Auto language (English fallback)' : 'Auto language';
+      let html = '<option value="auto">' + escHtml(autoLabel) + '</option>';
+      html += langs.filter(l => l && l.code).map(l =>
+        '<option value="' + escHtml(l.code) + '">' +
+        escHtml(l.name || l.code) + '</option>').join('');
+      const known = current === 'auto' ||
+        langs.some(l => l && String(l.code) === String(current));
+      if (!known && current) {
+        html += '<option value="' + escHtml(current) + '">' +
+          escHtml(current) + '</option>';
+      }
+      sel.innerHTML = html;
+      sel.value = current;
+      liveLanguagesLoaded = true;
+    } catch (e) {
+      // Keep the static fallback options already in the select.
+    }
+  }
+
   async function loadLive(opts) {
     const force = !!(opts && opts.force);
     const staleIf = opts && typeof opts.staleIf === 'function' ? opts.staleIf : null;
@@ -5113,6 +5146,8 @@
       const data = await api.put('settings/asr-token', { token: token });
       if (input) input.value = '';
       renderAsrToken(data || {});
+      liveLanguagesLoaded = false;
+      loadLiveLanguages(true);
       toast('✅ Key saved — live transcription is ready');
     } catch (e) {
       if (e && e.status === 400) {

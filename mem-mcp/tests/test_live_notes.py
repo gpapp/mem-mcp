@@ -149,6 +149,16 @@ class PromptTests(unittest.TestCase):
         values.update(kwargs)
         return ln.build_live_prompt(**values)
 
+    def test_prompt_includes_forced_language_directive_when_set(self):
+        prompt = self.prompt(language="hu")
+        self.assertIn("LANGUAGE DIRECTIVE", prompt)
+        self.assertIn("Hungarian", prompt)
+        self.assertIn("Write the note in Hungarian", prompt)
+        self.assertNotIn("### LANGUAGE", prompt)
+        for value in ("", "auto", None):
+            self.assertNotIn("LANGUAGE DIRECTIVE",
+                             self.prompt(language=value))
+
     def test_prompt_has_exactly_the_four_content_blocks(self):
         prompt = self.prompt()
         for heading in (ln.BLOCK_NOTE, ln.BLOCK_TRANSCRIPT,
@@ -1624,6 +1634,101 @@ class _Handshake(Exception):
     def __init__(self, status_code):
         super().__init__(f"HTTP {status_code}")
         self.status_code = status_code
+
+
+class LiveLanguagePayloadTests(unittest.TestCase):
+    """The live language list comes from asr-mcp, with a useful fallback."""
+
+    def make(self, status=200, data=None, token="asr_secret", error=None):
+        import asyncio
+        import types
+        calls = []
+        messages = []
+
+        class Response:
+            status_code = status
+
+            def json(self):
+                if isinstance(data, BaseException):
+                    raise data
+                return data
+
+        class Client:
+            def __init__(self, timeout=None):
+                self.timeout = timeout
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+            async def get(self, target, headers=None):
+                calls.append((target, dict(headers or {}), self.timeout))
+                if error is not None:
+                    raise error
+                return Response()
+
+        logger = types.SimpleNamespace(
+            info=lambda message: None,
+            warning=messages.append,
+        )
+        namespace = {
+            "asyncio": asyncio,
+            "httpx": types.SimpleNamespace(AsyncClient=Client),
+            "LIVE_LANGUAGE_FALLBACK": ln.LIVE_LANGUAGE_FALLBACK,
+            "mem": types.SimpleNamespace(
+                ASR_WS_URL="ws://asr:8087/api/asr/ws/stream",
+                asr_languages_url=ln.asr_languages_url,
+                logger=logger,
+            ),
+            "vault_sessions": types.SimpleNamespace(
+                get_asr_token=lambda user_id: token),
+        }
+        gui_functions({"_live_language_fallback", "_live_languages_payload"},
+                      namespace)
+        return namespace["_live_languages_payload"], calls, messages
+
+    def test_success_returns_the_asr_language_list(self):
+        import asyncio
+        payload, calls, _ = self.make(
+            status=200,
+            data={"backend": "whisper", "supports_auto": True,
+                  "languages": [{"code": "hu", "name": "Hungarian"},
+                                {"code": "en", "name": "English"},
+                                {"code": "", "name": "bad"},
+                                "junk"]},
+        )
+        result = asyncio.run(payload("alice"))
+        self.assertEqual(result["source"], "asr")
+        self.assertEqual(result["backend"], "whisper")
+        self.assertTrue(result["supports_auto"])
+        self.assertEqual(result["languages"],
+                         [{"code": "hu", "name": "Hungarian"},
+                          {"code": "en", "name": "English"}])
+        self.assertEqual(len(calls), 1)
+        url, headers, timeout = calls[0]
+        self.assertEqual(url, "http://asr:8087/api/asr/languages")
+        self.assertEqual(headers, {"X-API-Key": "asr_secret"})
+        self.assertIsNotNone(timeout)
+
+    def test_missing_token_or_unreachable_asr_falls_back_with_hungarian(self):
+        import asyncio
+        import types
+        no_token, calls, _ = self.make(token=None)
+        result = asyncio.run(no_token("alice"))
+        self.assertEqual(result["source"], "fallback")
+        self.assertEqual(calls, [])
+        codes = [item["code"] for item in result["languages"]]
+        self.assertIn("hu", codes)
+        self.assertIn("en", codes)
+
+        broken, calls, messages = self.make(
+            error=types.SimpleNamespace(status_code=503, json=lambda: {}))
+        result = asyncio.run(broken("alice"))
+        self.assertEqual(result["source"], "fallback")
+        self.assertIn("hu", [item["code"] for item in result["languages"]])
+        self.assertTrue(messages)
 
 
 class AsrTokenProbeTests(unittest.TestCase):

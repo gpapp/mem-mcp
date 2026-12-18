@@ -146,6 +146,52 @@ LIVE_SYSTEM_PROMPT = (
 # trusting prose. They are also the only labels the model is given.
 BLOCK_NOTE = "EXISTING NOTE"
 BLOCK_TRANSCRIPT = "NEW TRANSCRIPT SECTIONS"
+
+# Used only as a prompt label/fallback; unknown codes still work because the
+# code itself is included in the directive.
+LANGUAGE_NAMES = {
+    "ar": "Arabic", "bg": "Bulgarian", "cs": "Czech", "da": "Danish",
+    "de": "German", "el": "Greek", "en": "English", "es": "Spanish",
+    "et": "Estonian", "fi": "Finnish", "fr": "French", "he": "Hebrew",
+    "hi": "Hindi", "hr": "Croatian", "hu": "Hungarian", "id": "Indonesian",
+    "it": "Italian", "ja": "Japanese", "ko": "Korean", "lt": "Lithuanian",
+    "lv": "Latvian", "nl": "Dutch", "no": "Norwegian", "pl": "Polish",
+    "pt": "Portuguese", "ro": "Romanian", "ru": "Russian", "sk": "Slovak",
+    "sl": "Slovenian", "sr": "Serbian", "sv": "Swedish", "tr": "Turkish",
+    "uk": "Ukrainian", "vi": "Vietnamese", "zh": "Chinese",
+}
+
+# The dashboard uses this when asr-mcp has no token or is unreachable, so a
+# forced language (notably Hungarian) can still be chosen offline.
+LIVE_LANGUAGE_FALLBACK = (
+    ("en", "English"),
+    ("hu", "Hungarian"),
+    ("de", "German"),
+    ("fr", "French"),
+    ("es", "Spanish"),
+    ("it", "Italian"),
+)
+
+
+def language_label(language) -> str:
+    """Human label for a forced language code; empty for auto/unset."""
+    code = str(language or "").strip().lower()
+    if not code or code in ("auto", "auto-detect", "none"):
+        return ""
+    name = LANGUAGE_NAMES.get(code)
+    return name or code
+
+
+def language_directive(language, target="output") -> str:
+    """Prompt directive for a forced session language, or empty for auto."""
+    label = language_label(language)
+    if not label:
+        return ""
+    return (
+        f"LANGUAGE DIRECTIVE: The session language is set to {label} "
+        f"({str(language).strip().lower()}). Write the {target} in {label}; "
+        "do not translate it into English or any other language."
+    )
 BLOCK_REFERENCES = "FACTS THIS NOTE REFERENCES TODAY (return the ones to keep)"
 BLOCK_CANDIDATES = "FACTS YOU MAY REFERENCE"
 
@@ -648,7 +694,7 @@ LIVE_TOOLS = [
 
 
 def build_live_prompt(note, segments, referenced, candidates,
-                      client="", context="") -> str:
+                      client="", context="", language="") -> str:
     """The exact user prompt for one summarise call.
 
     Only the four blocks above (and a one-line client/project header) are
@@ -671,6 +717,9 @@ def build_live_prompt(note, segments, referenced, candidates,
 
     header = f"Client: {str(client or '').strip() or '(none identified)'}\n"
     header += f"Project: {str(context or '').strip() or '(none identified)'}"
+    directive = language_directive(language, "note")
+    if directive:
+        header += "\n\n" + directive
 
     return "\n\n".join([
         header,

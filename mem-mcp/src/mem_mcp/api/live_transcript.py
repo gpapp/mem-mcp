@@ -21,7 +21,7 @@ import json
 import math
 import re
 
-from live_notes import LiveNoteError, format_timestamp
+from live_notes import LiveNoteError, format_timestamp, language_directive
 
 RECONSTRUCT_OUTPUT_SCHEMA = (
     '{"blocks":[{"speaker":"Speaker 1","startSec":0.0,"endSec":12.5,'
@@ -258,7 +258,8 @@ def _prior_block_label(block, index):
     return f"{index}. ({state}) {_render_block(block)}"
 
 
-def build_reconstruct_prompt(previous_text, dirty_segments, prior_blocks=None):
+def build_reconstruct_prompt(previous_text, dirty_segments, prior_blocks=None,
+                             language=""):
     """The exact user prompt for one reconstruction call.
 
     ``previous_text`` is the read-only rendered transcript tail; the dirty
@@ -284,11 +285,15 @@ def build_reconstruct_prompt(previous_text, dirty_segments, prior_blocks=None):
         _prior_block_label(item, index)
         for index, item in enumerate(prior, start=1)
     ]
-    parts = [
+    parts = []
+    directive = language_directive(language, "reconstructed transcript")
+    if directive:
+        parts.extend([directive, ""])
+    parts.extend([
         "### PREVIOUS TRANSCRIPT (READ-ONLY CONTEXT)",
         previous,
         "",
-    ]
+    ])
     if prior:
         parts.extend([
             "### PRIOR BLOCKS (EDITABLE ONLY FOR CONTINUATION, MERGE OR "
