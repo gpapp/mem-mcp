@@ -4587,6 +4587,8 @@ class _NoteJobHarness:
             LIVE_GATE=self.gate,
             LIVE_BACKGROUND_SUMMARIZE=self.background,
             LIVE_SYSTEM_PROMPT=ln.LIVE_SYSTEM_PROMPT,
+            GENERAL_NOTE_SYSTEM_PROMPT=ln.GENERAL_NOTE_SYSTEM_PROMPT,
+            note_system_prompt=ln.note_system_prompt,
             LIVE_NOTE_MAX_CHARS=ln.LIVE_NOTE_MAX_CHARS,
             LIVE_TOOLS=ln.LIVE_TOOLS,
             NOTE_CATEGORY="Notes",

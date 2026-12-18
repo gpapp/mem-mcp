@@ -527,8 +527,11 @@ a live note as the thoughts, concepts, topics and ideas spoken out loud — a
 structured map of what was discussed and the ideas derived, not a transcript
 and not only a task list. For a podcast/talk it summarises the topics discussed
 and the ideas, claims, examples, arguments and conclusions the speakers derive;
-action items are derived only when the recording contains them. Scoped
-client/project sessions keep the focus rules above.
+action items are derived only when the recording contains them. Each major
+theme gets its own `## ` section, ordered top-down from general to specific and
+covering why / what / how explicitly (why it matters or came up; what was said
+or proposed; how it works or what follows), omitting an empty level rather than
+inventing content. Scoped client/project sessions keep the focus rules above.
 
 **No client/project scope is its own mode.** A recording without a client and
 project (podcast, talk, interview, personal note) gets an explicit

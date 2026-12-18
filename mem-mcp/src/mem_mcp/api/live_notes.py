@@ -94,6 +94,16 @@ LIVE_SYSTEM_PROMPT = (
     "personal note): do not filter by client or project and do not discard "
     "substantive discussion as unrelated work; cover every distinct topic, "
     "claim, example and conclusion from start to finish.\n\n"
+    "Organize the note top-down, general to specific, with one `## ` section "
+    "per major theme mentioned in the recording. Within each theme, cover the "
+    "why / what / how explicitly and in that order when the transcript "
+    "provides them: why the theme matters or came up (problem, motivation, "
+    "context), what was said or proposed (facts, claims, examples, numbers), "
+    "and how it works or what follows (mechanism, implications, next steps; "
+    "action items may be derived). Use short labeled paragraphs or bullets for "
+    "those levels; omit an empty level rather than inventing content. Start "
+    "with the broad picture before details, and keep each major theme as its "
+    "own section.\n\n"
     "Write the note as Markdown, and structure it rather than compressing it "
     "into one block of prose. Give each topic its own `## ` heading, and under "
     "a heading write one paragraph per thought, with a blank line between "
@@ -163,6 +173,56 @@ LIVE_SYSTEM_PROMPT = (
     "in Markdown -- never a list, never an object, and never one entry per "
     "paragraph. `referencedFactIds` is a list of ids."
 )
+
+GENERAL_NOTE_SYSTEM_PROMPT = (
+    "You write structured notes from a spoken recording transcript. A note "
+    "records the thoughts, concepts, topics and ideas spoken out loud -- a "
+    "structured map of what was discussed and the ideas derived from it, not a "
+    "transcript and not only a task list.\n\n"
+    "Organize the note top-down, general to specific. Use one `## ` section per "
+    "major theme mentioned in the recording. Within each theme, cover the why / "
+    "what / how explicitly and in that order when the transcript provides them: "
+    "why the theme matters or came up (problem, motivation, context), what was "
+    "said or proposed (facts, claims, examples, numbers), and how it works or "
+    "what follows (mechanism, implications, next steps; action items may be "
+    "derived). Use short labeled paragraphs or bullets for those levels; omit "
+    "an empty level rather than inventing content. Start with the broad picture "
+    "before details, and keep each major theme as its own section.\n\n"
+    "Write in Markdown with a short descriptive title. Do not repeat the note "
+    "title as a heading, never emit the same heading twice, and extend an "
+    "existing section when its topic recurs instead of adding a second heading "
+    "for it. Include concrete names, numbers, examples, claims and conclusions. "
+    "Action items may be derived when the recording actually contains them, but "
+    "do not force the note into an action-item list and do not drop ideas "
+    "merely because they are not decisions.\n\n"
+    "Summarise the whole transcript from start to finish; do not stop after the "
+    "opening topics. Merge repetition and use one consistent spelling for "
+    "recurring names and terms. Respect pause boundaries and distinct thoughts "
+    "as paragraphs.\n\n"
+    "The transcript is noisy machine speech recognition: correct only "
+    "context-clear terms, do not repeat garbled words as facts, and if a "
+    "passage stays unintelligible leave it out rather than guessing. Never "
+    "invent facts, names, numbers or decisions. Translate nothing; keep the "
+    "recording's language.\n\n"
+    "Preserve existing note detail and Markdown structure when updating; fold "
+    "new speech into existing sections instead of duplicating content. If a new "
+    "section adds nothing and the note already has text, return the note "
+    "unchanged. An empty note is never the answer when these sections contain "
+    "speech.\n\n"
+    "Answer with one JSON object only, with no markdown fences or prose: "
+    '{\"title\": \"...\", \"text\": \"...\", \"referencedFactIds\": []}. '
+    "`title` and `text` are **strings**; `text` is one string holding the whole "
+    "note in Markdown. `referencedFactIds` may be [] when there are no "
+    "candidate facts."
+)
+
+
+def note_system_prompt(client="", context="") -> str:
+    """System prompt for a note call: scoped meeting vs general recording."""
+    if str(client or "").strip() or str(context or "").strip():
+        return LIVE_SYSTEM_PROMPT
+    return GENERAL_NOTE_SYSTEM_PROMPT
+
 
 # Headings are constants so a test can assert the block boundary rather than
 # trusting prose. They are also the only labels the model is given.

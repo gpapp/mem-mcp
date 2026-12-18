@@ -53,6 +53,8 @@ from live_notes import (
     LIVE_SAMPLING_RETRY,
     LIVE_CONTINUOUS_DEBOUNCE_MS,
     LIVE_SYSTEM_PROMPT,
+    GENERAL_NOTE_SYSTEM_PROMPT,
+    note_system_prompt,
     LIVE_TOOL_ROUNDS,
     LIVE_TOOLS,
     LIVE_WINDOW,
@@ -3862,6 +3864,10 @@ async def _refresh_note(job: dict) -> None:
     if not transcription:
         raise ValueError("the transcription was deleted before the job ran")
 
+    client_name = transcription.get("clientName") or ""
+    context_name = transcription.get("contextName") or ""
+    general_note = not (str(client_name).strip() or str(context_name).strip())
+    system_prompt = note_system_prompt(client_name, context_name)
     existing = db_get_note_for_transcription(transcription_id, user_id)
     rebuilding = job["mode"] == "all"
     note_id = existing["id"] if existing else None
@@ -3945,7 +3951,7 @@ async def _refresh_note(job: dict) -> None:
             language=transcription.get("language") or "",
         )
         budget = live_output_budget(
-            len(prompt) + len(LIVE_SYSTEM_PROMPT),
+            len(prompt) + len(system_prompt),
             history_chars=live_history_chars(history),
         )
         if not budget["ok"] and history:
@@ -3957,7 +3963,7 @@ async def _refresh_note(job: dict) -> None:
             history = []
             clear_note_history(transcription_id)
             budget = live_output_budget(
-                len(prompt) + len(LIVE_SYSTEM_PROMPT),
+                len(prompt) + len(system_prompt),
                 history_chars=0,
             )
         if not budget["ok"]:
@@ -4042,10 +4048,11 @@ async def _refresh_note(job: dict) -> None:
             )
 
         result = await _call_live_llm(
-            job, prompt, LIVE_SYSTEM_PROMPT, budget["budget"],
+            job, prompt, system_prompt, budget["budget"],
             parse=parse_answer,
-            tools=LIVE_TOOLS, run_tool=run_tool,
-            refresh_prompt=refresh_prompt,
+            tools=None if general_note else LIVE_TOOLS,
+            run_tool=None if general_note else run_tool,
+            refresh_prompt=None if general_note else refresh_prompt,
             history_seed=history,
             label=f"live_note {transcription_id} w{window_index}/{len(windows)}",
         )

@@ -313,6 +313,39 @@ class PromptTests(unittest.TestCase):
         self.assertIn("only restates another", prompt)
         self.assertIn("hedged commentary", prompt)
 
+    def test_general_note_system_prompt_is_concise_thought_map_without_tools(self):
+        prompt = ln.GENERAL_NOTE_SYSTEM_PROMPT
+        self.assertIn("thoughts, concepts, topics and ideas spoken out loud",
+                      prompt)
+        self.assertIn("top-down, general to specific", prompt)
+        self.assertIn("one `## ` section per major theme", prompt)
+        self.assertIn("why / what / how", prompt)
+        self.assertIn("omit an empty level", prompt)
+        self.assertIn("Do not repeat the note title as a heading", prompt)
+        self.assertIn("never emit the same heading twice", prompt)
+        self.assertIn("not only a task list", prompt)
+        self.assertIn("action items may be derived", prompt)
+        self.assertIn("machine speech recognition", prompt)
+        self.assertIn("leave it out", prompt)
+        self.assertIn("Never invent facts", prompt)
+        self.assertIn('"title"', prompt)
+        self.assertNotIn("lookup_fact", prompt)
+        self.assertNotIn("get_note_block", prompt)
+        self.assertEqual(
+            ln.note_system_prompt("", ""), ln.GENERAL_NOTE_SYSTEM_PROMPT)
+        self.assertEqual(
+            ln.note_system_prompt("EPAM", "PPC"), ln.LIVE_SYSTEM_PROMPT)
+
+    def test_note_prompt_structures_each_major_theme_why_what_how(self):
+        prompt = ln.LIVE_SYSTEM_PROMPT
+        self.assertIn("top-down, general to specific", prompt)
+        self.assertIn("one `## ` section per major theme", prompt)
+        self.assertIn("why / what / how", prompt)
+        self.assertIn("why the theme matters", prompt)
+        self.assertIn("what was said or proposed", prompt)
+        self.assertIn("how it works or what follows", prompt)
+        self.assertIn("omit an empty level", prompt)
+
     def test_note_prompt_records_thoughts_topics_ideas_and_optional_actions(self):
         prompt = ln.LIVE_SYSTEM_PROMPT
         self.assertIn("thoughts, concepts, topics and ideas spoken out loud",
@@ -2444,7 +2477,9 @@ class JobContractTests(unittest.TestCase):
 
     def test_refresh_note_counts_history_and_resets_before_refusing(self):
         body = self._segment("_refresh_note")
-        self.assertIn("len(prompt) + len(LIVE_SYSTEM_PROMPT)", body)
+        self.assertIn("len(prompt) + len(system_prompt)", body)
+        self.assertIn("note_system_prompt(", body)
+        self.assertIn("tools=None if general_note else LIVE_TOOLS", body)
         self.assertIn("history_chars=live_history_chars(history)", body)
         self.assertIn('if not budget["ok"] and history:', body)
         budget_idx = body.index("history_chars=live_history_chars(history)")
