@@ -535,12 +535,17 @@ inventing content. Scoped client/project sessions keep the focus rules above.
 
 **No client/project scope is its own mode.** A recording without a client and
 project (podcast, talk, interview, personal note) gets an explicit
-`Scope: general recording (no client or project identified)` header line and
-the prompt tells the model not to filter by client/project or discard
-substantive discussion as unrelated work: cover every distinct topic, claim,
-example and conclusion from start to finish, include claims/explanations/
-examples (not only action items), avoid repeating garbled ASR words as note
-bullets, avoid guessing meanings, and never repeat the title or a heading.
+`Scope: general recording (no client or project identified)` header line and a
+concise, tool-free `GENERAL_NOTE_SYSTEM_PROMPT` (the scoped meeting prompt's
+fact-linking/tool machinery stays for client/project sessions). It tells the
+model not to filter by client/project or discard substantive discussion as
+unrelated work: cover every distinct topic, claim, example and conclusion from
+start to finish, include claims/explanations/examples (not only action items),
+avoid repeating garbled ASR words as note bullets, avoid guessing meanings,
+return the complete updated note on every pass (never only the new section),
+and never repeat the title or a heading. When the blocks fit the doubled
+window budget the general note is made in one call, avoiding multi-window
+incremental rewrite drift.
 
 The link half had two causes, and the code one mattered as much as the prose:
 

@@ -3909,7 +3909,15 @@ async def _refresh_note(job: dict) -> None:
         }
     job["blocks"] = block_map
     segments = blocks_to_note_segments(blocks)
-    windows = segment_windows(segments)
+    if general_note and segments:
+        total_chars = sum(
+            len(str(seg.get("text") or "")) for seg in segments)
+        if total_chars <= max(int(LIVE_WINDOW) * 2, 12000):
+            windows = [segments]
+        else:
+            windows = segment_windows(segments)
+    else:
+        windows = segment_windows(segments)
     if not windows:
         raise ValueError("there is no speech to summarise")
 
