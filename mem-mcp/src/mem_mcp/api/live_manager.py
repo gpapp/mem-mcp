@@ -81,7 +81,6 @@ from live_notes import (
 from live_transcript import (
     RECONSTRUCT_RESPONSE_FORMAT,
     RECONSTRUCT_SYSTEM_PROMPT,
-    reconstruct_system_prompt,
     blocks_to_note_segments,
     build_reconstruct_response_format,
     build_reconstruct_prompt,
@@ -3087,7 +3086,6 @@ async def _refresh_transcript(job: dict) -> None:
     transcription_id = job["transcriptionId"]
     transcription = db_get_transcription(transcription_id, user_id) or {}
     language = transcription.get("language") or ""
-    system_prompt = reconstruct_system_prompt(language)
     dirty = _dirty_reconstructable_segments(transcription_id, user_id)
     if not dirty:
         raise ValueError("There is no speech to reconstruct yet.")
@@ -3166,7 +3164,7 @@ async def _refresh_transcript(job: dict) -> None:
         prompt = build_reconstruct_prompt(
             "", window, prior_blocks=editable_prior, language=language)
         budget = live_output_budget(
-            len(prompt) + len(system_prompt), history_chars=0)
+            len(prompt) + len(RECONSTRUCT_SYSTEM_PROMPT), history_chars=0)
         if not budget["ok"]:
             raise LiveNoteTooLong(
                 f"{len(window)} segment(s) do not fit the transcript window: "
@@ -3177,7 +3175,7 @@ async def _refresh_transcript(job: dict) -> None:
             len(window), len(editable_prior))
         try:
             parsed_result = await _call_live_llm(
-                job, prompt, system_prompt, budget["budget"],
+                job, prompt, RECONSTRUCT_SYSTEM_PROMPT, budget["budget"],
                 parse=lambda raw, _window=window,
                 _prior=editable_prior: parse_reconstruction_result(
                     raw, _window, prior_blocks=_prior),
@@ -3198,14 +3196,14 @@ async def _refresh_transcript(job: dict) -> None:
             fallback_prompt = build_reconstruct_prompt(
                 "", window, language=language)
             fallback_budget = live_output_budget(
-                len(fallback_prompt) + len(system_prompt),
+                len(fallback_prompt) + len(RECONSTRUCT_SYSTEM_PROMPT),
                 history_chars=0)
             if not fallback_budget["ok"]:
                 raise LiveNoteTooLong(
                     f"{len(window)} segment(s) do not fit the transcript "
                     f"window: {fallback_budget['reason']}")
             parsed_result = await _call_live_llm(
-                job, fallback_prompt, system_prompt,
+                job, fallback_prompt, RECONSTRUCT_SYSTEM_PROMPT,
                 fallback_budget["budget"],
                 parse=lambda raw, _window=window: parse_reconstruction_result(
                     raw, _window, prior_blocks=[]),

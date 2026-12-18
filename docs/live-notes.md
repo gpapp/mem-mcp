@@ -186,10 +186,8 @@ the serialized jobs; `live_notes.py` remains stdlib-only.
   `sorry, I meant…`, `scratch that`, `remove the last sentence`) by rewriting
   the reconstructed speech to the corrected final wording while raw segments
   stay verbatim. The prompt does not embed ephemeral recording excerpts as
-  examples. For Hungarian recordings `reconstruct_system_prompt("hu")` selects
-  `RECONSTRUCT_SYSTEM_PROMPT_HU` (a concise Hungarian editor prompt with the
-  same rules) because the small live model follows the cleanup and
-  context-mishearing instructions much better in the transcript language. The model returns JSON only
+  examples and is language-agnostic (one generic prompt for every recording
+  language). The model returns JSON only
   in the schema `{"blocks":[{"speaker","startSec","endSec","text",
   "segmentIndexes":[1]}]}` plus optional `priorBlockIndexes` /
   `droppedPriorBlockIndexes` for editable prior blocks; the prompt numbers raw
