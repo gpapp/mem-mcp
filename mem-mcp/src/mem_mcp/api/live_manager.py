@@ -79,6 +79,7 @@ from live_notes import (
     segment_windows,
 )
 from live_transcript import (
+    RECONSTRUCT_RESPONSE_FORMAT,
     RECONSTRUCT_SYSTEM_PROMPT,
     blocks_to_note_segments,
     build_reconstruct_prompt,
@@ -3035,6 +3036,7 @@ async def _refresh_transcript(job: dict) -> None:
             label=(f"live_transcript {transcription_id} "
                    f"w{window_index}/{total_windows}"),
             subject="transcript",
+            response_format=RECONSTRUCT_RESPONSE_FORMAT,
         )
         parsed = parsed_result.get("blocks") or []
         dropped_prior_ids = set(parsed_result.get("droppedBlockIds") or [])
@@ -3256,7 +3258,7 @@ async def _call_live_llm(job: dict, prompt: str, system: str,
                          num_predict: int, parse=None, tools=None,
                          run_tool=None, refresh_prompt=None,
                          history_seed=None, label: str = "",
-                         subject: str = "note"):
+                         subject: str = "note", response_format=None):
     """One model call whose LLM phase the priority gate can cancel.
 
     The cancellation hook is registered **only around this call** and cleared
@@ -3350,6 +3352,8 @@ async def _call_live_llm(job: dict, prompt: str, system: str,
                 history=history,
                 return_message=True,
                 **({"label": label} if label else {}),
+                **({"format": response_format}
+                   if response_format is not None else {}),
             )
             calls = message.get("tool_calls") or []
             if calls and run_tool is not None and round_index < rounds:

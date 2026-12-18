@@ -178,16 +178,21 @@ the serialized jobs; `live_notes.py` remains stdlib-only.
   the last sentence`) by rewriting the reconstructed speech to the corrected
   final wording while raw segments stay verbatim. It returns JSON only in the
   exact schema `{"blocks":[{"speaker","startSec","endSec","text",
-  "sourceSegmentIds"}]}`.
+  "sourceSegmentIds"}]}`; the LLM call also sends Ollama's native JSON-schema
+  mode (`RECONSTRUCT_RESPONSE_FORMAT`) so a small model cannot omit
+  `sourceSegmentIds` or emit truncated/unquoted JSON (models that reject a
+  format request fall back to plain prompting, with the strict parser still
+  guarding the commit).
 - **Windows and context.** Dirty raw segments are selected by
   `reconstructedRevision` absent/0 in `seq` order, split by existing
   `segment_windows` without splitting a raw segment, with split points at raw
   boundary or `consumedBy` state changes. Each prompt includes a bounded tail of
-  previously reconstructed blocks as read-only context
-  (`context_tail_blocks`, `LIVE_WINDOW//2` chars) so sentences and corrections
-  can span batches without re-summarising the whole session. Calls use the
-  existing LLM reliability path (`_call_live_llm`, labelled
-  `live_transcript <id> wN/M`).
+  previously reconstructed blocks (`context_tail_blocks`, `LIVE_WINDOW//2`
+  chars) as read-only context, plus editable prior blocks for continuation,
+  merge or explicit spoken corrections (unnoted blocks and a bounded settled
+  tail), so sentences and corrections can span batches without re-summarising
+  the whole session. Calls use the existing LLM reliability path
+  (`_call_live_llm`, labelled `live_transcript <id> wN/M`).
 - **Strict validation.** `parse_reconstruction_json` rejects unknown, missing,
   duplicated or cross-boundary source ids, mixed consumed-state coverage, empty
   text and invalid types, anchors/clamps times to source spans, and raises

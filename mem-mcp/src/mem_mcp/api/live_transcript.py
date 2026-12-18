@@ -28,6 +28,44 @@ RECONSTRUCT_OUTPUT_SCHEMA = (
     '"text":"reconstructed speech","sourceSegmentIds":["segment-id"]}]}'
 )
 
+# Ollama native JSON-schema mode for the reconstruction call.  The grammar
+# keeps the small live model from dropping the required source ids or returning
+# truncated/unquoted JSON; membership of the ids is still validated by the
+# parser.  Models that reject a format request fall back to plain prompting in
+# get_llm_response, so the parser stays the authority on what is committed.
+RECONSTRUCT_RESPONSE_FORMAT = {
+    "type": "object",
+    "properties": {
+        "blocks": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+                "type": "object",
+                "properties": {
+                    "speaker": {"type": "string"},
+                    "startSec": {"type": "number"},
+                    "endSec": {"type": "number"},
+                    "text": {"type": "string"},
+                    "sourceSegmentIds": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "minItems": 1,
+                    },
+                },
+                "required": [
+                    "speaker", "startSec", "endSec", "text",
+                    "sourceSegmentIds",
+                ],
+            },
+        },
+        "droppedBlockIds": {
+            "type": "array",
+            "items": {"type": "string"},
+        },
+    },
+    "required": ["blocks"],
+}
+
 RECONSTRUCT_SYSTEM_PROMPT = (
     "You reconstruct faithful continuous speech from raw ASR batch segments "
     "of a live recording.\n"

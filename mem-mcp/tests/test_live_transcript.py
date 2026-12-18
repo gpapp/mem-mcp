@@ -200,6 +200,25 @@ class ReconstructPromptTests(unittest.TestCase):
         self.assertIn("(none)", prompt)
         self.assertIn("id=seg-1", prompt)
 
+    def test_structured_output_schema_requires_blocks_and_source_segment_ids(self):
+        schema = lt.RECONSTRUCT_RESPONSE_FORMAT
+        self.assertEqual(schema["type"], "object")
+        self.assertIn("blocks", schema["required"])
+        blocks = schema["properties"]["blocks"]
+        self.assertEqual(blocks["type"], "array")
+        block_schema = blocks["items"]
+        self.assertEqual(
+            set(block_schema["required"]),
+            {"speaker", "startSec", "endSec", "text", "sourceSegmentIds"},
+        )
+        source_ids = block_schema["properties"]["sourceSegmentIds"]
+        self.assertEqual(source_ids["type"], "array")
+        self.assertEqual(source_ids["items"]["type"], "string")
+        self.assertGreaterEqual(int(source_ids.get("minItems") or 0), 1)
+        dropped = schema["properties"]["droppedBlockIds"]
+        self.assertEqual(dropped["type"], "array")
+        self.assertEqual(dropped["items"]["type"], "string")
+
 
 class ParseReconstructionTests(unittest.TestCase):
     def window(self):
@@ -1464,7 +1483,7 @@ class _TranscriptJobHarness:
 
     async def fake_llm(self, prompt, system="", model="", num_predict=0,
                        timeout=0.0, options=None, tools=None, history=None,
-                       return_message=False, label="", **kwargs):
+                       return_message=False, label="", format=None, **kwargs):
         self.llm_calls.append({
             "prompt": prompt,
             "system": system,
@@ -1473,6 +1492,7 @@ class _TranscriptJobHarness:
             "options": options,
             "history": copy.deepcopy(history),
             "label": label,
+            "format": copy.deepcopy(format),
         })
         if self.llm_reply is not None:
             reply = self.llm_reply(self.llm_calls[-1], self)
@@ -1545,6 +1565,7 @@ class _TranscriptJobHarness:
             "db_commit_transcript_revision": self.commit,
             "db_clear_transcript_segment_consumption": self.clear_consumption,
             "RECONSTRUCT_SYSTEM_PROMPT": lt.RECONSTRUCT_SYSTEM_PROMPT,
+            "RECONSTRUCT_RESPONSE_FORMAT": lt.RECONSTRUCT_RESPONSE_FORMAT,
             "render_reconstructed_text": lt.render_reconstructed_text,
             "context_tail_blocks": lt.context_tail_blocks,
             "build_reconstruct_prompt": lt.build_reconstruct_prompt,
@@ -1665,6 +1686,19 @@ class TranscriptJobTests(unittest.TestCase):
 
         harness.transcription_exists = False
         self.assertIsNone(namespace["transcript_job_status"]("tr-x", "alice"))
+
+    def test_transcript_job_requests_structured_json_format_for_every_window(self):
+        harness = _TranscriptJobHarness([
+            {**raw("s1", 0, "meet Tuesday", end=5, boundary=True), "seq": 1},
+            {**raw("s2", 5, "sorry", end=10), "seq": 2},
+            {**raw("s3", 10, "Wednesday", end=15), "seq": 3},
+        ])
+        namespace = harness.namespace()
+        self._run_job(namespace)
+
+        self.assertEqual(len(harness.llm_calls), 2)
+        for call in harness.llm_calls:
+            self.assertEqual(call["format"], lt.RECONSTRUCT_RESPONSE_FORMAT)
 
     def test_transcript_job_commits_windows_and_publishes_updates(self):
         harness = _TranscriptJobHarness([
