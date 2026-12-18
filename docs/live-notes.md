@@ -171,8 +171,9 @@ the serialized jobs; `live_notes.py` remains stdlib-only.
   faithful reconstruction, not summarising, and explicitly requires editing
   rather than copying the raw ASR verbatim: preserve every name, number, date,
   decision, example and detail; merge fragments cut by ASR batch boundaries and
-  repair sentence boundaries, punctuation, casing and spacing while keeping
-  speaker turns and natural timestamps; never split or merge across a raw pause
+  repair sentence boundaries, punctuation, casing and spacing, encouraging
+  proper punctuation and paragraph breaks for new thoughts and topic shifts
+  while keeping speaker turns and natural timestamps; never split or merge across a raw pause
   boundary or a consumed/unconsumed note-state change; correct grammar and
   allow light text styling (punctuation, capitalisation, paragraph breaks) to
   remove spoken-language artefacts such as filler sounds, false starts,

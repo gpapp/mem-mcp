@@ -209,6 +209,13 @@ class ReconstructPromptTests(unittest.TestCase):
         self.assertNotIn("ország területét", prompt)
         self.assertNotIn("Ezt a, tudod", prompt)
 
+    def test_reconstruct_prompt_encourages_punctuation_and_paragraphs(self):
+        prompt = lt.RECONSTRUCT_SYSTEM_PROMPT
+        self.assertIn("proper punctuation", prompt)
+        self.assertIn("paragraph breaks", prompt)
+        self.assertIn("new thoughts", prompt)
+        self.assertIn("topic shifts", prompt)
+
     def test_build_prompt_includes_previous_context_and_raw_segment_lines(self):
         segments = [
             raw("seg-1", 5, "we meet Tuesday", speaker="Ana", end=12),
