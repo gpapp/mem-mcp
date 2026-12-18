@@ -34,6 +34,7 @@ import os
 import re
 import struct
 import threading
+from typing import Optional
 from urllib.parse import urlsplit, urlunsplit
 
 # --- tunables -------------------------------------------------------------
@@ -1286,6 +1287,10 @@ class LivePriorityGate:
         self._lock = threading.Lock()
         self._background_summarize = bool(background_summarize)
         self._state = {}
+        # One open browser recording socket per account, including a paused
+        # recording while that browser keeps its socket open. The value names
+        # the transcription and the browser session that owns it.
+        self._streams = {}
 
     def _entry(self, user_id):
         user = str(user_id or "").strip()
@@ -1327,6 +1332,54 @@ class LivePriorityGate:
     def is_recording(self, user_id) -> bool:
         with self._lock:
             return bool(self._entry(user_id)["recording"])
+
+    def claim_live_stream(self, user_id: str, transcription_id: str,
+                          owner: str) -> bool:
+        """Reserve the account's live recording socket for one browser.
+
+        Returns False when any browser already holds a live stream for the
+        account, whether actively recording or paused. Paused counts because
+        the owner browser still has its socket open and can resume/stop it.
+        """
+        user = str(user_id or "").strip()
+        if not user:
+            return False
+        with self._lock:
+            if user in self._streams:
+                return False
+            self._streams[user] = {
+                "transcriptionId": str(transcription_id or ""),
+                "owner": str(owner or ""),
+            }
+            return True
+
+    def release_live_stream(self, user_id: str,
+                            transcription_id: Optional[str] = None,
+                            owner: Optional[str] = None) -> bool:
+        """Drop the live-stream claim, optionally only when it still matches."""
+        user = str(user_id or "").strip()
+        if not user:
+            return False
+        with self._lock:
+            current = self._streams.get(user)
+            if current is None:
+                return False
+            if (transcription_id is not None
+                    and current.get("transcriptionId") != transcription_id):
+                return False
+            if owner is not None and current.get("owner") != str(owner or ""):
+                return False
+            del self._streams[user]
+            return True
+
+    def live_stream_info(self, user_id: str) -> Optional[dict]:
+        """The active live-stream claim for a user, if any."""
+        user = str(user_id or "").strip()
+        if not user:
+            return None
+        with self._lock:
+            current = self._streams.get(user)
+            return dict(current) if current else None
 
     def blocks_work(self, user_id) -> bool:
         """True when a recording should preempt/queue-block note jobs."""

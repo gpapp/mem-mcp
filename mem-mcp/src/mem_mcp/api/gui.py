@@ -3205,6 +3205,54 @@ class AsrTokenRequest(BaseModel):
     token: str = ""
 
 
+def _live_owner_token(target) -> str:
+    """Opaque per-browser-session token used for live recording ownership.
+
+    Uses the server-side session id (the browser's HttpOnly cookie), so two
+    different browsers signed in to the same account get different tokens.
+    Scripted Basic/Bearer clients have no session id and share the empty token.
+    """
+    scope = getattr(target, "scope", None)
+    session = scope.get("session") if isinstance(scope, dict) else None
+    if session is None:
+        session = getattr(target, "session", None)
+    sid = getattr(session, "session_id", None) or ""
+    return str(sid)
+
+
+def _live_stream_info(user_id: str) -> Optional[dict]:
+    gate = getattr(mem, "LIVE_GATE", None)
+    getter = getattr(gate, "live_stream_info", None)
+    if not callable(getter):
+        return None
+    try:
+        return getter(user_id)
+    except Exception:
+        return None
+
+
+def _decorate_live_control(record: Optional[dict], user_id: str,
+                           owner: str) -> Optional[dict]:
+    if not record:
+        return record
+    out = dict(record)
+    info = _live_stream_info(user_id)
+    active = bool(info and info.get("transcriptionId") == out.get("id"))
+    out["liveActive"] = active
+    out["controlledElsewhere"] = bool(
+        active and info.get("owner") != owner)
+    return out
+
+
+def _live_control_conflict(user_id: str, transcription_id: str,
+                           owner: str) -> Optional[dict]:
+    info = _live_stream_info(user_id)
+    if (info and info.get("transcriptionId") == transcription_id
+            and info.get("owner") != owner):
+        return info
+    return None
+
+
 def _live_detail(transcription_id: str, user_id: str) -> Optional[dict]:
     """One transcription with its transcript, note and job state."""
     record = mem.repair_stale_recording_status(
@@ -3235,9 +3283,12 @@ def _live_detail(transcription_id: str, user_id: str) -> Optional[dict]:
 @web_app.get("/api/live/transcriptions", response_class=JSONResponse)
 async def api_list_live_transcriptions(request: Request):
     user_id = _require_user(request)
+    owner = _live_owner_token(request)
+    rows = mem.repair_stale_recording_status(
+        mem.db_list_transcriptions(user_id), user_id)
     return {
-        "transcriptions": mem.repair_stale_recording_status(
-            mem.db_list_transcriptions(user_id), user_id),
+        "transcriptions": [
+            _decorate_live_control(row, user_id, owner) for row in rows],
         "recording": mem.LIVE_GATE.is_recording(user_id),
         "backgroundSummarize": bool(getattr(mem, "LIVE_BACKGROUND_SUMMARIZE", False)),
     }
@@ -3366,6 +3417,11 @@ async def api_create_live_transcription(request: Request,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    record = _decorate_live_control(
+        record, user_id, _live_owner_token(request))
+    await mem.publish_db_event(user_id, "live_transcriptions_changed", {
+        "action": "create", "transcriptionId": record["id"],
+    })
     return JSONResponse(status_code=201, content={"transcription": record})
 
 
@@ -3376,6 +3432,8 @@ async def api_get_live_transcription(request: Request, transcription_id: str):
     detail = await asyncio.to_thread(_live_detail, transcription_id, user_id)
     if detail is None:
         raise HTTPException(status_code=404, detail="Transcription not found.")
+    detail["transcription"] = _decorate_live_control(
+        detail["transcription"], user_id, _live_owner_token(request))
     return detail
 
 
@@ -3385,6 +3443,11 @@ async def api_update_live_transcription(request: Request,
                                         transcription_id: str,
                                         body: LiveTranscriptionUpdate):
     user_id = _require_user(request)
+    owner = _live_owner_token(request)
+    if _live_control_conflict(user_id, transcription_id, owner):
+        raise HTTPException(
+            status_code=409,
+            detail="This recording is active in another browser. Control it there.")
     fields = getattr(body, "model_dump", body.dict)(exclude_unset=True)
     record = await asyncio.to_thread(
         mem.db_get_transcription, transcription_id, user_id)
@@ -3463,6 +3526,12 @@ async def api_update_live_transcription(request: Request,
                 raise HTTPException(status_code=409, detail=str(exc))
 
     detail = await asyncio.to_thread(_live_detail, transcription_id, user_id)
+    if detail is not None:
+        detail["transcription"] = _decorate_live_control(
+            detail["transcription"], user_id, owner)
+    await mem.publish_db_event(user_id, "live_transcriptions_changed", {
+        "action": "update", "transcriptionId": transcription_id,
+    })
     return detail
 
 
@@ -3472,7 +3541,18 @@ async def api_delete_live_transcription(request: Request,
                                         transcription_id: str,
                                         delete_note: bool = False):
     user_id = _require_user(request)
+    owner = _live_owner_token(request)
     if mem.LIVE_GATE.is_recording(user_id):
+        raise HTTPException(
+            status_code=409,
+            detail="Stop the recording before deleting a transcription.",
+        )
+    stream = _live_stream_info(user_id)
+    if stream and stream.get("transcriptionId") == transcription_id:
+        if stream.get("owner") != owner:
+            raise HTTPException(
+                status_code=409,
+                detail="This recording is active in another browser. Control it there.")
         raise HTTPException(
             status_code=409,
             detail="Stop the recording before deleting a transcription.",
@@ -3496,6 +3576,9 @@ async def api_delete_live_transcription(request: Request,
         raise _service_unavailable(exc)
     if result is None:
         raise HTTPException(status_code=404, detail="Transcription not found.")
+    await mem.publish_db_event(user_id, "live_transcriptions_changed", {
+        "action": "delete", "transcriptionId": transcription_id,
+    })
     return result
 
 
@@ -3504,6 +3587,11 @@ async def api_delete_live_transcription(request: Request,
 async def api_update_live_segment(request: Request, transcription_id: str,
                                   segment_id: str, body: LiveSegmentUpdate):
     user_id = _require_user(request)
+    if _live_control_conflict(user_id, transcription_id,
+                              _live_owner_token(request)):
+        raise HTTPException(
+            status_code=409,
+            detail="This recording is active in another browser. Control it there.")
 
     def _mutate():
         busy = getattr(mem, "transcription_mutation_busy", None)
@@ -3552,6 +3640,11 @@ async def api_update_live_segment(request: Request, transcription_id: str,
 async def api_delete_live_segment(request: Request, transcription_id: str,
                                   segment_id: str):
     user_id = _require_user(request)
+    if _live_control_conflict(user_id, transcription_id,
+                              _live_owner_token(request)):
+        raise HTTPException(
+            status_code=409,
+            detail="This recording is active in another browser. Control it there.")
 
     def _mutate():
         busy = getattr(mem, "transcription_mutation_busy", None)
@@ -4178,6 +4271,29 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
         )
         return
 
+    owner = _live_owner_token(websocket)
+    claimed_stream = False
+    claim = getattr(mem.LIVE_GATE, "claim_live_stream", None)
+    if callable(claim):
+        if not claim(user_id, transcription_id, owner):
+            info = _live_stream_info(user_id)
+            if info and info.get("owner") != owner:
+                if info.get("transcriptionId") == transcription_id:
+                    message = (
+                        "This recording is already active in another browser. "
+                        "Control it there or stop it there first.")
+                else:
+                    message = (
+                        "Another recording is already active in another "
+                        "browser. Stop it there before starting another.")
+            else:
+                message = (
+                    "A transcription is already active for this account. "
+                    "Stop it before starting another.")
+            await _ws_fail(websocket, 4502, message)
+            return
+        claimed_stream = True
+
     generation = mem.LIVE_GATE.begin_recording(user_id)
     gate_started = True
     mem.logger.info(
@@ -4204,10 +4320,23 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
         pass
 
     try:
+        async def announce_transcription_changed():
+            try:
+                await mem.publish_db_event(
+                    user_id, "live_transcriptions_changed", {
+                        "action": "update",
+                        "transcriptionId": transcription_id,
+                    })
+            except Exception as exc:  # noqa: BLE001 -- status already stored
+                mem.logger.warning(
+                    f"live notes: could not announce transcription change for "
+                    f"{transcription_id}: {type(exc).__name__}: {exc}")
+
         await asyncio.to_thread(
             mem.db_update_transcription, transcription_id, user_id,
             None, None, "recording",
         )
+        await announce_transcription_changed()
 
         # The client's mishear dictionary is read ONCE per connection. A lookup per
         # segment would put a Neo4j round trip in front of the microphone, and the
@@ -4518,8 +4647,11 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
                 # Pausing releases the priority gate: the whole point of a
                 # pause is that summarising may now run. Leaving the gate set
                 # would make every pause-triggered job answer 409 while the
-                # microphone still looks closed.
+                # microphone still looks closed. The live-stream claim stays
+                # with this browser until its socket closes, so another
+                # browser still cannot start, stop or delete this recording.
                 mem.LIVE_GATE.end_recording(user_id)
+                await announce_transcription_changed()
                 await _announce_gate_release(user_id, transcription_id)
                 try:
                     mem.schedule_pause_pipeline(transcription_id, user_id)
@@ -4553,6 +4685,7 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
                     mem.db_update_transcription, transcription_id, user_id,
                     None, None, "recording",
                 )
+                await announce_transcription_changed()
                 await websocket.send_json({"type": "resumed"})
             elif kind == "stop":
                 break
@@ -4616,6 +4749,10 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
             pass
         if gate_started:
             mem.LIVE_GATE.end_recording(user_id)
+            release = getattr(mem.LIVE_GATE, "release_live_stream", None)
+            if claimed_stream and callable(release):
+                release(user_id, transcription_id, owner)
+            await announce_transcription_changed()
             await _announce_gate_release(user_id, transcription_id)
             try:
                 mem.schedule_pause_pipeline(transcription_id, user_id)

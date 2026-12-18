@@ -2674,6 +2674,10 @@
       try { onLiveSegmentAdded(JSON.parse(e.data)); }
       catch (err) { console.warn('[SSE] bad live_segment_added payload', err); }
     });
+    eventSource.addEventListener('live_transcriptions_changed', (e) => {
+      try { onLiveTranscriptionsChanged(JSON.parse(e.data)); }
+      catch (err) { console.warn('[SSE] bad live_transcriptions_changed payload', err); }
+    });
 
     // The audio gate is a property of an open socket, not a row, so these
     // pushes say whether the summarise buttons may work again. `live_gate_state`
@@ -4206,7 +4210,8 @@
     contextSel.value = t.contextId || '';
     // A job reads the current scope to choose candidate facts, so a change
     // mid-flight is refused by the server and should not look available here.
-    const locked = liveRecording || liveJobActive(liveJob);
+    const locked = liveRecording || liveJobActive(liveJob) ||
+      !!(t && (t.liveActive || t.controlledElsewhere));
     clientSel.disabled = locked;
     contextSel.disabled = locked;
     if (clientSel) clientSel.disabled = locked || !clients.length;
@@ -4226,14 +4231,16 @@
     const token = document.getElementById('live-token-missing');
     const state = document.getElementById('live-state');
     if (token) token.classList.toggle('show', !asrTokenSet);
+    const liveActive = !!(t && t.liveActive);
+    const elsewhere = !!(t && t.controlledElsewhere);
     // `t.status === 'recording'` is the other half of the Start guard: the
     // local flag is cleared the instant a capture ends (including when one
     // never became active), and a row the server has not yet repaired still
     // names a recording. Starting against it is a guaranteed 409.
-    if (start) start.disabled = !asrTokenSet || liveRecording || (t && t.status === 'recording');
-    if (pause) pause.disabled = !liveRecording || livePaused;
-    if (resume) resume.disabled = !liveRecording || !livePaused;
-    if (stop) stop.disabled = !liveRecording;
+    if (start) start.disabled = !asrTokenSet || liveRecording || liveActive || elsewhere || (t && t.status === 'recording');
+    if (pause) pause.disabled = !liveRecording || livePaused || elsewhere;
+    if (resume) resume.disabled = !liveRecording || !livePaused || elsewhere;
+    if (stop) stop.disabled = !liveRecording || elsewhere;
     const busy = liveJobActive(liveJob);
     const transcriptBusy = liveTranscriptJobActive(liveTranscriptJob);
     // `liveGatePending` is the gate the server still holds, which outlives the
@@ -4241,11 +4248,17 @@
     // tail drain and every click there is a 409. Note actions stay disabled
     // for the whole recording in both background modes: audio wins and the
     // server triggers the note on pause/stop.
-    if (del) del.disabled = liveRecording || busy || transcriptBusy || liveGatePending;
+    if (del) del.disabled = liveRecording || liveActive || elsewhere || busy || transcriptBusy || liveGatePending;
     if (update) update.disabled = liveRecording || busy || transcriptBusy || (liveGatePending && !liveBackgroundSummarize);
     if (rebuild) rebuild.disabled = liveRecording || busy || transcriptBusy || (liveGatePending && !liveBackgroundSummarize);
     if (state) {
-      if (liveGatePending && !liveBackgroundSummarize) state.textContent = 'Finishing the last seconds…';
+      if (elsewhere) state.textContent = (t && t.status === 'recording')
+        ? 'Recording in another browser — view only.'
+        : 'Paused in another browser — view only.';
+      else if (liveActive && !liveRecording) state.textContent = (t && t.status === 'recording')
+        ? 'Recording in another tab — view only.'
+        : 'Paused in another tab — view only.';
+      else if (liveGatePending && !liveBackgroundSummarize) state.textContent = 'Finishing the last seconds…';
       else if (liveRecording && livePaused) state.textContent = 'Paused — the current section is being summarised.';
       else if (liveRecording) state.textContent = 'Recording — audio is being transcribed.';
       else state.textContent = liveStatusLabel(t) + (t.segmentCount ? ' · ' + t.segmentCount + ' segments' : '');
@@ -4312,7 +4325,9 @@
           '<button class="btn btn-sm btn-primary" onclick="saveLiveSegment(\'' + escHtml(s.id) + '\')">Save</button>' +
           '<button class="btn btn-sm" onclick="cancelLiveSegmentEdit()">Cancel</button></div>'
         : '<div class="live-segment-text">' + escHtml(s.text || '') + '</div>';
-      const actions = editing || liveRecording ? '' :
+      const t = liveDetail && liveDetail.transcription;
+      const actions = editing || liveRecording ||
+        !!(t && (t.liveActive || t.controlledElsewhere)) ? '' :
         '<div class="live-segment-actions">' +
         '<button class="btn" title="Edit segment" onclick="editLiveSegment(\'' + escHtml(s.id) + '\')">✏️</button>' +
         '<button class="btn" title="Delete segment" onclick="deleteLiveSegment(\'' + escHtml(s.id) + '\')">🗑</button></div>';
@@ -4456,6 +4471,11 @@
     openLiveTranscription(data.transcriptionId, {
       force: true, silent: true, background: true,
     });
+  }
+
+  function onLiveTranscriptionsChanged(data) {
+    if (!data || !data.transcriptionId) return;
+    loadLive({ force: true });
   }
 
   function onLiveSegmentAdded(data) {
@@ -4833,6 +4853,14 @@
       toast('⚠️ The server still shows this recording as active — wait a moment and try again');
       return;
     }
+    if (liveDetail.transcription.controlledElsewhere) {
+      toast('⚠️ This recording is active in another browser — control it there');
+      return;
+    }
+    if (liveDetail.transcription.liveActive) {
+      toast('⚠️ This recording is already active in another tab — control it there');
+      return;
+    }
     if (!asrTokenSet) {
       await loadAsrToken({force: true});
       if (!asrTokenSet) {
@@ -5035,6 +5063,14 @@
     if (!liveDetail || !liveDetail.transcription) return;
     if (liveRecording) { toast('⚠️ Stop the recording before deleting it'); return; }
     const t = liveDetail.transcription;
+    if (t.controlledElsewhere) {
+      toast('⚠️ This recording is active in another browser — control it there');
+      return;
+    }
+    if (t.liveActive) {
+      toast('⚠️ This recording is still open in another tab — control it there');
+      return;
+    }
     if (!confirm('Delete “' + (t.name || 'this recording') + '” and its running note? The transcript segments are removed and this cannot be undone.')) return;
     try {
       await api.delete('live/transcriptions/' + encodeURIComponent(t.id) + '?delete_note=1');

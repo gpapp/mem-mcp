@@ -712,6 +712,11 @@ What is published, and by the layer that knows the fact:
   transcript message for protocol compatibility, but segment rendering is
   driven by SSE.
   Both transcript events are user-scoped on the same event bus.
+- **`live_transcriptions_changed`** from transcription creation, status
+  transitions and REST update/delete, carrying
+  `{action: create|update|delete, transcriptionId}` after the write succeeds.
+  Every signed-in tab hears that the sidebar/detail changed and reloads the
+  list through `loadLive({force:true})`.
 - **`live_gate_released`** from `_announce_gate_release()` in `gui.py`, after
   every `LIVE_GATE.end_recording`.
 - **`live_gate_state`** once at the start of `/api/events`, carrying
@@ -720,8 +725,9 @@ What is published, and by the layer that knows the fact:
   asking the server over HTTP.
 
 Client side: `initSSE` registers `live_note_job`, `live_note_updated`,
-`live_transcript_updated`, `live_transcript_job`, `live_gate_released`,
-`live_gate_state` and `memory_changed`. `onLiveNoteUpdated(data)` ignores events
+`live_transcript_updated`, `live_transcript_job`, `live_segment_added`,
+`live_transcriptions_changed`, `live_gate_released`, `live_gate_state` and
+`memory_changed`. `onLiveNoteUpdated(data)` ignores events
 for other transcriptions, replaces `liveDetail.note` (including an empty
 `references` default) plus the transcription's `noteId`/`noteTitle`, and
 re-renders the note and session row in place. Transcript SSE handlers ignore
@@ -741,6 +747,24 @@ still has a job marked running, the client refreshes the transcription detail
 once (the normal detail read, not `/status`) so a terminal event missed during
 disconnect is recovered. `onerror` only leaves EventSource to reconnect; it
 does not start a poll.
+
+**Live-stream ownership is per browser session.** The server session id (the
+HttpOnly cookie) is the opaque owner token, so two browsers signed in to the
+same account have different tokens while tabs of one browser share one. When a
+WebSocket recording opens, `LIVE_GATE.claim_live_stream(user_id, transcription_id, owner)`
+reserves the account's one live stream; the claim survives a **pause** because
+the owner browser still has its socket open and can resume/stop it, and is
+released in the socket's `finally` (or on shutdown). A second browser opening
+the socket gets 4502 (paused or active) and cannot start/resume another
+recording. REST delete/update and segment edit/delete guards also refuse a
+transcription whose live claim belongs to another session. List and detail rows
+carry `liveActive` (this transcription has an open stream) and
+`controlledElsewhere` (that stream belongs to another browser session); the
+dashboard disables Start/Pause/Resume/Stop/Delete, locks the scope/language
+selectors, hides segment edit/delete actions, and shows a view-only state line
+whenever the recording is controlled elsewhere. The recording gate still
+releases on pause for note jobs; only the live-stream claim persists until the
+socket closes.
 
 **The gate release is remembered, because the push arrives before the waiter
 exists.** The server ends the gate and publishes `live_gate_released` the moment

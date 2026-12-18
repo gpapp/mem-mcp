@@ -750,6 +750,37 @@ class PriorityGateTests(unittest.TestCase):
             self.gate.begin_recording("")
 
 
+    def test_live_stream_owner_survives_pause_and_blocks_other_browsers(self):
+        self.assertTrue(self.gate.claim_live_stream(
+            "alice", "tr-1", "mobile-session"))
+        self.assertEqual(self.gate.live_stream_info("alice"), {
+            "transcriptionId": "tr-1", "owner": "mobile-session"})
+        # A second browser cannot claim the same account's live stream, even
+        # after the recording gate itself is released by a pause.
+        self.assertFalse(self.gate.claim_live_stream(
+            "alice", "tr-1", "desktop-session"))
+        self.gate.begin_recording("alice")
+        self.gate.end_recording("alice")
+        self.assertFalse(self.gate.is_recording("alice"))
+        self.assertEqual(
+            self.gate.live_stream_info("alice")["owner"], "mobile-session")
+        self.assertFalse(self.gate.release_live_stream(
+            "alice", "tr-1", "desktop-session"))
+        self.assertTrue(self.gate.release_live_stream(
+            "alice", "tr-1", "mobile-session"))
+        self.assertIsNone(self.gate.live_stream_info("alice"))
+        self.assertTrue(self.gate.claim_live_stream(
+            "alice", "tr-1", "desktop-session"))
+
+    def test_live_stream_claims_are_per_user(self):
+        self.assertTrue(self.gate.claim_live_stream(
+            "alice", "tr-1", "mobile-session"))
+        self.assertTrue(self.gate.claim_live_stream(
+            "bob", "tr-2", "bob-session"))
+        self.assertEqual(
+            self.gate.live_stream_info("bob")["owner"], "bob-session")
+
+
 class BackgroundSummarizeTests(unittest.TestCase):
     """MEM_LIVE_BACKGROUND_SUMMARIZE=1 lets note jobs run while audio flows."""
 
@@ -1479,9 +1510,10 @@ class AsrProxyTests(unittest.TestCase):
         self.assertLess(route.index("async def close_upstream", begin), try_,
                         msg="the no-op close_upstream must precede the try")
         self.assertLess(try_, release)
-        # The check block itself contains an awaited _ws_fail on the reject
-        # path; the success path must fall straight through to begin_recording.
-        success_path = route[check:begin].split("return", 1)[-1]
+        # The reject blocks contain awaited _ws_fail calls on their failure
+        # paths; the success path after the last return must fall straight
+        # through to begin_recording with no await.
+        success_path = route[check:begin].rsplit("return", 1)[-1]
         self.assertNotIn("await ", success_path,
                          msg="an await between the check and begin_recording "
                              "lets two connections pass the gate")
@@ -2970,7 +3002,8 @@ class StopCleanupTests(unittest.TestCase):
                   cancel_reader=False, drain_timeout=0.5,
                   browser_send_fails=False, browser_fail_after=None,
                   browser_send_cancels=False, tail_text=None,
-                  tail_binary=False):
+                  tail_binary=False, session_id="desktop-session",
+                  preclaim_owner=None):
         import asyncio
         import json
         import types
@@ -3004,6 +3037,8 @@ class StopCleanupTests(unittest.TestCase):
         class FakeWebSocket:
             def __init__(self):
                 self.headers = {}
+                self.scope = {"session": types.SimpleNamespace(
+                    session_id=session_id)}
                 self.sent_json = []
                 self.sent_text = []
                 self.closed = []
@@ -3103,6 +3138,23 @@ class StopCleanupTests(unittest.TestCase):
                 events.append(("gate_end", user_id))
                 gate.end_recording(user_id)
 
+            def claim_live_stream(self, user_id, transcription_id, owner):
+                events.append(("stream_claim", user_id, transcription_id, owner))
+                return gate.claim_live_stream(
+                    user_id, transcription_id, owner)
+
+            def release_live_stream(self, user_id, transcription_id=None,
+                                    owner=None):
+                events.append(("stream_release", user_id, transcription_id, owner))
+                return gate.release_live_stream(
+                    user_id, transcription_id, owner)
+
+            def live_stream_info(self, user_id):
+                return gate.live_stream_info(user_id)
+
+        if preclaim_owner is not None:
+            gate.claim_live_stream("alice", "tr-1", preclaim_owner)
+
         def db_get_transcription(transcription_id, user_id):
             events.append(("db_get_transcription", transcription_id))
             return {"clientId": None, "language": "auto"}
@@ -3137,6 +3189,12 @@ class StopCleanupTests(unittest.TestCase):
 
         async def no_op():
             return None
+
+        async def fake_ws_fail(websocket, code, message):
+            events.append(("ws_fail", code, message))
+            await websocket.send_json({
+                "type": "error", "code": code, "message": message})
+            await websocket.close(code=code)
 
         async def ws_connect(url, **kwargs):
             nonlocal upstream
@@ -3176,7 +3234,10 @@ class StopCleanupTests(unittest.TestCase):
             "WebSocketDisconnect": FakeDisconnect,
             "_websocket_user": lambda websocket: "alice",
             "_websocket_request_origin": lambda websocket: "",
-            "_ws_fail": no_op,
+            "_live_owner_token": lambda target: (
+                target.scope["session"].session_id if target.scope else ""),
+            "_live_stream_info": lambda uid: gate.live_stream_info(uid),
+            "_ws_fail": fake_ws_fail,
             "_ws_connect": ws_connect,
             "_WS_HEADER_KWARG": "additional_headers",
             "_asr_url_with_language": lambda base, language: base,
@@ -3205,7 +3266,9 @@ class StopCleanupTests(unittest.TestCase):
             scheduled_pipelines=scheduled_pipelines,
             ws=ws,
             upstream=upstream,
+            gate=gate,
             gate_recording=gate.is_recording("alice"),
+            live_stream=gate.live_stream_info("alice"),
         )
 
     def _assert_cleanup_finished(self, result):
@@ -3253,6 +3316,31 @@ class StopCleanupTests(unittest.TestCase):
                         msg="the pause pipeline must run after gate release")
         self.assertLess(schedule_at, log_at)
         self.assertLess(log_at, close_at)
+
+    def test_stop_releases_live_stream_ownership(self):
+        result = self._run_stop()
+        self._assert_cleanup_finished(result)
+        self.assertIsNone(result.live_stream,
+                          msg="the live-stream owner must be released on stop")
+        claims = [e for e in result.events if e[0] == "stream_claim"]
+        releases = [e for e in result.events if e[0] == "stream_release"]
+        self.assertEqual(claims, [
+            ("stream_claim", "alice", "tr-1", "desktop-session")])
+        self.assertEqual(releases, [
+            ("stream_release", "alice", "tr-1", "desktop-session")])
+
+    def test_another_browser_cannot_start_or_resume_a_paused_recording(self):
+        result = self._run_stop(preclaim_owner="mobile-session")
+        self.assertIsNone(result.failure)
+        self.assertEqual(result.sent_frames, [],
+                         msg="the rejected browser must never reach asr-mcp")
+        self.assertIsNone(result.upstream)
+        self.assertEqual(result.status_writes, [])
+        self.assertEqual(result.gate.live_stream_info("alice")["owner"],
+                         "mobile-session")
+        self.assertTrue(any(
+            e[0] == "ws_fail" and e[1] == 4502 and "another browser" in e[2]
+            for e in result.events), result.events)
 
     def test_stop_cleanup_cancels_writer_and_watchdog_without_skipping_teardown(self):
         result = self._run_stop()

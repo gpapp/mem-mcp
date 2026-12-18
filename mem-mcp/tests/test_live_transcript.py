@@ -2692,6 +2692,12 @@ def _gui_route_namespace(mem, **extra):
         "_service_unavailable": lambda exc: _HttpError(503, str(exc)),
     }
     namespace.update(extra)
+    gui_functions({
+        "_live_owner_token",
+        "_live_stream_info",
+        "_decorate_live_control",
+        "_live_control_conflict",
+    }, namespace)
     return namespace
 
 
@@ -2717,6 +2723,60 @@ class LiveApiRouteTests(unittest.TestCase):
 
     def _read(self, relative):
         return (self.ROOT / relative).read_text(encoding="utf-8")
+
+    def test_transcription_lifecycle_routes_publish_sse_changes(self):
+        events = []
+
+        async def publish(user_id, event_type, payload):
+            events.append((user_id, event_type, payload))
+
+        async def fake_delete(transcription_id, user_id, delete_note=False):
+            return {"deleted": True, "noteId": None, "noteDeleted": False}
+
+        mem = types.SimpleNamespace(
+            db_create_transcription=lambda uid, name, language, cid, ctx: {
+                "id": "tr-new", "name": name, "language": language},
+            db_update_transcription=lambda tid, uid, name, language, status: True,
+            db_get_transcription=lambda tid, uid: {
+                "id": tid, "name": "Old"} if uid == "alice" else None,
+            db_delete_transcription=fake_delete,
+            LIVE_GATE=types.SimpleNamespace(is_recording=lambda uid: False),
+            transcript_job_active=lambda tid, uid: False,
+            note_job_status=lambda tid, uid: {"status": "idle"},
+            publish_db_event=publish,
+        )
+        ns = _gui_route_namespace(mem)
+        ns["_live_detail"] = lambda tid, uid: {
+            "transcription": {"id": tid, "name": "Renamed"}}
+        gui_functions({
+            "api_create_live_transcription",
+            "api_update_live_transcription",
+            "api_delete_live_transcription",
+        }, ns)
+        request = types.SimpleNamespace()
+
+        created = asyncio.run(ns["api_create_live_transcription"](
+            request,
+            types.SimpleNamespace(name="New", language="hu",
+                                  clientId=None, contextId=None)))
+        self.assertEqual(created.status_code, 201)
+
+        update_body = types.SimpleNamespace(
+            model_dump=lambda exclude_unset=True: {"name": "Renamed"},
+            dict=lambda exclude_unset=True: {"name": "Renamed"})
+        asyncio.run(ns["api_update_live_transcription"](
+            request, "tr-new", update_body))
+
+        asyncio.run(ns["api_delete_live_transcription"](request, "tr-new"))
+
+        self.assertEqual(events, [
+            ("alice", "live_transcriptions_changed",
+             {"action": "create", "transcriptionId": "tr-new"}),
+            ("alice", "live_transcriptions_changed",
+             {"action": "update", "transcriptionId": "tr-new"}),
+            ("alice", "live_transcriptions_changed",
+             {"action": "delete", "transcriptionId": "tr-new"}),
+        ])
 
     def test_live_detail_includes_transcript_and_transcript_job_without_blocks(self):
         job = {
@@ -3092,8 +3152,110 @@ class LiveApiRouteTests(unittest.TestCase):
         self.assertEqual(notified, [("tr-2", "alice")])
         self.assertEqual(scheduled, [])
 
+    def test_other_browser_cannot_delete_or_update_an_active_recording(self):
+        deleted = []
+        state = {"info": {
+            "transcriptionId": "tr-1", "owner": "mobile-session"}}
+
+        async def fake_delete(transcription_id, user_id, delete_note=False):
+            deleted.append((transcription_id, user_id, delete_note))
+            return {"deleted": True}
+
+        async def fake_publish(user_id, event_type, payload):
+            pass
+
+        mem = types.SimpleNamespace(
+            LIVE_GATE=types.SimpleNamespace(
+                is_recording=lambda uid: False,
+                live_stream_info=lambda uid: state["info"]),
+            note_job_status=lambda tid, uid: {"status": "idle"},
+            transcript_job_active=lambda tid, uid: False,
+            db_delete_transcription=fake_delete,
+            db_get_transcription=lambda tid, uid: {
+                "id": tid, "name": "Old", "clientId": "c1"},
+            db_update_transcription=lambda *a: True,
+            publish_db_event=fake_publish,
+        )
+        ns = _gui_route_namespace(mem)
+        ns["_live_owner_token"] = lambda target: target.session.session_id
+        ns["_live_detail"] = lambda tid, uid: {
+            "transcription": {"id": tid}}
+        gui_functions({
+            "api_delete_live_transcription",
+            "api_update_live_transcription",
+        }, ns)
+        request = types.SimpleNamespace(
+            session=types.SimpleNamespace(session_id="desktop-session"))
+        with self.assertRaises(_HttpError) as caught:
+            asyncio.run(ns["api_delete_live_transcription"](
+                request, "tr-1", delete_note=True))
+        self.assertEqual(caught.exception.status_code, 409)
+        self.assertIn("another browser", caught.exception.detail.lower())
+        self.assertEqual(deleted, [])
+
+        body = types.SimpleNamespace(
+            model_dump=lambda exclude_unset=True: {"name": "Renamed"},
+            dict=lambda exclude_unset=True: {"name": "Renamed"})
+        with self.assertRaises(_HttpError) as caught:
+            asyncio.run(ns["api_update_live_transcription"](
+                request, "tr-1", body))
+        self.assertEqual(caught.exception.status_code, 409)
+        self.assertIn("another browser", caught.exception.detail.lower())
+
+        # The owner browser keeps control.
+        owner = types.SimpleNamespace(
+            session=types.SimpleNamespace(session_id="mobile-session"))
+        asyncio.run(ns["api_update_live_transcription"](
+            owner, "tr-1", body))
+        self.assertEqual(deleted, [])
+
+    def test_detail_and_list_report_control_of_another_browsers_live_stream(self):
+        mem = types.SimpleNamespace(
+            LIVE_BACKGROUND_SUMMARIZE=False,
+            LIVE_GATE=types.SimpleNamespace(
+                is_recording=lambda uid: False,
+                live_stream_info=lambda uid: {
+                    "transcriptionId": "tr-1",
+                    "owner": "mobile-session"}),
+            repair_stale_recording_status=lambda rows, uid: rows,
+            db_list_transcriptions=lambda uid: [
+                {"id": "tr-1", "name": "Mine"},
+                {"id": "tr-2", "name": "Other"},
+            ],
+            db_get_transcription=lambda tid, uid: {"id": tid, "name": "Mine"},
+            db_get_note_for_transcription=lambda tid, uid: None,
+            db_list_segments=lambda tid, uid: [],
+            note_job_status=lambda tid, uid: {"status": "idle"},
+            db_get_transcript=lambda tid, uid: {},
+            transcript_job_status=lambda tid, uid: {"status": "idle"},
+        )
+        ns = _gui_route_namespace(mem)
+        ns["_live_owner_token"] = lambda target: target.session.session_id
+        gui_functions({
+            "_live_detail",
+            "api_list_live_transcriptions",
+            "api_get_live_transcription",
+        }, ns)
+        req = types.SimpleNamespace(
+            session=types.SimpleNamespace(session_id="desktop-session"))
+        listing = asyncio.run(ns["api_list_live_transcriptions"](req))
+        rows = {row["id"]: row for row in listing["transcriptions"]}
+        self.assertTrue(rows["tr-1"]["liveActive"])
+        self.assertTrue(rows["tr-1"]["controlledElsewhere"])
+        self.assertFalse(rows["tr-2"]["controlledElsewhere"])
+        detail = asyncio.run(
+            ns["api_get_live_transcription"](req, "tr-1"))
+        self.assertTrue(detail["transcription"]["controlledElsewhere"])
+        owner_req = types.SimpleNamespace(
+            session=types.SimpleNamespace(session_id="mobile-session"))
+        detail = asyncio.run(
+            ns["api_get_live_transcription"](owner_req, "tr-1"))
+        self.assertTrue(detail["transcription"]["liveActive"])
+        self.assertFalse(detail["transcription"]["controlledElsewhere"])
+
     def test_delete_transcription_refuses_while_transcript_job_active(self):
         deleted = []
+        published = []
         state = {"active": True}
         mem = types.SimpleNamespace(
             LIVE_GATE=types.SimpleNamespace(is_recording=lambda uid: False),
@@ -3103,7 +3265,10 @@ class LiveApiRouteTests(unittest.TestCase):
         async def fake_delete(transcription_id, user_id, delete_note=False):
             deleted.append((transcription_id, user_id, delete_note))
             return {"deleted": True, "noteId": "n1", "noteDeleted": False}
+        async def fake_publish(user_id, event_type, payload):
+            published.append((user_id, event_type, payload))
         mem.db_delete_transcription = fake_delete
+        mem.publish_db_event = fake_publish
         ns = _gui_route_namespace(mem)
         gui_functions({"api_delete_live_transcription"}, ns)
         request = types.SimpleNamespace()
@@ -3119,6 +3284,9 @@ class LiveApiRouteTests(unittest.TestCase):
         self.assertEqual(result, {"deleted": True, "noteId": "n1",
                                   "noteDeleted": False})
         self.assertEqual(deleted, [("tr-1", "alice", True)])
+        self.assertEqual(published, [
+            ("alice", "live_transcriptions_changed",
+             {"action": "delete", "transcriptionId": "tr-1"})])
 
         # The graph delete itself clears the in-memory transcript job/continuous
         # state before removing the nodes.
@@ -4644,6 +4812,61 @@ class LiveTranscriptPanelTests(unittest.TestCase):
                       result["html"])
         self.assertIn('value="de">German', result["html"])
         self.assertEqual(result["value"], "hu")
+
+    def test_live_controls_are_disabled_when_another_browser_owns_the_recording(self):
+        body = self._body("renderLiveControls")
+        self.assertIn("controlledElsewhere", body)
+        start = body.index("if (start) start.disabled")
+        end = body.index(";", start)
+        self.assertIn("elsewhere", body[start:end])
+        for name in ("pause", "resume", "stop", "del"):
+            line = f"if ({name}) {name}.disabled"
+            at = body.index(line)
+            self.assertIn("elsewhere",
+                          body[at:body.index(";", at)],
+                          msg=f"{name} stays clickable for another browser's recording")
+        start_fn = self._body("startLiveRecording")
+        self.assertIn("controlledElsewhere", start_fn)
+        del_fn = self._body("deleteLiveTranscription")
+        self.assertIn("controlledElsewhere", del_fn)
+
+    def test_dashboard_subscribes_to_live_transcriptions_changed_sse_event(self):
+        body = self._body("initSSE")
+        self.assertIn("'live_transcriptions_changed'", body)
+        result = self._run([("sse", """
+(() => {
+  const listeners = [];
+  const originalEventSource = global.EventSource;
+  const originalLog = console.log;
+  global.EventSource = function (url) {
+    this.url = url;
+    this.readyState = 1;
+    this.addEventListener = function (name, fn) { listeners.push(name); };
+  };
+  console.log = function () {};
+  try {
+    initSSE();
+    return { listeners: listeners };
+  } finally {
+    console.log = originalLog;
+    global.EventSource = originalEventSource;
+  }
+})()
+""")])["sse"]
+        self.assertNotIsInstance(result, str, msg=result)
+        self.assertIn("live_transcriptions_changed", result["listeners"])
+
+    def test_live_transcriptions_changed_reloads_the_session_list(self):
+        result = self._run([("reload", """
+(() => {
+  const calls = [];
+  loadLive = (opts) => { calls.push(opts || {}); return Promise.resolve(); };
+  onLiveTranscriptionsChanged({ action: 'create', transcriptionId: 'tr-new' });
+  return { calls: calls };
+})()
+""")])["reload"]
+        self.assertNotIsInstance(result, str, msg=result)
+        self.assertEqual(result["calls"], [{"force": True}])
 
     def test_dashboard_subscribes_to_raw_segment_sse_event(self):
         body = self._body("initSSE")
