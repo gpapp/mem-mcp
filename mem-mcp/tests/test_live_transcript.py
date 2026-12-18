@@ -3679,6 +3679,197 @@ class LiveTranscriptPanelTests(unittest.TestCase):
         body = self._body("initSSE")
         self.assertIn("'live_transcript_updated'", body)
         self.assertIn("'live_transcript_job'", body)
+        result = self._run([("sse", """
+(() => {
+  const listeners = [];
+  const originalEventSource = global.EventSource;
+  const originalLog = console.log;
+  global.EventSource = function (url) {
+    this.url = url;
+    this.readyState = 1;
+    this.addEventListener = function (name, fn) { listeners.push(name); };
+  };
+  console.log = function () {};
+  try {
+    initSSE();
+    return { listeners: listeners };
+  } finally {
+    console.log = originalLog;
+    global.EventSource = originalEventSource;
+  }
+})()
+""")])["sse"]
+        self.assertNotIsInstance(result, str, msg=result)
+        self.assertIn("live_transcript_updated", result["listeners"])
+        self.assertIn("live_transcript_job", result["listeners"])
+
+    def test_open_live_transcription_initializes_transcript_and_job_from_detail(self):
+        result = self._run([("open", """
+(async () => {
+  const originalGet = api.get;
+  const calls = [];
+  try {
+    liveRecording = false;
+    livePaused = false;
+    liveGatePending = false;
+    liveBackgroundSummarize = false;
+    liveJob = null;
+    liveTranscriptJob = null;
+    liveDetail = null;
+    activeLiveTranscriptionId = null;
+    api.get = async function (url) {
+      calls.push(String(url));
+      if (String(url).indexOf('t1') !== -1) {
+        return {
+          transcription: { id: 't1', name: 'Kickoff', status: 'paused', segmentCount: 1 },
+          segments: [],
+          transcript: { text: 'reconstructed words', revision: 4, updatedAt: null, throughSeq: 2 },
+          transcriptJob: { transcriptionId: 't1', status: 'running', phase: 'reconstructing',
+                           revision: 4, error: null, startedAt: null, finishedAt: null },
+          note: null, job: null, backgroundSummarize: false,
+        };
+      }
+      return {
+        transcription: { id: 't2', name: 'Second', status: 'paused', segmentCount: 0 },
+        segments: [], note: null, job: null, backgroundSummarize: false,
+      };
+    };
+    await openLiveTranscription('t1');
+    const loaded = {
+      transcript: liveDetail.transcript,
+      transcriptText: document.getElementById('live-reconstructed-transcript').textContent,
+      job: liveTranscriptJob,
+      state: document.getElementById('live-transcript-state').textContent,
+      updateDisabled: document.getElementById('live-update-btn').disabled,
+      rebuildDisabled: document.getElementById('live-rebuild-btn').disabled,
+    };
+    await openLiveTranscription('t2', { force: true });
+    const defaults = {
+      transcript: liveDetail.transcript,
+      job: liveTranscriptJob,
+      updateDisabled: document.getElementById('live-update-btn').disabled,
+      rebuildDisabled: document.getElementById('live-rebuild-btn').disabled,
+      calls: calls,
+    };
+    return { loaded: loaded, defaults: defaults };
+  } finally {
+    api.get = originalGet;
+  }
+})()
+""")])["open"]
+        self.assertNotIsInstance(result, str, msg=result)
+        loaded = result["loaded"]
+        self.assertEqual(loaded["transcript"]["text"], "reconstructed words")
+        self.assertEqual(loaded["transcript"]["revision"], 4)
+        self.assertEqual(loaded["transcriptText"], "reconstructed words")
+        self.assertEqual(loaded["job"]["status"], "running")
+        self.assertIn("Reconstructing speech", loaded["state"])
+        self.assertTrue(loaded["updateDisabled"])
+        self.assertTrue(loaded["rebuildDisabled"])
+        defaults = result["defaults"]
+        self.assertEqual(defaults["transcript"], {
+            "text": "", "revision": 0, "updatedAt": None, "throughSeq": 0,
+        })
+        self.assertIsNone(defaults["job"])
+        self.assertFalse(defaults["updateDisabled"])
+        self.assertFalse(defaults["rebuildDisabled"])
+        self.assertEqual(defaults["calls"], ["live/transcriptions/t1", "live/transcriptions/t2"])
+
+    def test_note_actions_refuse_while_recording_or_reconstructing(self):
+        result = self._run([("guards", """
+(async () => {
+  const originalPost = api.post;
+  const originalConfirm = global.confirm;
+  const originalToast = toast;
+  const toasts = [];
+  const posts = [];
+  let confirms = 0;
+  try {
+    api.post = async function (url) {
+      posts.push(String(url));
+      return { job: null };
+    };
+    global.confirm = function () { confirms += 1; return false; };
+    toast = function (msg) { toasts.push(String(msg)); };
+    liveDetail = {
+      transcription: { id: 't1', name: 'Kickoff', status: 'paused', segmentCount: 1 },
+      transcript: { text: '', revision: 0 },
+      note: null,
+    };
+    liveJob = null;
+    liveTranscriptJob = null;
+    liveRecording = true;
+    livePaused = false;
+    liveGatePending = false;
+    liveBackgroundSummarize = false;
+    await summarizeLive();
+    const updateRecording = { posts: posts.length, toasts: toasts.slice() };
+
+    livePaused = true;
+    toasts.length = 0;
+    await summarizeLive();
+    const updatePausedRecording = { posts: posts.length, toasts: toasts.slice() };
+
+    liveRecording = false;
+    livePaused = false;
+    liveTranscriptJob = { transcriptionId: 't1', status: 'running', phase: 'reconstructing' };
+    toasts.length = 0;
+    await summarizeLive();
+    const updateReconstructing = { posts: posts.length, toasts: toasts.slice() };
+
+    liveRecording = true;
+    liveTranscriptJob = null;
+    toasts.length = 0;
+    await rebuildLiveNote();
+    const rebuildRecording = { posts: posts.length, toasts: toasts.slice(), confirms: confirms };
+
+    liveRecording = false;
+    liveTranscriptJob = { transcriptionId: 't1', status: 'queued', phase: 'pending' };
+    toasts.length = 0;
+    await rebuildLiveNote();
+    const rebuildReconstructing = { posts: posts.length, toasts: toasts.slice(), confirms: confirms };
+
+    liveTranscriptJob = { transcriptionId: 't1', status: 'done', phase: 'done' };
+    toasts.length = 0;
+    await summarizeLive();
+    const allowedUpdate = { posts: posts.slice() };
+
+    return {
+      updateRecording: updateRecording,
+      updatePausedRecording: updatePausedRecording,
+      updateReconstructing: updateReconstructing,
+      rebuildRecording: rebuildRecording,
+      rebuildReconstructing: rebuildReconstructing,
+      allowedUpdate: allowedUpdate,
+    };
+  } finally {
+    api.post = originalPost;
+    global.confirm = originalConfirm;
+    toast = originalToast;
+  }
+})()
+""")])["guards"]
+        self.assertNotIsInstance(result, str, msg=result)
+        self.assertEqual(result["updateRecording"]["posts"], 0)
+        self.assertIn("Stop the recording first",
+                      result["updateRecording"]["toasts"][0])
+        self.assertEqual(result["updatePausedRecording"]["posts"], 0)
+        self.assertIn("Stop the recording first",
+                      result["updatePausedRecording"]["toasts"][0])
+        self.assertEqual(result["updateReconstructing"]["posts"], 0)
+        self.assertIn("Reconstructing the transcript",
+                      result["updateReconstructing"]["toasts"][0])
+        self.assertEqual(result["rebuildRecording"]["posts"], 0)
+        self.assertIn("Stop the recording",
+                      result["rebuildRecording"]["toasts"][0])
+        self.assertEqual(result["rebuildRecording"]["confirms"], 0)
+        self.assertEqual(result["rebuildReconstructing"]["posts"], 0)
+        self.assertIn("Reconstructing the transcript",
+                      result["rebuildReconstructing"]["toasts"][0])
+        self.assertEqual(result["rebuildReconstructing"]["confirms"], 0)
+        self.assertEqual(result["allowedUpdate"]["posts"], [
+            "live/transcriptions/t1/summarize",
+        ])
 
     def test_transcript_update_replaces_only_matching_active_detail_and_ignores_stale_revision(self):
         result = self._run([("update", """
@@ -3756,9 +3947,11 @@ class LiveTranscriptPanelTests(unittest.TestCase):
   const running = { state: stateEl.textContent, updateDisabled: updateBtn.disabled, rebuildDisabled: rebuildBtn.disabled };
   onLiveTranscriptJob({ transcriptionId: 't1', status: 'error', phase: 'error', revision: 1, error: 'model offline' });
   const failed = { state: stateEl.textContent, updateDisabled: updateBtn.disabled, rebuildDisabled: rebuildBtn.disabled };
+  onLiveTranscriptJob({ transcriptionId: 't1', status: 'deferred', phase: 'deferred', revision: 1, error: 'recording still active' });
+  const deferred = { state: stateEl.textContent, updateDisabled: updateBtn.disabled, rebuildDisabled: rebuildBtn.disabled };
   onLiveTranscriptJob({ transcriptionId: 't1', status: 'done', phase: 'done', revision: 2, error: null });
   const done = { state: stateEl.textContent, updateDisabled: updateBtn.disabled, rebuildDisabled: rebuildBtn.disabled, job: liveTranscriptJob };
-  return { active: active, ignored: ignored, running: running, failed: failed, done: done };
+  return { active: active, ignored: ignored, running: running, failed: failed, deferred: deferred, done: done };
 })()
 """)])["job"]
         self.assertNotIsInstance(result, str, msg=result)
@@ -3772,6 +3965,9 @@ class LiveTranscriptPanelTests(unittest.TestCase):
         self.assertTrue(result["running"]["rebuildDisabled"])
         self.assertIn("model offline", result["failed"]["state"])
         self.assertFalse(result["failed"]["updateDisabled"])
+        self.assertIn("Transcript reconstruction deferred",
+                      result["deferred"]["state"])
+        self.assertIn("recording still active", result["deferred"]["state"])
         self.assertEqual(result["done"]["state"], "")
         self.assertFalse(result["done"]["updateDisabled"])
         self.assertFalse(result["done"]["rebuildDisabled"])

@@ -953,6 +953,7 @@
       .live-panel { flex: 0 0 auto; min-height: auto; }
       .live-panel-scroll { flex: 0 0 auto; overflow-y: visible; min-height: auto; }
       .live-reconstructed-transcript { flex: 0 0 auto; overflow-y: visible; min-height: auto; }
+      #live-raw-segments .live-panel-scroll { max-height: none; }
       .live-toolbar .live-name { flex-basis: 100%; }
       .live-controls { width: 100%; }
       .live-controls .btn { flex: 1 1 auto; min-height: 40px; }
@@ -4227,7 +4228,8 @@
         } else if (liveTranscriptJobActive(job)) {
           line = 'Reconstructing speech…';
         } else if (job.status === 'deferred') {
-          line = 'Transcript reconstruction deferred.';
+          line = 'Transcript reconstruction deferred' +
+            (job.error ? ': ' + job.error : '');
         }
       }
       state.textContent = line;
@@ -4605,7 +4607,7 @@
       return;
     }
     if (liveRecording) {
-      toast('⚠️ Pause the recording first — audio has priority');
+      toast('⚠️ Stop the recording first — audio has priority');
       return;
     }
     if (liveTranscriptJobActive(liveTranscriptJob)) {

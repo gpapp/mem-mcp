@@ -1244,6 +1244,21 @@ class LiveNotesLayoutTests(unittest.TestCase):
                           f"{selector} keeps its zero flex basis when stacked")
         self.assertIn("overflow-y: visible", _decls(self.mobile, ".live-panel-scroll"))
 
+    def test_raw_segments_release_the_bounded_scroller_on_mobile(self):
+        # The desktop cap (`max-height: 35vh` on the scroller nested inside
+        # the collapsed raw-segments disclosure) outranks the mobile
+        # `.live-panel-scroll` release while `.live-panel` still clips.
+        # Restate it so raw evidence and edit/delete controls stay reachable.
+        merged = _decls(self.mobile,
+                        "#live-raw-segments .live-panel-scroll")
+        self.assertTrue(
+            merged.strip(),
+            "#live-raw-segments .live-panel-scroll is not restated below "
+            "the breakpoint, so its desktop max-height clips it on a phone",
+        )
+        self.assertNotIn("max-height: 35vh", merged)
+        self.assertIn("max-height: none", merged)
+
     def test_the_live_tab_and_state_are_wired(self):
         self.assertIn('data-tab="live"', SOURCE)
         self.assertIn('id="page-live"', SOURCE)
