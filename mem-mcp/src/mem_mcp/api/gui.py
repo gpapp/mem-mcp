@@ -4287,6 +4287,14 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
                 if upstream is None:
                     mem.LIVE_GATE.end_recording(user_id)
                     await _announce_gate_release(user_id, transcription_id)
+                    try:
+                        mem.schedule_pause_pipeline(transcription_id, user_id)
+                    except (asyncio.CancelledError, Exception) as exc:  # noqa: BLE001
+                        mem.logger.warning(
+                            f"live notes: could not schedule pause pipeline "
+                            f"for {transcription_id}: "
+                            f"{type(exc).__name__}: {exc}"
+                        )
                     await websocket.send_json({"type": "paused"})
                     continue
                 await close_upstream(wait_tail=True)
@@ -4314,6 +4322,13 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
                 # microphone still looks closed.
                 mem.LIVE_GATE.end_recording(user_id)
                 await _announce_gate_release(user_id, transcription_id)
+                try:
+                    mem.schedule_pause_pipeline(transcription_id, user_id)
+                except (asyncio.CancelledError, Exception) as exc:  # noqa: BLE001
+                    mem.logger.warning(
+                        f"live notes: could not schedule pause pipeline for "
+                        f"{transcription_id}: {type(exc).__name__}: {exc}"
+                    )
                 state = await asyncio.to_thread(
                     mem.db_transcription_state, transcription_id, user_id
                 )
@@ -4403,6 +4418,13 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
         if gate_started:
             mem.LIVE_GATE.end_recording(user_id)
             await _announce_gate_release(user_id, transcription_id)
+            try:
+                mem.schedule_pause_pipeline(transcription_id, user_id)
+            except (asyncio.CancelledError, Exception) as exc:  # noqa: BLE001
+                mem.logger.warning(
+                    f"live notes: could not schedule pause pipeline for "
+                    f"{transcription_id}: {type(exc).__name__}: {exc}"
+                )
         mem.logger.info(
             f"live notes: recording stopped user={user_id} "
             f"transcription={transcription_id} audioBlocks={audio_blocks['value']}"

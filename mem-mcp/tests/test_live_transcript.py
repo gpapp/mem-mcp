@@ -1030,6 +1030,8 @@ class _TranscriptJobHarness:
         self.logs = []
         self.scheduled = []
         self.consumption_cleared = []
+        self.note_starts = []
+        self.note_hook = None
         self.llm_reply = llm_reply
         self.tick = 0
         self.NoteJobDeferred = type("NoteJobDeferred", (RuntimeError,), {})
@@ -1133,6 +1135,43 @@ class _TranscriptJobHarness:
     def schedule(self, transcription_id, user_id):
         self.scheduled.append((transcription_id, user_id))
 
+    def list_blocks(self, transcription_id, user_id, only_unnoted=False):
+        blocks = copy.deepcopy(self.transcript.get("blocks") or [])
+        if not only_unnoted:
+            return blocks
+        return [
+            item for item in blocks
+            if int(item.get("notedRevision") or 0)
+            != int(item.get("modifiedRevision") or 0)
+        ]
+
+    def start_note(self, transcription_id, user_id, mode="unconsumed"):
+        self.note_starts.append({
+            "transcription_id": transcription_id,
+            "user_id": user_id,
+            "mode": mode,
+            "commits": len(self.commits),
+            "dirty": len(self.list_reconstructable(
+                transcription_id, user_id)),
+            "blocks": copy.deepcopy(
+                self.transcript.get("blocks") or []),
+        })
+        if self.note_hook is not None:
+            return self.note_hook(transcription_id, user_id, mode)
+        # Emulate a successful incremental note commit: settled blocks are no
+        # longer pending note work on the next pause pass.
+        for item in self.transcript.get("blocks") or []:
+            if int(item.get("notedRevision") or 0) \
+                    != int(item.get("modifiedRevision") or 0):
+                item["notedRevision"] = int(
+                    item.get("modifiedRevision") or 0)
+        return {
+            "transcriptionId": transcription_id,
+            "userId": user_id,
+            "mode": mode,
+            "status": "queued",
+        }
+
     async def fake_llm(self, prompt, system="", model="", num_predict=0,
                        timeout=0.0, options=None, tools=None, history=None,
                        return_message=False, label="", **kwargs):
@@ -1175,6 +1214,9 @@ class _TranscriptJobHarness:
             "_still_current",
             "_user_lock",
             "_call_live_llm",
+            "schedule_pause_pipeline",
+            "schedule_note_pipeline",
+            "_run_pause_pipeline",
         )
         values = {
             "asyncio": asyncio,
@@ -1193,6 +1235,8 @@ class _TranscriptJobHarness:
             "is_repeat_abort": ln.is_repeat_abort,
             "LiveNoteError": ln.LiveNoteError,
             "LiveNoteTooLong": ln.LiveNoteTooLong,
+            "TranscriptReconstructionPending":
+                ln.TranscriptReconstructionPending,
             "NoteJobDeferred": self.NoteJobDeferred,
             "RecordingActiveError": ln.RecordingActiveError,
             "get_llm_response": self.fake_llm,
@@ -1206,6 +1250,7 @@ class _TranscriptJobHarness:
             "db_get_transcription": self.get_transcription,
             "db_get_transcript": self.get_transcript,
             "db_list_reconstructable_segments": self.list_reconstructable,
+            "db_list_transcript_blocks": self.list_blocks,
             "db_commit_transcript_revision": self.commit,
             "db_clear_transcript_segment_consumption": self.clear_consumption,
             "RECONSTRUCT_SYSTEM_PROMPT": lt.RECONSTRUCT_SYSTEM_PROMPT,
@@ -1217,6 +1262,12 @@ class _TranscriptJobHarness:
             "live_output_budget": ln.live_output_budget,
             "_JOB_LOCK": threading.Lock(),
             "_TRANSCRIPT_JOBS": {},
+            "_NOTE_JOBS": {},
+            "_NOTE_HISTORY": {},
+            "_HISTORY_LOCK": threading.Lock(),
+            "_PAUSE_PIPELINES": {},
+            "_PAUSE_PIPELINES_LOCK": threading.Lock(),
+            "start_note_job": self.start_note,
             "_CONTINUOUS": {},
             "_CONTINUOUS_LOCK": threading.Lock(),
             "_NOTE_USER_LOCKS": {},
@@ -1867,6 +1918,845 @@ class TranscriptJobTests(unittest.TestCase):
             namespace["clear_transcript_job_state"]("tr-missing")
 
         asyncio.run(scenario())
+
+
+class PausePipelineTests(unittest.TestCase):
+    """Server-side pause pipeline: reconstruct first, then note from blocks."""
+
+    def _schedule_and_await(self, namespace, tid="tr-1"):
+        namespace["schedule_pause_pipeline"](tid, "alice")
+        task = namespace["_PAUSE_PIPELINES"][tid]["task"]
+        return task
+
+    def test_pause_reconstructs_then_runs_incremental_note_in_order(self):
+        harness = _TranscriptJobHarness(
+            [raw("s1", 0, "meet Tuesday")], background=False)
+        namespace = harness.namespace()
+
+        async def scenario():
+            task = self._schedule_and_await(namespace)
+            await task
+            self.assertNotIn("tr-1", namespace["_PAUSE_PIPELINES"])
+            self.assertEqual(len(harness.commits), 1)
+            self.assertEqual(len(harness.note_starts), 1)
+            start = harness.note_starts[0]
+            self.assertEqual(
+                (start["transcription_id"], start["user_id"], start["mode"]),
+                ("tr-1", "alice", "unconsumed"),
+            )
+            self.assertEqual(
+                start["commits"], 1,
+                msg="the transcript job must commit before the note starts")
+            self.assertEqual(start["dirty"], 0)
+            self.assertEqual(
+                [item["text"] for item in start["blocks"]],
+                ["Corrected s1."],
+            )
+
+            # Second pause with nothing new: no reconstruction and no note job.
+            second = self._schedule_and_await(namespace)
+            await second
+            self.assertEqual(len(harness.note_starts), 1)
+            self.assertEqual(len(harness.llm_calls), 1)
+
+        asyncio.run(scenario())
+
+    def test_failed_reconstruction_skips_note_stage(self):
+        harness = _TranscriptJobHarness(
+            [raw("s1", 0, "broken")], background=False,
+            llm_reply=lambda call, _h: "not json",
+        )
+        namespace = harness.namespace()
+
+        async def scenario():
+            task = self._schedule_and_await(namespace)
+            await task
+
+        asyncio.run(scenario())
+        self.assertEqual(harness.commits, [])
+        self.assertEqual(harness.note_starts, [])
+        job = namespace["_TRANSCRIPT_JOBS"]["tr-1"]
+        self.assertEqual(job["status"], "error")
+        self.assertTrue(
+            any("pause pipeline" in message or "skipped note" in message
+                for message in harness.warnings),
+            msg=f"expected a warning explaining the skipped note: {harness.logs}",
+        )
+
+    def test_pause_pipeline_runs_reconstruction_when_background_flag_off(self):
+        harness = _TranscriptJobHarness(
+            [raw("s1", 0, "new speech")], background=False)
+        namespace = harness.namespace()
+        harness.gate.begin_recording("alice")
+        self.assertEqual(harness.llm_calls, [],
+                         msg="no LLM work may run while the socket is open")
+        self.assertEqual(harness.commits, [])
+        harness.gate.end_recording("alice")
+
+        async def scenario():
+            task = self._schedule_and_await(namespace)
+            await task
+
+        asyncio.run(scenario())
+        self.assertEqual(len(harness.llm_calls), 1)
+        self.assertEqual(len(harness.commits), 1)
+        self.assertEqual(len(harness.note_starts), 1)
+        start = harness.note_starts[0]
+        self.assertEqual(start["commits"], 1)
+        self.assertEqual(start["blocks"][0]["text"], "Corrected s1.")
+        self.assertEqual(
+            harness.llm_calls[0]["history"][0]["content"],
+            lt.RECONSTRUCT_SYSTEM_PROMPT,
+        )
+
+    def test_repeated_pause_requests_coalesce_and_noop_when_no_new_speech(self):
+        harness = _TranscriptJobHarness(
+            [raw("s1", 0, "hello")], background=False)
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def reply(call, state):
+            started.set()
+            await release.wait()
+            return reconstruct_reply(call["prompt"])
+
+        harness.llm_reply = reply
+        namespace = harness.namespace()
+
+        async def scenario():
+            task = self._schedule_and_await(namespace)
+            await started.wait()
+            namespace["schedule_pause_pipeline"]("tr-1", "alice")
+            namespace["schedule_pause_pipeline"]("tr-1", "alice")
+            self.assertIs(
+                namespace["_PAUSE_PIPELINES"]["tr-1"]["task"], task,
+                msg="duplicate schedules must share the active pipeline",
+            )
+            release.set()
+            await task
+            self.assertEqual(
+                len(harness.note_starts), 1,
+                msg="coalesced pause requests must not run concurrent notes")
+            self.assertEqual(harness.note_starts[0]["commits"], 1)
+            self.assertEqual(namespace["_PAUSE_PIPELINES"], {})
+
+            # A later pause with no unnoted blocks is a complete no-op.
+            second = self._schedule_and_await(namespace)
+            await second
+            self.assertEqual(len(harness.note_starts), 1)
+            self.assertEqual(len(harness.llm_calls), 1)
+
+        asyncio.run(scenario())
+
+    def test_default_mode_resume_cancels_reconstruction_and_aborts_note_stage(self):
+        harness = _TranscriptJobHarness(
+            [raw("s1", 0, "hello")], background=False)
+
+        async def reply(call, state):
+            state.gate.begin_recording("alice")
+            await asyncio.sleep(0.05)
+            return reconstruct_reply(call["prompt"])
+
+        harness.llm_reply = reply
+        namespace = harness.namespace()
+
+        async def scenario():
+            try:
+                task = self._schedule_and_await(namespace)
+                await asyncio.wait_for(task, timeout=2)
+            finally:
+                harness.gate.end_recording("alice")
+
+        asyncio.run(scenario())
+        self.assertEqual(harness.commits, [])
+        self.assertEqual(harness.note_starts, [])
+        job = namespace["_TRANSCRIPT_JOBS"]["tr-1"]
+        self.assertEqual(job["status"], "deferred")
+        self.assertEqual(
+            [item["id"] for item in harness.list_reconstructable(
+                "tr-1", "alice")],
+            ["s1"],
+            msg="a cancelled window must leave its raw segment dirty",
+        )
+
+    def test_background_mode_allows_pause_note_job_to_continue_after_resume(self):
+        settled = {
+            **block("b1", 1, 0, "settled speech.", source_ids=["s1"]),
+            "modifiedRevision": 1, "notedRevision": 0,
+        }
+        harness = _TranscriptJobHarness(
+            [],
+            transcript=transcript_snapshot(
+                [settled], revision=1, throughSeq=1,
+                text="[00:00] Ana: settled speech."),
+            background=True,
+        )
+        namespace = harness.namespace()
+        note_started = asyncio.Event()
+        release = asyncio.Event()
+        saw_recording = []
+        cancelled = []
+
+        def start_note(tid, uid, mode="unconsumed"):
+            harness.note_starts.append({
+                "transcription_id": tid, "user_id": uid, "mode": mode})
+
+            async def body():
+                current = asyncio.current_task()
+                harness.gate.register_llm_cancel(uid, current.cancel)
+                try:
+                    note_started.set()
+                    await release.wait()
+                    saw_recording.append(harness.gate.is_recording(uid))
+                except asyncio.CancelledError:
+                    cancelled.append(True)
+                    raise
+                finally:
+                    harness.gate.clear_llm_cancel(uid)
+
+            note_job = {
+                "transcriptionId": tid, "userId": uid,
+                "status": "running", "phase": "summarising",
+                "mode": mode, "task": None,
+            }
+            namespace["_NOTE_JOBS"][tid] = note_job
+            note_job["task"] = asyncio.create_task(body())
+            return {"transcriptionId": tid, "status": "queued"}
+
+        namespace["start_note_job"] = start_note
+
+        async def scenario():
+            try:
+                task = self._schedule_and_await(namespace)
+                await note_started.wait()
+                harness.gate.begin_recording("alice")
+                release.set()
+                await asyncio.wait_for(task, timeout=2)
+            finally:
+                harness.gate.end_recording("alice")
+
+        asyncio.run(scenario())
+        self.assertEqual(cancelled, [])
+        self.assertEqual(saw_recording, [True],
+                         msg="a note job already running may finish in "
+                             "background mode after resume")
+        self.assertEqual(len(harness.note_starts), 1)
+
+    def test_manual_note_job_refuses_while_recording(self):
+        for background in (False, True):
+            with self.subTest(background=background):
+                harness = _NoteJobHarness(
+                    [{**block("b1", 1, 0, "Speech.", source_ids=["s1"]),
+                      "modifiedRevision": 2, "notedRevision": 0}],
+                    background=background,
+                )
+                namespace = harness.namespace()
+                harness.gate.begin_recording("alice")
+                with self.assertRaisesRegex(
+                        ln.RecordingActiveError,
+                        "Note updates run when the recording is paused."):
+                    namespace["start_note_job"]("tr-1", "alice", "unconsumed")
+                self.assertEqual(namespace["_NOTE_JOBS"], {})
+
+    def test_start_note_job_refuses_pending_transcript_reconstruction(self):
+        harness = _NoteJobHarness(
+            [{**block("b1", 1, 0, "Speech.", source_ids=["s1"]),
+              "modifiedRevision": 2, "notedRevision": 0}],
+            segments=[raw("s1", 0, "still dirty")],
+        )
+        namespace = harness.namespace()
+        with self.assertRaises(ln.TranscriptReconstructionPending):
+            namespace["start_note_job"]("tr-1", "alice", "unconsumed")
+        self.assertEqual(namespace["_NOTE_JOBS"], {})
+
+    def test_schedule_note_pipeline_passes_rebuild_mode_through(self):
+        settled = {
+            **block("b1", 1, 0, "Settled speech.", source_ids=["s1"]),
+            "modifiedRevision": 1, "notedRevision": 1,
+        }
+        harness = _TranscriptJobHarness(
+            [],
+            transcript=transcript_snapshot(
+                [settled], revision=1, throughSeq=1,
+                text="[00:00] Ana: Settled speech."),
+            background=False,
+        )
+        namespace = harness.namespace()
+
+        async def scenario():
+            namespace["schedule_note_pipeline"]("tr-1", "alice", "all")
+            task = namespace["_PAUSE_PIPELINES"]["tr-1"]["task"]
+            await task
+
+        asyncio.run(scenario())
+        self.assertEqual(len(harness.note_starts), 1)
+        self.assertEqual(harness.note_starts[0]["mode"], "all")
+        self.assertEqual(len(harness.note_starts[0]["blocks"]), 1)
+
+    def test_schedule_pause_pipeline_without_a_loop_is_a_noop(self):
+        namespace = _TranscriptJobHarness([]).namespace()
+        self.assertIsNone(
+            namespace["schedule_pause_pipeline"]("tr-1", "alice"))
+
+    def test_pause_pipeline_chains_after_an_active_transcript_job(self):
+        harness = _TranscriptJobHarness(
+            [raw("s1", 0, "hello")], background=False)
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def reply(call, state):
+            started.set()
+            await release.wait()
+            return reconstruct_reply(call["prompt"])
+
+        harness.llm_reply = reply
+        namespace = harness.namespace()
+
+        async def scenario():
+            namespace["start_transcript_job"]("tr-1", "alice")
+            active_job = namespace["_TRANSCRIPT_JOBS"]["tr-1"]
+            active_task = active_job["task"]
+            await started.wait()
+            namespace["schedule_pause_pipeline"]("tr-1", "alice")
+            pipeline_task = namespace["_PAUSE_PIPELINES"]["tr-1"]["task"]
+            release.set()
+            await active_task
+            await pipeline_task
+            return active_job
+
+        job = asyncio.run(scenario())
+        self.assertEqual(job["status"], "done")
+        self.assertEqual(len(harness.commits), 1)
+        self.assertEqual(len(harness.note_starts), 1)
+        self.assertEqual(harness.note_starts[0]["commits"], 1)
+        self.assertEqual(harness.note_starts[0]["dirty"], 0)
+
+
+class _NoteJobHarness:
+    """In-memory note-job graph, LLM and events for lifted manager bodies."""
+
+    def __init__(self, blocks, *, segments=None, note=None, references=None,
+                 background=False, transcription_status="paused",
+                 llm_reply=None, fail_note_write=False):
+        self.blocks = copy.deepcopy(blocks)
+        self.segments = copy.deepcopy(segments or [])
+        self.note = copy.deepcopy(note) if note is not None else None
+        self.references = copy.deepcopy(references or [])
+        self.background = background
+        self.transcription_status = transcription_status
+        self.llm_reply = llm_reply
+        self.fail_note_write = fail_note_write
+        self.gate = ln.LivePriorityGate(background_summarize=background)
+        self.events = []
+        self.prompts = []
+        self.llm_calls = []
+        self.warnings = []
+        self.errors = []
+        self.logs = []
+        self.mark_calls = []
+        self.mark_block_calls = []
+        self.release_calls = []
+        self.consumed = set()
+        self.list_block_calls = []
+        self.candidate_calls = []
+        self.tick = 0
+        self.transcription_exists = True
+        self.NoteJobDeferred = type("NoteJobDeferred", (RuntimeError,), {})
+
+    def now(self):
+        self.tick += 1
+        return f"2026-12-18T12:00:{self.tick:02d}+00:00"
+
+    def _log(self, level, *args):
+        if len(args) > 1:
+            try:
+                message = str(args[0]) % args[1:]
+            except Exception:  # noqa: BLE001
+                message = " ".join(str(arg) for arg in args)
+        else:
+            message = str(args[0]) if args else ""
+        self.logs.append((level, message))
+        if level == "error":
+            self.errors.append(message)
+        elif level == "warning":
+            self.warnings.append(message)
+
+    def logger(self):
+        return types.SimpleNamespace(
+            debug=lambda *a, **k: self._log("debug", *a),
+            info=lambda *a, **k: self._log("info", *a),
+            warning=lambda *a, **k: self._log("warning", *a),
+            error=lambda *a, **k: self._log("error", *a),
+        )
+
+    def get_transcription(self, transcription_id, user_id):
+        if not self.transcription_exists:
+            return None
+        return {
+            "id": transcription_id,
+            "userId": user_id,
+            "status": self.transcription_status,
+            "clientId": None,
+            "clientName": "Client",
+            "contextId": None,
+            "contextName": "Project",
+            "noteId": self.note["id"] if self.note else None,
+        }
+
+    def get_note(self, transcription_id, user_id):
+        return copy.deepcopy(self.note) if self.note else None
+
+    def get_references(self, note_id, user_id):
+        return copy.deepcopy(self.references)
+
+    def list_reconstructable(self, transcription_id, user_id):
+        return copy.deepcopy([
+            item for item in self.segments
+            if not int(item.get("reconstructedRevision") or 0)
+            and str(item.get("text") or "").strip()
+        ])
+
+    def list_blocks(self, transcription_id, user_id, only_unnoted=False):
+        self.list_block_calls.append(
+            (transcription_id, user_id, bool(only_unnoted)))
+        items = copy.deepcopy(self.blocks)
+        if not only_unnoted:
+            return items
+        return [
+            item for item in items
+            if int(item.get("notedRevision") or 0)
+            != int(item.get("modifiedRevision") or 0)
+        ]
+
+    def fact_candidates(self, transcription_id, user_id, limit=None,
+                        segments=None, referenced_ids=()):
+        self.candidate_calls.append(list(segments or []))
+        return []
+
+    def mark_segments_consumed(self, transcription_id, segment_ids, note_id,
+                               user_id):
+        ids = [str(sid) for sid in (segment_ids or [])]
+        self.mark_calls.append((transcription_id, ids, note_id))
+        self.events.append(("consumed", transcription_id, list(ids), note_id))
+        self.consumed.update(ids)
+        return len(ids)
+
+    def mark_blocks_noted(self, transcription_id, user_id, block_revisions):
+        requested = {
+            str(key): int(value or 0)
+            for key, value in (block_revisions or {}).items()
+        }
+        self.mark_block_calls.append(requested)
+        self.events.append(("blocks_noted", transcription_id, dict(requested)))
+        changed = 0
+        for item in self.blocks:
+            block_id = str(item.get("id") or "")
+            if block_id not in requested:
+                continue
+            revision = requested[block_id]
+            if int(item.get("modifiedRevision") or 0) != revision:
+                continue
+            current = int(item.get("notedRevision") or 0)
+            if current < revision:
+                item["notedRevision"] = revision
+                changed += 1
+        return changed
+
+    def release_note_segments(self, note_id, user_id):
+        self.release_calls.append((note_id, user_id))
+        self.events.append(("release", note_id, user_id))
+        cleared = len(self.consumed)
+        self.consumed.clear()
+        for item in self.blocks:
+            item["notedRevision"] = 0
+        return cleared
+
+    def set_note_references(self, note_id, fact_ids, user_id):
+        self.events.append(("refs", note_id, list(fact_ids)))
+        self.references = [{"id": fid, "name": ""} for fid in fact_ids]
+        return len(fact_ids)
+
+    def set_note_transcription(self, note_id, transcription_id, user_id):
+        self.events.append(("note_transcription", note_id, transcription_id))
+        return True
+
+    async def publish(self, user_id, event_type, payload):
+        self.events.append(("publish", event_type, copy.deepcopy(payload)))
+
+    def fake_fact_manager(self):
+        harness = self
+
+        async def update_memory(note_id, title, text, category, user_id,
+                                metadata=None, **kwargs):
+            harness.events.append((
+                "update", note_id, title, text, copy.deepcopy(metadata)))
+            if harness.fail_note_write:
+                raise RuntimeError("note write failed")
+            harness.note = {"id": note_id, "name": title, "text": text}
+            return True
+
+        async def add_memory(text, category, user_id, metadata=None, name=None,
+                             client_id=None, context_id=None, **kwargs):
+            harness.events.append((
+                "add", name, text, copy.deepcopy(metadata)))
+            if harness.fail_note_write:
+                raise RuntimeError("note write failed")
+            harness.note = {"id": "note-new", "name": name, "text": text}
+            return "note-new"
+
+        module = types.ModuleType("fact_manager")
+        module.db_update_memory = update_memory
+        module.db_add_memory = add_memory
+        return module
+
+    async def call_live_llm(self, job, prompt, system, num_predict, parse=None,
+                            tools=None, run_tool=None, refresh_prompt=None,
+                            history_seed=None, label="", subject="note"):
+        index = len(self.llm_calls) + 1
+        self.prompts.append(prompt)
+        self.llm_calls.append({
+            "prompt": prompt, "system": system, "num_predict": num_predict,
+            "label": label, "subject": subject,
+        })
+        if callable(self.llm_reply):
+            reply = self.llm_reply(index, prompt, self)
+        else:
+            reply = self.llm_reply
+        if reply is None:
+            reply = json.dumps({
+                "title": "Kickoff",
+                "text": "## Points\n\nReconstructed meeting point.",
+                "referencedFactIds": [],
+            })
+        if isinstance(reply, BaseException):
+            raise reply
+        if parse is not None:
+            return parse(reply)
+        return reply
+
+    def namespace(self):
+        import threading
+
+        names = (
+            "start_note_job",
+            "_job_public",
+            "_prune_jobs",
+            "_set_job",
+            "_run_note_job",
+            "_refresh_note",
+            "_commit_note_window",
+            "_note_update_payload",
+            "_preflight_prompt",
+            "_still_current",
+            "_user_lock",
+        )
+        namespace = _lift_manager_functions(
+            names,
+            asyncio=asyncio,
+            json=json,
+            copy=copy,
+            threading=threading,
+            LIVE_GATE=self.gate,
+            LIVE_BACKGROUND_SUMMARIZE=self.background,
+            LIVE_SYSTEM_PROMPT=ln.LIVE_SYSTEM_PROMPT,
+            LIVE_NOTE_MAX_CHARS=ln.LIVE_NOTE_MAX_CHARS,
+            LIVE_TOOLS=ln.LIVE_TOOLS,
+            NOTE_CATEGORY="Notes",
+            LiveNoteError=ln.LiveNoteError,
+            LiveNoteTooLong=ln.LiveNoteTooLong,
+            RecordingActiveError=ln.RecordingActiveError,
+            TranscriptReconstructionPending=
+                ln.TranscriptReconstructionPending,
+            NoteJobDeferred=self.NoteJobDeferred,
+            build_live_prompt=ln.build_live_prompt,
+            live_output_budget=ln.live_output_budget,
+            live_history_chars=ln.live_history_chars,
+            parse_note_json=ln.parse_note_json,
+            note_structure_problem=ln.note_structure_problem,
+            note_reference_fallback=ln.note_reference_fallback,
+            assistant_note_turn=ln.assistant_note_turn,
+            replace_note_block=ln.replace_note_block,
+            append_note_block=ln.append_note_block,
+            note_blocks=ln.note_blocks,
+            blocks_to_note_segments=lt.blocks_to_note_segments,
+            segment_windows=ln.segment_windows,
+            logger=self.logger(),
+            publish_db_event=self.publish,
+            db_get_transcription=self.get_transcription,
+            db_get_note_for_transcription=self.get_note,
+            db_get_note_references=self.get_references,
+            db_set_note_transcription=self.set_note_transcription,
+            db_set_note_references=self.set_note_references,
+            db_mark_segments_consumed=self.mark_segments_consumed,
+            db_mark_transcript_blocks_noted=self.mark_blocks_noted,
+            db_list_reconstructable_segments=self.list_reconstructable,
+            db_list_transcript_blocks=self.list_blocks,
+            db_note_fact_candidates=self.fact_candidates,
+            db_get_fact_body=lambda fact_id, user_id: None,
+            release_note_segments=self.release_note_segments,
+            _call_live_llm=self.call_live_llm,
+            _announce=lambda job: None,
+            _safe_transcription_status=lambda *args: None,
+            _schedule_continuous_if_dirty=lambda *args: None,
+            _history_messages_for_job=lambda *args, **kwargs: [],
+            _remember_note_history=lambda *args, **kwargs: None,
+            clear_note_history=lambda *args, **kwargs: None,
+            _reformat_note=self._unexpected_reformat,
+            _compact_note=self._unexpected_compact,
+            _now=self.now,
+            _JOB_LOCK=threading.Lock(),
+            _NOTE_JOBS={},
+            _NOTE_USER_LOCKS={},
+            _NOTE_LOCKS_GUARD=threading.Lock(),
+            _TERMINAL_JOB_STATUSES=("done", "error", "deferred"),
+        )
+        return namespace
+
+    async def _unexpected_reformat(self, *args, **kwargs):
+        return args[1]
+
+    async def _unexpected_compact(self, *args, **kwargs):
+        return args[1]
+
+    def run_job(self, namespace, mode="unconsumed", tid="tr-1", uid="alice"):
+        import sys
+
+        harness = self
+
+        async def scenario():
+            public = namespace["start_note_job"](tid, uid, mode)
+            internal = namespace["_NOTE_JOBS"][tid]
+            task = internal.get("task")
+            if task is not None:
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+            return public, internal
+
+        saved = sys.modules.get("fact_manager")
+        sys.modules["fact_manager"] = self.fake_fact_manager()
+        try:
+            return asyncio.run(scenario())
+        finally:
+            if saved is None:
+                sys.modules.pop("fact_manager", None)
+            else:
+                sys.modules["fact_manager"] = saved
+
+
+class NoteFromTranscriptTests(unittest.TestCase):
+    """Incremental and rebuild note jobs consume reconstructed blocks only."""
+
+    def test_incremental_note_uses_only_unnoted_or_reopened_blocks(self):
+        blocks = [
+            {**block("b1", 1, 0, "We will meet Wednesday.",
+                     source_ids=["s1", "s2"]),
+             "modifiedRevision": 2, "notedRevision": 0},
+            {**block("b2", 2, 10, "Already covered point.",
+                     source_ids=["s3"]),
+             "modifiedRevision": 1, "notedRevision": 1},
+            {**block("b3", 3, 20, "Corrected pricing is fixed.",
+                     source_ids=["s4"]),
+             "modifiedRevision": 3, "notedRevision": 2},
+        ]
+        harness = _NoteJobHarness(
+            blocks,
+            segments=[
+                {**raw("s1", 0, "meet Tuesday"),
+                 "reconstructedRevision": 2},
+                {**raw("s2", 5, "sorry Wednesday"),
+                 "reconstructedRevision": 2},
+                {**raw("s3", 10, "old covered fragment"),
+                 "reconstructedRevision": 1},
+                {**raw("s4", 20, "fixed pricing"), "reconstructedRevision": 3},
+            ],
+            note={"id": "note-1", "name": "Live notes",
+                  "text": "## Old\n\nOld body."},
+        )
+        namespace = harness.namespace()
+        public, internal = harness.run_job(namespace)
+
+        self.assertEqual(public["status"], "queued")
+        self.assertEqual(internal["status"], "done")
+        self.assertTrue(harness.list_block_calls)
+        self.assertEqual(
+            set(harness.list_block_calls),
+            {("tr-1", "alice", True)},
+            msg="incremental mode must ask storage for unnoted blocks",
+        )
+        self.assertEqual(len(harness.prompts), 2)
+        joined = "\n".join(harness.prompts)
+        self.assertIn("We will meet Wednesday.", joined)
+        self.assertIn("Corrected pricing is fixed.", joined)
+        self.assertNotIn("Already covered point.", joined)
+        self.assertNotIn("meet Tuesday", joined,
+                         msg="the note prompt must use reconstructed speech, "
+                             "not raw ASR batch fragments")
+        self.assertNotIn("sorry Wednesday", joined)
+        self.assertEqual(
+            harness.mark_calls,
+            [
+                ("tr-1", ["s1", "s2"], "note-1"),
+                ("tr-1", ["s4"], "note-1"),
+            ],
+        )
+        self.assertEqual(
+            harness.mark_block_calls,
+            [{"b1": 2}, {"b3": 3}],
+        )
+        self.assertEqual(
+            {(item["id"], item["notedRevision"]) for item in harness.blocks},
+            {("b1", 2), ("b2", 1), ("b3", 3)},
+            msg="the untouched already-noted block must stay untouched",
+        )
+        self.assertEqual(harness.consumed, {"s1", "s2", "s4"})
+        self.assertEqual(internal["consumedSegments"], 3,
+                         msg="consumedSegments counts raw source segment ids")
+        self.assertEqual(internal["consumedIds"], ["s1", "s2", "s4"])
+
+        live_payloads = [
+            item[2] for item in harness.events
+            if item[0] == "publish" and item[1] == "live_note_updated"
+        ]
+        self.assertEqual(
+            [payload["segmentIds"] for payload in live_payloads],
+            [["s1", "s2"], ["s4"]],
+        )
+        updates = [item for item in harness.events
+                   if item[0] == "update"]
+        self.assertEqual(
+            updates[-1][4]["segmentIds"], ["s1", "s2", "s4"])
+
+    def test_rebuild_note_uses_all_blocks_and_resets_noted_markers(self):
+        blocks = [
+            {**block("b1", 1, 0, "Settled one.", source_ids=["s1"]),
+             "modifiedRevision": 2, "notedRevision": 2},
+            {**block("b2", 2, 10, "Pending two.", source_ids=["s2"]),
+             "modifiedRevision": 3, "notedRevision": 0},
+        ]
+        harness = _NoteJobHarness(
+            blocks,
+            segments=[
+                {**raw("s1", 0, "settled", consumedBy="note-1"),
+                 "reconstructedRevision": 2},
+                {**raw("s2", 10, "pending", consumedBy="note-1"),
+                 "reconstructedRevision": 3},
+            ],
+            note={"id": "note-1", "name": "Live notes",
+                  "text": "## Old\n\nOld body."},
+            references=[{"id": "f1", "name": "Fact"}],
+        )
+        harness.consumed.update({"s1", "s2"})
+        namespace = harness.namespace()
+        public, internal = harness.run_job(namespace, mode="all")
+
+        self.assertEqual(public["status"], "queued")
+        self.assertEqual(internal["status"], "done")
+        self.assertEqual(harness.release_calls, [("note-1", "alice")])
+        self.assertTrue(harness.list_block_calls)
+        self.assertEqual(
+            set(harness.list_block_calls),
+            {("tr-1", "alice", False)},
+            msg="rebuild mode must include every reconstructed block",
+        )
+        joined = "\n".join(harness.prompts)
+        self.assertIn("Settled one.", joined)
+        self.assertIn("Pending two.", joined)
+        self.assertEqual(len(harness.prompts), 2)
+        self.assertEqual(
+            harness.mark_block_calls,
+            [{"b1": 2}, {"b2": 3}],
+        )
+        self.assertEqual(
+            {(item["id"], item["notedRevision"]) for item in harness.blocks},
+            {("b1", 2), ("b2", 3)},
+        )
+        self.assertEqual(
+            [event[0] for event in harness.events[:2]],
+            ["release", "update"],
+            msg="rebuild releases old note markers before writing",
+        )
+        self.assertEqual(harness.references, [])
+
+    def test_note_commit_marks_block_revision_only_on_success(self):
+        blocks = [
+            {**block("b1", 1, 0, "Fresh speech.", source_ids=["s1", "s2"]),
+             "modifiedRevision": 4, "notedRevision": 0},
+        ]
+        harness = _NoteJobHarness(
+            blocks,
+            note={"id": "note-1", "name": "Live notes",
+                  "text": "## Old\n\nOld body."},
+        )
+        namespace = harness.namespace()
+        public, internal = harness.run_job(namespace)
+        self.assertEqual(public["status"], "queued")
+        self.assertEqual(internal["status"], "done")
+        self.assertEqual(harness.mark_block_calls, [{"b1": 4}])
+        self.assertEqual(harness.blocks[0]["notedRevision"], 4)
+        consumed_at = next(
+            i for i, event in enumerate(harness.events)
+            if event[0] == "consumed")
+        blocks_at = next(
+            i for i, event in enumerate(harness.events)
+            if event[0] == "blocks_noted")
+        publish_at = next(
+            i for i, event in enumerate(harness.events)
+            if event[0] == "publish")
+        self.assertLess(consumed_at, blocks_at)
+        self.assertLess(blocks_at, publish_at,
+                        msg="block markers must be stored before the SSE "
+                            "snapshot is published")
+
+        # A failed note write must not mark the block revision.
+        failed = _NoteJobHarness(
+            blocks,
+            note={"id": "note-1", "name": "Live notes",
+                  "text": "## Old\n\nOld body."},
+            fail_note_write=True,
+        )
+        failed_namespace = failed.namespace()
+        public, internal = failed.run_job(failed_namespace)
+        self.assertEqual(public["status"], "queued")
+        self.assertEqual(internal["status"], "error")
+        self.assertEqual(failed.mark_calls, [])
+        self.assertEqual(failed.mark_block_calls, [])
+        self.assertEqual(failed.blocks[0]["notedRevision"], 0)
+
+    def test_partial_window_failure_leaves_later_blocks_unnoted(self):
+        blocks = [
+            {**block("b1", 1, 0, "First block.", source_ids=["s1"]),
+             "modifiedRevision": 2, "notedRevision": 0},
+            {**block("b2", 2, 10, "Second block.", source_ids=["s2"]),
+             "modifiedRevision": 2, "notedRevision": 0},
+        ]
+
+        def reply(index, prompt, _harness):
+            if index == 1:
+                return json.dumps({
+                    "title": "Kickoff",
+                    "text": "## Points\n\nFirst committed point.",
+                    "referencedFactIds": [],
+                })
+            return "not json"
+
+        harness = _NoteJobHarness(
+            blocks,
+            note={"id": "note-1", "name": "Live notes",
+                  "text": "## Old\n\nOld body."},
+            llm_reply=reply,
+        )
+        namespace = harness.namespace()
+        public, internal = harness.run_job(namespace)
+        self.assertEqual(public["status"], "queued")
+        self.assertEqual(internal["status"], "error")
+        self.assertEqual(harness.mark_block_calls, [{"b1": 2}])
+        self.assertEqual(
+            {(item["id"], item["notedRevision"]) for item in harness.blocks},
+            {("b1", 2), ("b2", 0)},
+        )
+        self.assertEqual(harness.consumed, {"s1"})
 
 
 if __name__ == "__main__":

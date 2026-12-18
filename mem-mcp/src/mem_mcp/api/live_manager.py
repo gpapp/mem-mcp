@@ -60,6 +60,7 @@ from live_notes import (
     LiveNoteTooLong,
     LivePriorityGate,
     RecordingActiveError,
+    TranscriptReconstructionPending,
     append_note_block,
     asr_unload_url,
     assistant_note_turn,
@@ -79,6 +80,7 @@ from live_notes import (
 )
 from live_transcript import (
     RECONSTRUCT_SYSTEM_PROMPT,
+    blocks_to_note_segments,
     build_reconstruct_prompt,
     context_tail_blocks,
     parse_reconstruction_json,
@@ -379,6 +381,7 @@ async def db_delete_transcription(transcription_id: str, user_id: str,
     clear_note_history(transcription_id)
     clear_continuous_state(transcription_id)
     clear_transcript_job_state(transcription_id)
+    clear_pause_pipeline_state(transcription_id)
     note_id = row["noteId"]
     note_deleted = False
     if note_id and delete_note:
@@ -1789,6 +1792,13 @@ _HISTORY_LOCK = threading.Lock()
 _CONTINUOUS = {}
 _CONTINUOUS_LOCK = threading.Lock()
 
+# Per-transcription server-side pause pipeline state:
+# {"userId", "task", "mode", "pendingMode"}. Coalesces repeated pause/stop
+# requests while one pipeline is active; one follow-up pass absorbs a request
+# that arrived during the active pass.
+_PAUSE_PIPELINES = {}
+_PAUSE_PIPELINES_LOCK = threading.Lock()
+
 
 def _note_fingerprint(note, referenced_ids) -> str:
     """Stable digest of the committed graph note: title, text, sorted refs."""
@@ -2118,10 +2128,10 @@ def start_note_job(transcription_id: str, user_id: str,
                    mode: str = "unconsumed") -> Optional[dict]:
     """Start a summarise/rebuild job and return its status immediately.
 
-    ``mode="unconsumed"`` is what a pause asks for: add the speech since the
-    last note update. ``mode="all"`` rebuilds the running note in place from
-    every segment, including ones already consumed. Both are background tasks;
-    the caller polls `note_job_status`.
+    ``mode="unconsumed"`` is what a pause asks for: add the reconstructed
+    speech since the last note update. ``mode="all"`` rebuilds the running note
+    in place from every reconstructed block. Both are background tasks; the
+    caller polls `note_job_status`.
     """
     if mode not in ("unconsumed", "all"):
         raise ValueError("mode must be 'unconsumed' or 'all'")
@@ -2129,7 +2139,9 @@ def start_note_job(transcription_id: str, user_id: str,
     if not transcription:
         return None
 
-    LIVE_GATE.assert_idle(user_id)
+    if LIVE_GATE.is_recording(user_id):
+        raise RecordingActiveError(
+            "Note updates run when the recording is paused.")
 
     with _JOB_LOCK:
         current = _NOTE_JOBS.get(transcription_id)
@@ -2137,16 +2149,42 @@ def start_note_job(transcription_id: str, user_id: str,
                 and current.get("status") in ("queued", "running"):
             return _job_public(current)
 
+    dirty = db_list_reconstructable_segments(transcription_id, user_id)
+    dirty = [
+        segment for segment in (dirty or [])
+        if str(segment.get("text") or "").strip()
+    ]
+    if dirty:
+        raise TranscriptReconstructionPending(
+            "Transcript reconstruction is still pending; wait for it to "
+            "finish before updating the note.")
+
     note = db_get_note_for_transcription(transcription_id, user_id)
-    segments = db_list_segments(
-        transcription_id, user_id, only_unconsumed=(mode == "unconsumed"),
+    blocks = db_list_transcript_blocks(
+        transcription_id, user_id,
+        only_unnoted=(mode == "unconsumed"),
     )
+    segments = blocks_to_note_segments(blocks)
     if not segments:
         raise ValueError(
-            "There is no speech to summarise yet."
+            "There is no transcript speech to summarise yet."
             if mode == "unconsumed" else
-            "This transcription has no segments to rebuild from."
+            "This transcription has no transcript blocks to rebuild from."
         )
+    block_map = {}
+    for item in blocks or []:
+        if not isinstance(item, dict):
+            continue
+        block_id = str(item.get("id") or "").strip()
+        if not block_id:
+            continue
+        block_map[block_id] = {
+            "sourceSegmentIds": [
+                str(sid) for sid in (item.get("sourceSegmentIds") or [])
+                if sid
+            ],
+            "modifiedRevision": int(item.get("modifiedRevision") or 0),
+        }
 
     rebuilding = mode == "all"
     referenced = [] if rebuilding else db_get_note_references(
@@ -2170,6 +2208,7 @@ def start_note_job(transcription_id: str, user_id: str,
         "generation": LIVE_GATE.current_generation(user_id),
         "baseStatus": transcription.get("status") or "idle",
         "noteId": note["id"] if note else None,
+        "blocks": block_map,
         "consumedSegments": 0,
         "consumedIds": [],
         "changed": False,
@@ -2309,6 +2348,230 @@ def clear_continuous_state(transcription_id: str) -> None:
         timer = entry.get("timer") if entry else None
         if timer is not None and not timer.done():
             timer.cancel()
+
+
+def clear_pause_pipeline_state(transcription_id: str) -> None:
+    """Drop a scheduled/pending pause pipeline and cancel its task."""
+    with _PAUSE_PIPELINES_LOCK:
+        entry = _PAUSE_PIPELINES.pop(transcription_id, None)
+    task = entry.get("task") if entry else None
+    if task is not None and not task.done():
+        task.cancel()
+
+
+async def _run_pause_pipeline(transcription_id: str, user_id: str,
+                              mode: str) -> None:
+    """Reconstruct pending speech, then update the note from blocks.
+
+    Never holds the per-user lock while awaiting a transcript or note job: the
+    jobs acquire that lock themselves. Reconstruction failures or deferrals
+    abort the note stage so missing speech is never summarised.
+    """
+    current_task = asyncio.current_task()
+    try:
+        while True:
+            abort = False
+            with _JOB_LOCK:
+                active = _TRANSCRIPT_JOBS.get(transcription_id)
+                active_status = (
+                    active.get("status")
+                    if active and active.get("userId") == user_id
+                    else None
+                )
+                active_task = (
+                    active.get("task")
+                    if active_status in ("queued", "running")
+                    else None
+                )
+            if active_task is not None:
+                try:
+                    await active_task
+                except asyncio.CancelledError:
+                    raise
+                except Exception:  # noqa: BLE001 -- status carries the error
+                    pass
+                with _JOB_LOCK:
+                    active = _TRANSCRIPT_JOBS.get(transcription_id)
+                    status = (
+                        active.get("status")
+                        if active and active.get("userId") == user_id
+                        else None
+                    )
+                    error = active.get("error") if active else None
+                if status in ("error", "deferred", "queued", "running"):
+                    logger.warning(
+                        "live transcript: pause pipeline skipped note after "
+                        "transcript job %s for %s%s",
+                        status, transcription_id,
+                        f": {error}" if error else "",
+                    )
+                    abort = True
+            elif active_status in ("queued", "running"):
+                logger.warning(
+                    "live transcript: pause pipeline skipped note while "
+                    "transcript job for %s is %s",
+                    transcription_id, active_status)
+                abort = True
+
+            if not abort:
+                dirty = db_list_reconstructable_segments(
+                    transcription_id, user_id)
+                dirty = [
+                    segment for segment in (dirty or [])
+                    if str(segment.get("text") or "").strip()
+                ]
+                if dirty:
+                    try:
+                        start_transcript_job(transcription_id, user_id)
+                    except (RecordingActiveError, ValueError,
+                            LiveNoteTooLong) as exc:
+                        logger.warning(
+                            "live transcript: pause pipeline could not "
+                            "reconstruct %s: %s", transcription_id, exc)
+                        abort = True
+                    except Exception as exc:  # noqa: BLE001 -- log and abort
+                        logger.warning(
+                            "live transcript: pause pipeline reconstruction "
+                            "start failed for %s: %s", transcription_id, exc)
+                        abort = True
+                    else:
+                        with _JOB_LOCK:
+                            job = _TRANSCRIPT_JOBS.get(transcription_id)
+                            task = (
+                                job.get("task")
+                                if job and job.get("userId") == user_id
+                                else None
+                            )
+                        if task is not None:
+                            try:
+                                await task
+                            except asyncio.CancelledError:
+                                raise
+                            except Exception:  # noqa: BLE001
+                                pass
+                        with _JOB_LOCK:
+                            job = _TRANSCRIPT_JOBS.get(transcription_id)
+                            status = (
+                                job.get("status")
+                                if job and job.get("userId") == user_id
+                                else None
+                            )
+                            error = job.get("error") if job else None
+                        if status in ("error", "deferred", "queued",
+                                      "running"):
+                            logger.warning(
+                                "live transcript: pause pipeline skipped note "
+                                "after transcript job %s for %s%s",
+                                status, transcription_id,
+                                f": {error}" if error else "",
+                            )
+                            abort = True
+
+            if not abort:
+                blocks = db_list_transcript_blocks(
+                    transcription_id, user_id,
+                    only_unnoted=(mode == "unconsumed"))
+                if not blocks:
+                    logger.info(
+                        "live transcript: pause pipeline found no unnoted "
+                        "transcript blocks for %s", transcription_id)
+                else:
+                    try:
+                        start_note_job(transcription_id, user_id, mode)
+                    except ValueError as exc:
+                        logger.info(
+                            "live transcript: pause pipeline note skipped "
+                            "for %s: %s", transcription_id, exc)
+                    except (RecordingActiveError,
+                            TranscriptReconstructionPending) as exc:
+                        logger.warning(
+                            "live transcript: pause pipeline note skipped "
+                            "for %s: %s", transcription_id, exc)
+                    except Exception as exc:  # noqa: BLE001 -- log and finish
+                        logger.warning(
+                            "live transcript: pause pipeline note could not "
+                            "start for %s: %s", transcription_id, exc)
+                    else:
+                        with _JOB_LOCK:
+                            note_job = _NOTE_JOBS.get(transcription_id)
+                            note_task = (
+                                note_job.get("task")
+                                if note_job
+                                and note_job.get("userId") == user_id
+                                else None
+                            )
+                        if note_task is not None:
+                            try:
+                                await note_task
+                            except asyncio.CancelledError:
+                                raise
+                            except Exception:  # noqa: BLE001
+                                pass
+
+            with _PAUSE_PIPELINES_LOCK:
+                entry = _PAUSE_PIPELINES.get(transcription_id)
+                if entry is None or entry.get("task") is not current_task:
+                    return
+                pending = entry.get("pendingMode")
+                if pending is None:
+                    _PAUSE_PIPELINES.pop(transcription_id, None)
+                    return
+                entry["pendingMode"] = None
+                mode = pending
+    except asyncio.CancelledError:
+        with _PAUSE_PIPELINES_LOCK:
+            entry = _PAUSE_PIPELINES.get(transcription_id)
+            if entry is not None and entry.get("task") is current_task:
+                _PAUSE_PIPELINES.pop(transcription_id, None)
+        logger.info("live transcript: pause pipeline cancelled for %s",
+                    transcription_id)
+    except Exception as exc:  # noqa: BLE001 -- background task must not leak
+        with _PAUSE_PIPELINES_LOCK:
+            entry = _PAUSE_PIPELINES.get(transcription_id)
+            if entry is not None and entry.get("task") is current_task:
+                _PAUSE_PIPELINES.pop(transcription_id, None)
+        logger.warning("live transcript: pause pipeline failed for %s: %s",
+                       transcription_id, exc)
+
+
+def schedule_note_pipeline(transcription_id: str, user_id: str,
+                           mode: str = "unconsumed") -> None:
+    """Start the reconstruct-then-note pipeline in the background."""
+    if mode not in ("unconsumed", "all"):
+        raise ValueError("mode must be 'unconsumed' or 'all'")
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    try:
+        with _PAUSE_PIPELINES_LOCK:
+            entry = _PAUSE_PIPELINES.get(transcription_id)
+            if entry is not None and entry.get("userId") == user_id:
+                task = entry.get("task")
+                if task is not None and not task.done():
+                    pending = entry.get("pendingMode")
+                    if pending == "all" or mode == "all":
+                        entry["pendingMode"] = "all"
+                    else:
+                        entry["pendingMode"] = pending or mode
+                    return
+            task = loop.create_task(
+                _run_pause_pipeline(transcription_id, user_id, mode))
+            _PAUSE_PIPELINES[transcription_id] = {
+                "userId": user_id,
+                "task": task,
+                "mode": mode,
+                "pendingMode": None,
+            }
+    except Exception as exc:  # noqa: BLE001 -- socket teardown must survive
+        logger.warning(
+            "live transcript: could not schedule pause pipeline for %s: %s",
+            transcription_id, exc)
+
+
+def schedule_pause_pipeline(transcription_id: str, user_id: str) -> None:
+    """Schedule reconstruction-then-incremental-note after a pause/stop."""
+    schedule_note_pipeline(transcription_id, user_id, "unconsumed")
 
 
 def note_job_status(transcription_id: str, user_id: str) -> Optional[dict]:
@@ -3024,7 +3287,7 @@ def _note_update_payload(transcription_id: str, note_id: str, note: dict,
 
 
 async def _commit_note_window(job: dict, note: dict, note_id,
-                              segment_ids: list) -> dict:
+                              segment_ids: list, block_revisions=None) -> dict:
     """Write one window's note, references and consumption marker.
 
     The generation check is the first statement, not an earlier guard: between
@@ -3083,6 +3346,10 @@ async def _commit_note_window(job: dict, note: dict, note_id,
     marked = db_mark_segments_consumed(
         transcription_id, segment_ids, writable_id, user_id,
     )
+    if block_revisions:
+        db_mark_transcript_blocks_noted(
+            transcription_id, user_id, block_revisions,
+        )
     # The note is an ordinary fact, and every other write of one is announced
     # so an open Memories or Diary tab can refetch it. This commit happens in a
     # background job rather than in a GUI handler, so nothing else would.
@@ -3151,9 +3418,25 @@ async def _refresh_note(job: dict) -> None:
         rebuilding,
     )
 
-    segments = db_list_segments(
-        transcription_id, user_id, only_unconsumed=not rebuilding,
+    blocks = db_list_transcript_blocks(
+        transcription_id, user_id, only_unnoted=not rebuilding,
     )
+    block_map = {}
+    for item in blocks or []:
+        if not isinstance(item, dict):
+            continue
+        block_id = str(item.get("id") or "").strip()
+        if not block_id:
+            continue
+        block_map[block_id] = {
+            "sourceSegmentIds": [
+                str(sid) for sid in (item.get("sourceSegmentIds") or [])
+                if sid
+            ],
+            "modifiedRevision": int(item.get("modifiedRevision") or 0),
+        }
+    job["blocks"] = block_map
+    segments = blocks_to_note_segments(blocks)
     windows = segment_windows(segments)
     if not windows:
         raise ValueError("there is no speech to summarise")
@@ -3336,9 +3619,27 @@ async def _refresh_note(job: dict) -> None:
                 )
 
         _set_job(job, phase="committing")
-        segment_ids = [str(seg.get("id")) for seg in window if seg.get("id")]
+        segment_ids = []
+        block_revisions = {}
+        for seg in window:
+            block_id = str(seg.get("blockId") or seg.get("id") or "").strip()
+            if not block_id:
+                continue
+            meta = block_map.get(block_id) or {}
+            block_revisions[block_id] = int(
+                meta.get("modifiedRevision") or 0)
+            source_ids = list(
+                seg.get("sourceSegmentIds")
+                or meta.get("sourceSegmentIds") or [])
+            for raw_id in source_ids:
+                sid = str(raw_id or "").strip()
+                if sid and sid not in segment_ids:
+                    segment_ids.append(sid)
         committed = await asyncio.shield(
-            _commit_note_window(job, result, note_id, segment_ids)
+            _commit_note_window(
+                job, result, note_id, segment_ids,
+                block_revisions=block_revisions,
+            )
         )
         note_id = committed["noteId"]
         job["noteId"] = note_id

@@ -1475,6 +1475,37 @@ class AsrProxyTests(unittest.TestCase):
                         branch.index("open_upstream("),
                         "resume must preempt a queued note job before audio flows")
 
+    def test_pause_schedules_pause_pipeline_after_gate_release_without_awaiting(self):
+        route = self._route_source()
+        pause = route.index('if kind == "pause":')
+        resume = route.index('elif kind == "resume":', pause)
+        branch = route[pause:resume]
+        self.assertIn(
+            "mem.schedule_pause_pipeline(transcription_id, user_id)", branch)
+        self.assertNotIn("await mem.schedule_pause_pipeline", branch,
+                         msg="the socket writer must not await the pipeline")
+        announce = branch.index(
+            "await _announce_gate_release(user_id, transcription_id)")
+        schedule = branch.index(
+            "mem.schedule_pause_pipeline(transcription_id, user_id)")
+        self.assertLess(announce, schedule)
+        self.assertGreaterEqual(
+            branch.count(
+                "mem.schedule_pause_pipeline(transcription_id, user_id)"), 2,
+            msg="both pause acknowledgements schedule the pipeline",
+        )
+
+    def test_stop_schedules_pause_pipeline_after_gate_release_without_awaiting(self):
+        route = self._route_source()
+        finally_at = route.index("    finally:")
+        cleanup = route[finally_at:]
+        gate = cleanup.index("mem.LIVE_GATE.end_recording(user_id)")
+        schedule = cleanup.index(
+            "mem.schedule_pause_pipeline(transcription_id, user_id)")
+        self.assertLess(gate, schedule)
+        self.assertNotIn("await mem.schedule_pause_pipeline", cleanup,
+                         msg="the socket teardown must not await the pipeline")
+
 
     def test_a_plain_http_handshake_is_answered_with_the_reason(self):
         """A dropped Upgrade must not be reported as a bad access key.
@@ -2794,6 +2825,7 @@ class StopCleanupTests(unittest.TestCase):
         status_writes = []
         sent_frames = []
         published = []
+        scheduled_pipelines = []
         ws = None
         upstream = None
 
@@ -2938,6 +2970,11 @@ class StopCleanupTests(unittest.TestCase):
         async def notify_live_segments_stored(*args):
             events.append(("notify",))
 
+        def schedule_pause_pipeline(transcription_id, user_id):
+            events.append((
+                "schedule_pause_pipeline", transcription_id, user_id))
+            scheduled_pipelines.append((transcription_id, user_id))
+
         async def publish_db_event(user_id, event_type, payload):
             events.append(("publish", event_type, payload))
             published.append((user_id, event_type, payload))
@@ -2967,6 +3004,7 @@ class StopCleanupTests(unittest.TestCase):
             db_append_segment=db_append_segment,
             db_set_segment_boundary=db_set_segment_boundary,
             notify_live_segments_stored=notify_live_segments_stored,
+            schedule_pause_pipeline=schedule_pause_pipeline,
             pause_flush_frames=ln.pause_flush_frames,
             publish_db_event=publish_db_event,
         )
@@ -3008,6 +3046,7 @@ class StopCleanupTests(unittest.TestCase):
             status_writes=status_writes,
             sent_frames=sent_frames,
             published=published,
+            scheduled_pipelines=scheduled_pipelines,
             ws=ws,
             upstream=upstream,
             gate_recording=gate.is_recording("alice"),
@@ -3036,18 +3075,27 @@ class StopCleanupTests(unittest.TestCase):
         )
         self.assertTrue(result.ws.closed,
                         msg="websocket.close() was skipped")
+        self.assertEqual(
+            result.scheduled_pipelines,
+            [("tr-1", "alice")],
+            msg="Stop must trigger the server-side pause pipeline once",
+        )
         events = result.events
         paused_at = events.index(("db_status", "paused"))
         gate_at = events.index(("gate_end", "alice"))
         publish_at = next(i for i, e in enumerate(events)
                           if e[0] == "publish"
                           and e[1] == "live_gate_released")
+        schedule_at = events.index(
+            ("schedule_pause_pipeline", "tr-1", "alice"))
         log_at = next(i for i, e in enumerate(events)
                       if e[0] == "log" and "recording stopped" in e[2])
         close_at = events.index(("ws_close",))
         self.assertLess(paused_at, gate_at)
         self.assertLess(gate_at, publish_at)
-        self.assertLess(publish_at, log_at)
+        self.assertLess(publish_at, schedule_at,
+                        msg="the pause pipeline must run after gate release")
+        self.assertLess(schedule_at, log_at)
         self.assertLess(log_at, close_at)
 
     def test_stop_cleanup_cancels_writer_and_watchdog_without_skipping_teardown(self):

@@ -162,6 +162,10 @@ class RecordingActiveError(RuntimeError):
     """An operation that must not run while the microphone is open."""
 
 
+class TranscriptReconstructionPending(RuntimeError):
+    """A note update was asked for while raw speech still needs reconstructing."""
+
+
 # Sampling for the note rewrite.
 #
 # `temperature: 0.0` is what every other call in the app uses, and for a task
