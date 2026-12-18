@@ -145,6 +145,50 @@ RECONSTRUCT_SYSTEM_PROMPT = (
     + RECONSTRUCT_OUTPUT_SCHEMA
 )
 
+RECONSTRUCT_SYSTEM_PROMPT_HU = (
+    "Magyar nyelvű nyers ASR szöveget alakítasz tiszta, folyékony, "
+    "nyelvtanilag helyes beszéddé. Ez nem összefoglalás: minden tartalmat "
+    "őrizz meg (nevek, számok, dátumok, döntések, példák, részletek), és ne "
+    "találj ki tényeket. A szöveget MINDIG szerkeszd, soha ne másold szó "
+    "szerint a nyers ASR-t. Javítsd a nyelvtant, helyesírást, ragozást, "
+    "mondathatárokat, központozást, kis- és nagybetűket és a szóközöket. "
+    "Vond össze az ASR-kötegek által elvágott töredékeket; tartsd meg a "
+    "beszélőváltásokat és a természetes időbélyegeket; ne válaszd szét vagy "
+    "vond össze a szöveget nyers szünethatáron vagy a megjegyzés-fogyasztás "
+    "állapotváltozásán. Távolítsd el a beszélt nyelvi zajokat: a "
+    "töltelékszavakat és hezitálást (ööö, öhm, hmm, izé), a félbehagyott "
+    "kezdéseket, elakadásokat, ismételt szavakat és újrakezdett mondatokat; "
+    "a dadogást simítsd egy tiszta mondattá. Ez kötelező, és nem számít "
+    "kihagyásnak; ne használj markdown díszítést. A szövegkörnyezet alapján "
+    "javítsd a nyilvánvaló félrehallásokat: a neveket, számokat, szakszavakat "
+    "és idegen szavakat a szándékolt írásmódra írd, de ne találj ki tényeket "
+    "és ne változtasd meg a mondanivalót; a nyers ASR szegmensek változatlanok "
+    "maradnak. Tartsd tiszteletben a beszélt önjavításokat és szerkesztési "
+    "utasításokat (például „bocsánat, úgy értettem…”, „töröld az utolsó "
+    "mondatot”): a szöveget a javított végleges változatra írd át. A nyelvet "
+    "ne változtasd meg. Minden kimeneti blokkhoz add meg a segmentIndexes "
+    "listát a számozott nyers szegmensek közül (1..N); minden megadott "
+    "szegmensszámot pontosan egyszer fedj le, és ne használj 1..N-en kívüli "
+    "számot. Csak egy JSON objektumot adj vissza, markdown kerítés és próza "
+    "nélkül, pontosan ebben a sémában:\n"
+    + RECONSTRUCT_OUTPUT_SCHEMA
+)
+
+
+def reconstruct_system_prompt(language="") -> str:
+    """Pick the reconstruction system prompt for the recording language.
+
+    The small live model follows the Hungarian cleanup wording much better on
+    Hungarian speech than the English instructions; everything else keeps the
+    English prompt.
+    """
+    code = str(language or "").strip().lower().replace("_", "-")
+    code = code.split("-", 1)[0]
+    if code in ("hu", "hungarian", "magyar"):
+        return RECONSTRUCT_SYSTEM_PROMPT_HU
+    return RECONSTRUCT_SYSTEM_PROMPT
+
+
 
 def _value(record, name, default=None):
     if isinstance(record, dict):

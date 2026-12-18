@@ -209,6 +209,19 @@ class ReconstructPromptTests(unittest.TestCase):
         self.assertNotIn("ország területét", prompt)
         self.assertNotIn("Ezt a, tudod", prompt)
 
+    def test_hungarian_reconstruct_prompt_carries_strong_cleanup_rules(self):
+        prompt = lt.reconstruct_system_prompt("hu")
+        self.assertIn("MINDIG szerkeszd", prompt)
+        self.assertIn("töltelékszavakat", prompt)
+        self.assertIn("félrehallásokat", prompt)
+        self.assertIn("nyers ASR szegmensek változatlanok", prompt)
+        self.assertIn("segmentIndexes", prompt)
+        self.assertIn('"blocks"', prompt)
+        self.assertEqual(
+            lt.reconstruct_system_prompt("en"), lt.RECONSTRUCT_SYSTEM_PROMPT)
+        self.assertEqual(
+            lt.reconstruct_system_prompt(""), lt.RECONSTRUCT_SYSTEM_PROMPT)
+
     def test_build_prompt_includes_previous_context_and_raw_segment_lines(self):
         segments = [
             raw("seg-1", 5, "we meet Tuesday", speaker="Ana", end=12),
@@ -1776,6 +1789,7 @@ class _TranscriptJobHarness:
             "db_commit_transcript_revision": self.commit,
             "db_clear_transcript_segment_consumption": self.clear_consumption,
             "RECONSTRUCT_SYSTEM_PROMPT": lt.RECONSTRUCT_SYSTEM_PROMPT,
+            "reconstruct_system_prompt": lt.reconstruct_system_prompt,
             "RECONSTRUCT_RESPONSE_FORMAT": lt.RECONSTRUCT_RESPONSE_FORMAT,
             "build_reconstruct_response_format":
                 lt.build_reconstruct_response_format,
@@ -1899,6 +1913,18 @@ class TranscriptJobTests(unittest.TestCase):
 
         harness.transcription_exists = False
         self.assertIsNone(namespace["transcript_job_status"]("tr-x", "alice"))
+
+    def test_transcript_job_uses_hungarian_system_prompt_for_hu_language(self):
+        harness = _TranscriptJobHarness(
+            [{**raw("s1", 0, "hello", end=5), "seq": 1}],
+            language="hu",
+        )
+        namespace = harness.namespace()
+        self._run_job(namespace)
+        self.assertEqual(
+            harness.llm_calls[0]["history"][0]["content"],
+            lt.reconstruct_system_prompt("hu"),
+        )
 
     def test_transcript_job_requests_structured_json_format_for_every_window(self):
         harness = _TranscriptJobHarness([
