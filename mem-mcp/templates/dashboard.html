@@ -138,6 +138,7 @@
     .live-reconstructed-transcript { flex: 1; overflow-y: auto; padding: .75rem;
                                       min-height: 0; white-space: pre-wrap;
                                       overflow-wrap: anywhere; font-size: .9rem; }
+    .live-pending-raw { color: #9ca3af; }
     .live-transcript-state { padding: .35rem .75rem; font-size: .78rem;
                              color: var(--muted); }
     .live-transcript-state:empty { display: none; }
@@ -4277,19 +4278,22 @@
     const segments = (liveDetail && liveDetail.segments) || [];
     const pending = segments.filter(s => s && s.reconstructed === false &&
       String(s.text || '').trim());
-    let text = processedText;
-    if (pending.length) {
-      const raw = pending.map(s => {
-        const who = s.speaker ? String(s.speaker) + ': ' : '';
-        return '[' + fmtClock(s.startSec) + '] ' + who +
-          String(s.text || '').trim();
-      }).join('\n\n');
-      text = text ? text.replace(/\s+$/, '') + '\n\n' + raw : raw;
-    }
+    const pendingRaw = pending.map(s => {
+      const who = s.speaker ? String(s.speaker) + ': ' : '';
+      return '[' + fmtClock(s.startSec) + '] ' + who +
+        String(s.text || '').trim();
+    }).join('\n\n');
     if (el) {
-      if (text) {
+      if (processedText && pendingRaw) {
+        el.innerHTML = escHtml(processedText.replace(/\s+$/, '')) +
+          '\n\n<span class="live-pending-raw">' +
+          escHtml(pendingRaw) + '</span>';
+      } else if (processedText) {
         el.innerHTML = '';
-        el.textContent = text;
+        el.textContent = processedText;
+      } else if (pendingRaw) {
+        el.innerHTML = '<span class="live-pending-raw">' +
+          escHtml(pendingRaw) + '</span>';
       } else {
         el.textContent = '';
         el.innerHTML = '<div class="empty">No reconstructed speech yet.</div>';

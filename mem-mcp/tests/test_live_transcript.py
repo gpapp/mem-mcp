@@ -1519,6 +1519,9 @@ class _TranscriptJobHarness:
         dirty.sort(key=lambda item: int(item.get("seq") or 0))
         return dirty
 
+    def list_segments(self, transcription_id, user_id):
+        return copy.deepcopy(self.segments)
+
     def clear_consumption(self, transcription_id, user_id, segment_ids):
         ids = [str(sid) for sid in (segment_ids or []) if sid]
         self.consumption_cleared.append(ids)
@@ -1690,6 +1693,7 @@ class _TranscriptJobHarness:
             "db_get_transcription": self.get_transcription,
             "db_get_transcript": self.get_transcript,
             "db_list_reconstructable_segments": self.list_reconstructable,
+            "db_list_segments": self.list_segments,
             "db_list_transcript_blocks": self.list_blocks,
             "db_commit_transcript_revision": self.commit,
             "db_clear_transcript_segment_consumption": self.clear_consumption,
@@ -2439,6 +2443,73 @@ class TranscriptJobTests(unittest.TestCase):
                      if event_type == "live_transcript_updated"],
                     [],
                 )
+
+    def test_segment_updated_during_llm_call_stays_unprocessed(self):
+        def reply(call, _harness):
+            # A new ASR slice rewrites the open segment while the model is
+            # answering the older snapshot.
+            seg = next(x for x in _harness.segments if x["id"] == "s2")
+            seg["text"] = "older words plus newer slice"
+            seg["endSec"] = 8
+            seg["reconstructedRevision"] = 0
+            return reconstruct_reply(call["prompt"])
+
+        harness = _TranscriptJobHarness([
+            {**raw("s1", 0, "first words", end=5), "seq": 1},
+            {**raw("s2", 5, "older words", end=8), "seq": 2},
+        ], llm_reply=reply)
+        namespace = harness.namespace()
+        job = self._run_job(namespace)
+
+        self.assertEqual(job["status"], "done")
+        self.assertEqual(harness.errors, [])
+        self.assertEqual(harness.commits[-1]["included_segment_ids"], ["s1"])
+        self.assertEqual(harness.commits[-1]["through_seq"], 1)
+        self.assertEqual(harness.segments[0]["reconstructedRevision"], 1)
+        self.assertEqual(harness.segments[1]["reconstructedRevision"], 0)
+        self.assertEqual(harness.segments[1]["text"],
+                         "older words plus newer slice")
+        self.assertEqual(
+            [seg["id"] for seg in harness.list_reconstructable("tr-1", "alice")],
+            ["s2"],
+        )
+        self.assertNotIn("older words", harness.transcript["text"])
+        self.assertIn("Corrected segment 1.", harness.transcript["text"])
+        updates = [payload for _uid, event_type, payload in harness.events
+                   if event_type == "live_transcript_updated"]
+        self.assertEqual(updates[-1]["reconstructedSegmentIds"], ["s1"])
+
+    def test_new_segment_arriving_during_llm_call_stays_unprocessed(self):
+        state = {"added": False}
+
+        def reply(call, _harness):
+            if not state["added"]:
+                state["added"] = True
+                _harness.segments.append({
+                    **raw("s2", 5, "brand new segment", end=9),
+                    "seq": 2, "reconstructedRevision": 0,
+                    "speaker": "Ana", "boundary": False, "consumedBy": None,
+                })
+            return reconstruct_reply(call["prompt"])
+
+        harness = _TranscriptJobHarness(
+            [{**raw("s1", 0, "first words", end=5), "seq": 1}],
+            llm_reply=reply,
+        )
+        namespace = harness.namespace()
+        job = self._run_job(namespace)
+
+        self.assertEqual(job["status"], "done")
+        self.assertEqual(harness.errors, [])
+        self.assertEqual(harness.commits[-1]["included_segment_ids"], ["s1"])
+        self.assertEqual(harness.segments[0]["reconstructedRevision"], 1)
+        self.assertEqual(harness.segments[1]["reconstructedRevision"], 0)
+        self.assertEqual(
+            [seg["id"] for seg in harness.list_reconstructable("tr-1", "alice")],
+            ["s2"],
+        )
+        self.assertIn("Corrected segment 1.", harness.transcript["text"])
+        self.assertNotIn("brand new segment", harness.transcript["text"])
 
     def test_commit_conflict_retries_instead_of_failing_the_job(self):
         state = {"bumped": False}
@@ -4769,6 +4840,11 @@ class LiveTranscriptPanelTests(unittest.TestCase):
         self.assertIn("white-space: pre-wrap", css)
         self.assertIn("overflow-wrap: anywhere", css)
         self.assertIn("font-size: .9rem", css)
+        self.assertIn(".live-pending-raw", self.source)
+        pending_css = self.source[
+            self.source.index(".live-pending-raw"):
+            self.source.index("}", self.source.index(".live-pending-raw"))]
+        self.assertIn("color:", pending_css)
 
         result = self._run([("render", """
 (() => {
@@ -4978,6 +5054,7 @@ class LiveTranscriptPanelTests(unittest.TestCase):
     count: liveDetail.transcription.segmentCount,
     raw: document.getElementById('live-segments').innerHTML,
     transcript: document.getElementById('live-reconstructed-transcript').textContent,
+    transcriptHtml: document.getElementById('live-reconstructed-transcript').innerHTML,
   };
 })()
 """)])["seg"]
@@ -4986,8 +5063,48 @@ class LiveTranscriptPanelTests(unittest.TestCase):
         self.assertEqual(result["text"], "first slice second slice")
         self.assertEqual(result["count"], 1)
         self.assertIn("first slice second slice", result["raw"])
-        self.assertIn("processed earlier", result["transcript"])
-        self.assertIn("first slice second slice", result["transcript"])
+        self.assertIn("processed earlier", result["transcriptHtml"])
+        self.assertIn("first slice second slice", result["transcriptHtml"])
+        self.assertIn('class="live-pending-raw"', result["transcriptHtml"])
+
+    def test_new_segment_arriving_during_llm_update_stays_appended_in_gray(self):
+        result = self._run([("pending", """
+(() => {
+  activeLiveTranscriptionId = 't1';
+  liveRecording = true;
+  liveDetail = {
+    transcription: { id: 't1', status: 'recording', segmentCount: 2 },
+    transcript: { text: '[00:00] You: processed earlier', revision: 2 },
+    segments: [
+      { id: 's1', seq: 1, text: 'first', startSec: 0, endSec: 2,
+        speaker: 'You', reconstructed: true },
+      { id: 's2', seq: 2, text: 'brand new words', startSec: 3, endSec: 5,
+        speaker: 'You', reconstructed: false },
+    ],
+  };
+  onLiveTranscriptUpdated({
+    transcriptionId: 't1',
+    transcript: { text: '[00:00] You: LLM result', revision: 3,
+                  updatedAt: null, throughSeq: 1 },
+    reconstructedSegmentIds: ['s1'],
+  });
+  const el = document.getElementById('live-reconstructed-transcript');
+  return {
+    html: el.innerHTML,
+    s1: liveDetail.segments[0].reconstructed,
+    s2: liveDetail.segments[1].reconstructed,
+  };
+})()
+""")])["pending"]
+        self.assertNotIsInstance(result, str, msg=result)
+        self.assertTrue(result["s1"])
+        self.assertFalse(result["s2"])
+        self.assertIn("LLM result", result["html"])
+        self.assertIn('<span class="live-pending-raw">', result["html"])
+        self.assertLess(result["html"].index("LLM result"),
+                        result["html"].index("brand new words"))
+        self.assertGreater(result["html"].index("brand new words"),
+                           result["html"].index("live-pending-raw"))
 
     def test_pending_raw_segment_is_appended_then_overwritten_by_llm_update(self):
         result = self._run([("overwrite", """
@@ -5001,7 +5118,7 @@ class LiveTranscriptPanelTests(unittest.TestCase):
                  endSec: 2, speaker: 'You', reconstructed: false }],
   };
   renderLiveTranscript();
-  const before = document.getElementById('live-reconstructed-transcript').textContent;
+  const before = document.getElementById('live-reconstructed-transcript').innerHTML;
   onLiveTranscriptUpdated({
     transcriptionId: 't1',
     transcript: { text: '[00:01] You: LLM overwrite', revision: 3,
@@ -5016,6 +5133,7 @@ class LiveTranscriptPanelTests(unittest.TestCase):
         self.assertNotIsInstance(result, str, msg=result)
         self.assertIn("processed earlier", result["before"])
         self.assertIn("pending raw words", result["before"])
+        self.assertIn('class="live-pending-raw"', result["before"])
         self.assertEqual(result["after"], "[00:01] You: LLM overwrite")
         self.assertNotIn("pending raw words", result["after"])
         self.assertTrue(result["reconstructed"])

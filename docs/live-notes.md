@@ -759,7 +759,13 @@ The writer updates the open raw segment as each ASR slice arrives and publishes
 `live_segment_updated`; an old reconstructed block that referenced that segment
 is invalidated immediately so the processed transcript pane appends the raw
 segment as pending progress. Once reconstruction commits, the block overwrites
-that raw text and `reconstructedSegmentIds` marks the raw row processed. While
+that raw text and `reconstructedSegmentIds` marks the raw row processed. Pending
+raw rows are appended to the primary transcript pane in light gray
+(`.live-pending-raw`), so a segment arriving or changing while the model is
+answering stays visibly unprocessed below the LLM result. The commit checks
+each window segment's raw fingerprint against the LLM snapshot and does not
+stamp changed segments as reconstructed (their stale block is dropped) or
+include them in `reconstructedSegmentIds`; the next pass absorbs them. While
 `MEM_LIVE_BACKGROUND_SUMMARIZE=1`, a per-recording ticker also marks the open
 segment dirty at least every `LIVE_LLM_MAX_INTERVAL_SEC` (10s), even if no new
 slice arrived, and calls `notify_live_segments_stored` so reconstruction runs

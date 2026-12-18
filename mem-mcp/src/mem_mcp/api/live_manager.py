@@ -3065,6 +3065,16 @@ async def _refresh_transcript(job: dict) -> None:
             raise ValueError("the transcription was deleted before the job ran")
         blocks = list(transcript.get("blocks") or [])
         current_revision = int(transcript.get("revision") or 0)
+        window_fingerprint = {}
+        for segment in window:
+            sid = str(segment.get("id") or "").strip()
+            if not sid:
+                continue
+            window_fingerprint[sid] = (
+                str(segment.get("text") or "").strip(),
+                float(segment.get("endSec") or 0.0),
+                str(segment.get("speaker") or "").strip(),
+            )
         window_ids = {
             str(segment.get("id") or "").strip()
             for segment in window if str(segment.get("id") or "").strip()
@@ -3151,6 +3161,48 @@ async def _refresh_transcript(job: dict) -> None:
             for item in editable_prior
             if str(item.get("id") or "").strip()
         }
+        # Raw segments can receive a new ASR slice while the model answers.
+        # Only unchanged segments may be stamped reconstructed; changed ones
+        # stay dirty so the UI keeps appending them as pending raw text.
+        current_segments = {
+            str(segment.get("id") or "").strip(): (
+                str(segment.get("text") or "").strip(),
+                float(segment.get("endSec") or 0.0),
+                str(segment.get("speaker") or "").strip(),
+            )
+            for segment in db_list_segments(transcription_id, user_id)
+            if str(segment.get("id") or "").strip()
+        }
+        changed_ids = {
+            sid for sid, fingerprint in window_fingerprint.items()
+            if current_segments.get(sid) != fingerprint
+        }
+        if changed_ids:
+            parsed = [
+                content for content in parsed
+                if not ({
+                    str(sid).strip()
+                    for sid in (content.get("sourceSegmentIds") or [])
+                    if str(sid).strip()
+                } & changed_ids)
+            ]
+            active_sources = {
+                str(sid).strip()
+                for content in parsed
+                for sid in (content.get("sourceSegmentIds") or [])
+                if str(sid).strip()
+            }
+            edited_prior_ids = {
+                block_id for block_id in edited_prior_ids
+                if {
+                    str(sid).strip()
+                    for sid in (
+                        prior_by_id.get(block_id, {}).get("sourceSegmentIds")
+                        or []
+                    )
+                    if str(sid).strip()
+                } & active_sources
+            }
 
         window_segments = {}
         seq_by_id = {}
@@ -3302,12 +3354,19 @@ async def _refresh_transcript(job: dict) -> None:
             combined = retained + created
             combined.sort(key=_sort_key)
 
+        processed_source_ids = {
+            str(sid).strip()
+            for content in parsed
+            for sid in (content.get("sourceSegmentIds") or [])
+            if str(sid).strip()
+        }
         through_values = []
         included_ids = []
         for segment in window:
             sid = str(segment.get("id") or "").strip()
-            if sid:
-                included_ids.append(sid)
+            if not sid or sid not in processed_source_ids:
+                continue
+            included_ids.append(sid)
             try:
                 through_values.append(int(segment.get("seq") or 0))
             except (TypeError, ValueError):
