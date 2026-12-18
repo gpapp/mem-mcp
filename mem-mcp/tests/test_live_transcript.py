@@ -5210,6 +5210,32 @@ class LiveTranscriptPanelTests(unittest.TestCase):
         self.assertIn("added content", pending_html)
         self.assertNotIn("first words", pending_html)
 
+    def test_pending_gray_is_appended_inline_to_processed_text(self):
+        result = self._run([("inline", """
+(() => {
+  activeLiveTranscriptionId = 't1';
+  liveRecording = true;
+  liveDetail = {
+    transcription: { id: 't1', status: 'recording', segmentCount: 1 },
+    transcript: { text: '[00:00] You: Processed prefix.', revision: 2 },
+    segments: [
+      { id: 's1', seq: 1, text: 'Processed prefix. added content',
+        pendingText: 'added content', startSec: 0, endSec: 5,
+        speaker: 'You', reconstructed: false },
+    ],
+  };
+  renderLiveTranscript();
+  const el = document.getElementById('live-reconstructed-transcript');
+  return { html: el.innerHTML };
+})()
+""")])["inline"]
+        self.assertNotIsInstance(result, str, msg=result)
+        self.assertIn('Processed prefix. <span class="live-pending-raw">'
+                      'added content</span>', result["html"])
+        self.assertNotIn("\n\n<span", result["html"])
+        self.assertNotIn("[00:00]", result["html"].split(
+            'class="live-pending-raw"', 1)[1])
+
     def test_new_segment_arriving_during_llm_update_stays_appended_in_gray(self):
         result = self._run([("pending", """
 (() => {

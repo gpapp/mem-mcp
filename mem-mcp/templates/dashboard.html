@@ -4279,15 +4279,13 @@
     const pendingField = s => s && s.reconstructed === false &&
       String(s.pendingText != null ? s.pendingText : s.text || '').trim();
     const pending = segments.filter(pendingField);
-    const pendingRaw = pending.map(s => {
-      const who = s.speaker ? String(s.speaker) + ': ' : '';
-      return '[' + fmtClock(s.startSec) + '] ' + who +
-        String(s.pendingText != null ? s.pendingText : s.text || '').trim();
-    }).join('\n\n');
+    const pendingRaw = pending.map(s =>
+      String(s.pendingText != null ? s.pendingText : s.text || '').trim()
+    ).join(' ');
     if (el) {
       if (processedText && pendingRaw) {
         el.innerHTML = escHtml(processedText.replace(/\s+$/, '')) +
-          '\n\n<span class="live-pending-raw">' +
+          ' <span class="live-pending-raw">' +
           escHtml(pendingRaw) + '</span>';
       } else if (processedText) {
         el.innerHTML = '';

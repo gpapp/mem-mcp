@@ -773,7 +773,8 @@ reopens its raw sources and clears note consumption. A processed segment
 carries `reconstructedSourceText` (the raw snapshot the LLM saw); live ASR
 slices grow `seg.text` and the segment API exposes only the added suffix as
 `pendingText`, so the primary transcript pane appends just that suffix in
-light gray (`.live-pending-raw`) instead of graying the whole segment. Once
+light gray (`.live-pending-raw`) inline at the end of the processed text
+instead of graying the whole segment or adding a separate gray segment block. Once
 reconstruction commits, the new block replaces the old text and
 `reconstructedSegmentIds` marks the raw row processed. The commit checks each
 window segment's raw fingerprint against the LLM snapshot; changed segments
