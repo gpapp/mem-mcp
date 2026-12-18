@@ -197,6 +197,16 @@ class ReconstructPromptTests(unittest.TestCase):
         self.assertIn("technical terms", prompt)
         self.assertIn("Raw ASR segments remain unchanged", prompt)
 
+    def test_reconstruct_prompt_requires_cleanup_without_quoting_ephemeral_text(self):
+        prompt = lt.RECONSTRUCT_SYSTEM_PROMPT
+        self.assertIn("Removing these spoken-language artefacts is required", prompt)
+        self.assertIn("abandoned fragments", prompt)
+        self.assertIn("restarted phrases", prompt)
+        self.assertIn("not omitting speech", prompt)
+        self.assertNotIn("E. G", prompt)
+        self.assertNotIn("ország területét", prompt)
+        self.assertNotIn("Ezt a, tudod", prompt)
+
     def test_build_prompt_includes_previous_context_and_raw_segment_lines(self):
         segments = [
             raw("seg-1", 5, "we meet Tuesday", speaker="Ana", end=12),
