@@ -818,11 +818,12 @@ class BackgroundSummarizeTests(unittest.TestCase):
 
 
 class ContinuousSchedulerTests(unittest.TestCase):
-    """Stored segments schedule at most one debounced unconsumed job."""
+    """Stored segments schedule at most one debounced transcript job."""
 
     PATH = "mem-mcp/src/mem_mcp/api/live_manager.py"
 
-    def _lift(self, *, background=True, debounce=0, start_note_job=None,
+    def _lift(self, *, background=True, debounce=0,
+              start_transcript_job=None, start_note_job=None,
               logger=None, extra=None):
         import ast
         import asyncio
@@ -864,9 +865,11 @@ class ContinuousSchedulerTests(unittest.TestCase):
             "_CONTINUOUS_LOCK": threading.Lock(),
             "_JOB_LOCK": threading.Lock(),
             "_NOTE_JOBS": {},
+            "_TRANSCRIPT_JOBS": {},
             "LiveNoteTooLong": ln.LiveNoteTooLong,
             "logger": logger,
             "start_note_job": start_note_job or (lambda *a: None),
+            "start_transcript_job": start_transcript_job or (lambda *a: None),
         }
         if extra:
             namespace.update(extra)
@@ -892,9 +895,11 @@ class ContinuousSchedulerTests(unittest.TestCase):
     def test_notifications_coalesce_into_one_debounce_and_one_job(self):
         import asyncio
         started = []
+        note_started = []
         lib = self._lift(
             background=True, debounce=0,
-            start_note_job=lambda *args: started.append(args),
+            start_transcript_job=lambda *args: started.append(args),
+            start_note_job=lambda *args: note_started.append(args),
         )
 
         async def scenario():
@@ -908,7 +913,9 @@ class ContinuousSchedulerTests(unittest.TestCase):
             await entry["timer"]
 
         asyncio.run(scenario())
-        self.assertEqual(started, [("t1", "alice", "unconsumed")])
+        self.assertEqual(started, [("t1", "alice")])
+        self.assertEqual(note_started, [],
+                         msg="continuous scheduling targets transcript jobs")
         self.assertFalse(lib["_CONTINUOUS"]["t1"]["dirty"])
         self.assertIsNone(lib["_CONTINUOUS"]["t1"]["timer"])
 
@@ -917,23 +924,24 @@ class ContinuousSchedulerTests(unittest.TestCase):
         started = []
         lib = self._lift(
             background=True, debounce=0,
-            start_note_job=lambda *args: started.append(args),
+            start_transcript_job=lambda *args: started.append(args),
         )
 
         async def scenario():
-            lib["_NOTE_JOBS"]["t1"] = {"userId": "alice", "status": "running"}
+            lib["_TRANSCRIPT_JOBS"]["t1"] = {
+                "userId": "alice", "status": "running"}
             await lib["notify_live_segments_stored"]("t1", "alice")
             await lib["_CONTINUOUS"]["t1"]["timer"]
             self.assertEqual(started, [])
             self.assertTrue(lib["_CONTINUOUS"]["t1"]["dirty"])
             self.assertIsNone(lib["_CONTINUOUS"]["t1"]["timer"])
 
-            lib["_NOTE_JOBS"].pop("t1")
+            lib["_TRANSCRIPT_JOBS"].pop("t1")
             lib["_schedule_continuous_if_dirty"]("t1", "alice")
             timer = lib["_CONTINUOUS"]["t1"]["timer"]
             self.assertIsNotNone(timer)
             await timer
-            self.assertEqual(started, [("t1", "alice", "unconsumed")])
+            self.assertEqual(started, [("t1", "alice")])
             self.assertFalse(lib["_CONTINUOUS"]["t1"]["dirty"])
 
         asyncio.run(scenario())
@@ -941,10 +949,12 @@ class ContinuousSchedulerTests(unittest.TestCase):
     def test_a_job_finishing_resumes_dirty_work(self):
         import asyncio
         started = []
+        note_started = []
         scheduler_calls = []
         lib = self._lift(
             background=True, debounce=0,
-            start_note_job=lambda *args: started.append(args),
+            start_transcript_job=lambda *args: started.append(args),
+            start_note_job=lambda *args: note_started.append(args),
         )
 
         async def refresh(job):
@@ -1017,7 +1027,9 @@ class ContinuousSchedulerTests(unittest.TestCase):
         status = asyncio.run(scenario())
         self.assertEqual(status, "done")
         self.assertEqual(scheduler_calls, [("t1", "alice")])
-        self.assertEqual(started, [("t1", "alice", "unconsumed")])
+        self.assertEqual(started, [("t1", "alice")])
+        self.assertEqual(note_started, [],
+                         msg="a finishing note job starts a transcript job")
         self.assertFalse(lib["_CONTINUOUS"]["t1"]["dirty"])
 
     def test_start_errors_are_logged_not_raised(self):
@@ -1026,7 +1038,8 @@ class ContinuousSchedulerTests(unittest.TestCase):
                 def raiser(*args, _cls=error_cls):
                     raise _cls("cannot start")
 
-                lib = self._lift(background=True, start_note_job=raiser)
+                lib = self._lift(background=True,
+                                 start_transcript_job=raiser)
                 lib["_CONTINUOUS"]["t1"] = {
                     "userId": "alice", "dirty": True, "timer": None,
                 }
@@ -1039,7 +1052,7 @@ class ContinuousSchedulerTests(unittest.TestCase):
         started = []
         lib = self._lift(
             background=True, debounce=60000,
-            start_note_job=lambda *args: started.append(args),
+            start_transcript_job=lambda *args: started.append(args),
         )
 
         async def scenario():

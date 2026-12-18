@@ -55,6 +55,7 @@ from live_notes import (
     LIVE_SYSTEM_PROMPT,
     LIVE_TOOL_ROUNDS,
     LIVE_TOOLS,
+    LIVE_WINDOW,
     LiveNoteError,
     LiveNoteTooLong,
     LivePriorityGate,
@@ -76,7 +77,13 @@ from live_notes import (
     replace_note_block,
     segment_windows,
 )
-from live_transcript import render_reconstructed_text
+from live_transcript import (
+    RECONSTRUCT_SYSTEM_PROMPT,
+    build_reconstruct_prompt,
+    context_tail_blocks,
+    parse_reconstruction_json,
+    render_reconstructed_text,
+)
 
 NOTE_CATEGORY = "Notes"
 
@@ -371,6 +378,7 @@ async def db_delete_transcription(transcription_id: str, user_id: str,
 
     clear_note_history(transcription_id)
     clear_continuous_state(transcription_id)
+    clear_transcript_job_state(transcription_id)
     note_id = row["noteId"]
     note_deleted = False
     if note_id and delete_note:
@@ -1726,6 +1734,7 @@ def db_note_fact_candidates(transcription_id: str, user_id: str,
 
 _JOB_LOCK = threading.Lock()
 _NOTE_JOBS = {}
+_TRANSCRIPT_JOBS = {}
 _NOTE_USER_LOCKS = {}
 _NOTE_LOCKS_GUARD = threading.Lock()
 _TERMINAL_JOB_STATUSES = ("done", "error", "deferred")
@@ -2186,11 +2195,11 @@ async def _continuous_after_debounce(transcription_id: str,
 
 
 def _kick_continuous_job(transcription_id: str, user_id: str) -> None:
-    """Start one unconsumed job if dirty and no job is active.
+    """Start one transcript job if dirty and no job is active.
 
     If a queued/running job already exists, leave dirty=True so the job's
     finally hook schedules the next pass. Otherwise clear dirty before calling
-    start_note_job: a failed start is logged and stays cleared, so the next
+    start_transcript_job: a failed start is logged and stays cleared, so the next
     stored segment (which marks it dirty again) retries. Catch/log ValueError
     (no speech), LiveNoteTooLong, and unexpected errors so a bad segment cannot
     crash the writer loop.
@@ -2201,9 +2210,13 @@ def _kick_continuous_job(transcription_id: str, user_id: str) -> None:
                 or entry.get("userId") != user_id:
             return
     with _JOB_LOCK:
-        current = _NOTE_JOBS.get(transcription_id)
+        current = _TRANSCRIPT_JOBS.get(transcription_id)
         if current and current.get("userId") == user_id \
                 and current.get("status") in ("queued", "running"):
+            return
+        note_job = _NOTE_JOBS.get(transcription_id)
+        if note_job and note_job.get("userId") == user_id \
+                and note_job.get("status") in ("queued", "running"):
             return
     with _CONTINUOUS_LOCK:
         entry = _CONTINUOUS.get(transcription_id)
@@ -2212,27 +2225,27 @@ def _kick_continuous_job(transcription_id: str, user_id: str) -> None:
             return
         entry["dirty"] = False
     try:
-        start_note_job(transcription_id, user_id, "unconsumed")
+        start_transcript_job(transcription_id, user_id)
     except ValueError as exc:
         logger.warning(
-            "live notes: continuous note job skipped for %s: %s",
+            "live transcript: continuous transcript job skipped for %s: %s",
             transcription_id, exc,
         )
     except LiveNoteTooLong as exc:
         logger.warning(
-            "live notes: continuous note job refused for %s: %s",
+            "live transcript: continuous transcript job refused for %s: %s",
             transcription_id, exc,
         )
     except Exception as exc:  # noqa: BLE001 -- must not crash the writer loop
         logger.warning(
-            "live notes: continuous note job could not start for %s: %s",
+            "live transcript: continuous transcript job could not start for %s: %s",
             transcription_id, exc,
         )
 
 
 def _schedule_continuous_if_dirty(transcription_id: str,
                                   user_id: str) -> None:
-    """Arm the debounce timer when dirty (called from _run_note_job finally)."""
+    """Arm the debounce timer when dirty (called from job finally hooks)."""
     if not LIVE_BACKGROUND_SUMMARIZE:
         return
     try:
@@ -2285,10 +2298,388 @@ def note_job_status(transcription_id: str, user_id: str) -> Optional[dict]:
     }
 
 
+def transcript_job_active(transcription_id: str, user_id: str) -> bool:
+    """True while a reconstruction job is queued or running for this user."""
+    with _JOB_LOCK:
+        job = _TRANSCRIPT_JOBS.get(transcription_id)
+        return bool(
+            job
+            and job.get("userId") == user_id
+            and job.get("status") in ("queued", "running")
+        )
+
+
+def _transcript_job_public(job: dict) -> dict:
+    return {
+        "transcriptionId": job.get("transcriptionId"),
+        "status": job.get("status"),
+        "phase": job.get("phase"),
+        "revision": int(job.get("revision") or 0),
+        "error": job.get("error"),
+        "startedAt": job.get("startedAt"),
+        "finishedAt": job.get("finishedAt"),
+    }
+
+
+async def _publish_transcript_job_event(user_id: str, payload: dict) -> None:
+    """Put one transcript job snapshot on the event bus, never at the job's expense."""
+    try:
+        await publish_db_event(user_id, "live_transcript_job", payload)
+    except Exception as exc:  # noqa: BLE001 -- a bus failure is not a job failure
+        logger.warning(
+            "live transcript: could not announce a job event: %s", exc)
+
+
+def _announce_transcript(job: dict) -> None:
+    """Tell open tabs that a transcript job changed state (fire and forget)."""
+    payload = _transcript_job_public(job)
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:  # no loop: a sync caller or a unit test
+        return
+    loop.create_task(_publish_transcript_job_event(
+        job.get("userId") or "", payload))
+
+
+def clear_transcript_job_state(transcription_id: str) -> None:
+    """Cancel an active reconstruction task/timer and drop its state."""
+    with _JOB_LOCK:
+        job = _TRANSCRIPT_JOBS.pop(transcription_id, None)
+        task = job.get("task") if job else None
+    if task is not None and not task.done():
+        task.cancel()
+    with _CONTINUOUS_LOCK:
+        entry = _CONTINUOUS.pop(transcription_id, None)
+        timer = entry.get("timer") if entry else None
+    if timer is not None and not timer.done():
+        timer.cancel()
+
+
+def transcript_job_status(transcription_id: str,
+                          user_id: str) -> Optional[dict]:
+    """Current reconstruction job status, or idle when none ran this boot."""
+    transcription = db_get_transcription(transcription_id, user_id)
+    if not transcription:
+        return None
+    with _JOB_LOCK:
+        job = _TRANSCRIPT_JOBS.get(transcription_id)
+        if job and job.get("userId") == user_id:
+            return _transcript_job_public(job)
+    return {
+        "transcriptionId": transcription_id,
+        "status": "idle",
+        "phase": None,
+        "revision": int(
+            transcription.get("reconstructedRevision") or 0),
+        "error": None,
+        "startedAt": None,
+        "finishedAt": None,
+    }
+
+
+def start_transcript_job(transcription_id: str,
+                         user_id: str) -> Optional[dict]:
+    """Start a background reconstruction job and return its status at once."""
+    LIVE_GATE.assert_idle(user_id)
+    with _JOB_LOCK:
+        current = _TRANSCRIPT_JOBS.get(transcription_id)
+        if current and current.get("userId") == user_id \
+                and current.get("status") in ("queued", "running"):
+            return _transcript_job_public(current)
+    dirty = db_list_reconstructable_segments(transcription_id, user_id)
+    if not dirty:
+        raise ValueError("There is no speech to reconstruct yet.")
+    transcript = db_get_transcript(transcription_id, user_id) or {}
+    job = {
+        "transcriptionId": transcription_id,
+        "userId": user_id,
+        "status": "queued",
+        "phase": "queued",
+        "generation": LIVE_GATE.current_generation(user_id),
+        "revision": int(transcript.get("revision") or 0),
+        "error": None,
+        "createdAt": _now(),
+        "startedAt": None,
+        "finishedAt": None,
+        "updatedAt": _now(),
+        "task": None,
+    }
+    with _JOB_LOCK:
+        _TRANSCRIPT_JOBS[transcription_id] = job
+    _announce_transcript(job)
+    job["task"] = asyncio.create_task(_run_transcript_job(job))
+    return _transcript_job_public(job)
+
+
+async def _run_transcript_job(job: dict) -> None:
+    transcription_id = job["transcriptionId"]
+    user_id = job["userId"]
+
+    def _set_status(status=None, phase=None, error=None):
+        with _JOB_LOCK:
+            if status is not None:
+                job["status"] = status
+            if phase is not None:
+                job["phase"] = phase
+            if error is not None:
+                job["error"] = error
+            job["updatedAt"] = _now()
+            if status in ("done", "error", "deferred"):
+                job["finishedAt"] = _now()
+        _announce_transcript(job)
+
+    try:
+        async with _user_lock(user_id):
+            if not _still_current(job):
+                raise NoteJobDeferred(
+                    "recording started while the transcript job was queued")
+            job["generation"] = LIVE_GATE.current_generation(user_id)
+            job["startedAt"] = job.get("startedAt") or _now()
+            _set_status(status="running", phase="reconstructing")
+            await _refresh_transcript(job)
+            _set_status(status="done", phase="done")
+    except asyncio.CancelledError:
+        _set_status(status="deferred", phase="deferred")
+        logger.info(
+            "live transcript: transcript job deferred by recording for %s",
+            transcription_id)
+    except (NoteJobDeferred, RecordingActiveError) as exc:
+        _set_status(status="deferred", phase="deferred", error=str(exc))
+    except (LiveNoteTooLong, LiveNoteError) as exc:
+        logger.error("live transcript: transcript job failed for %s: %s",
+                     transcription_id, exc)
+        _set_status(status="error", phase="error", error=str(exc))
+    except Exception as exc:  # noqa: BLE001 -- the job reports, never crashes the loop
+        logger.error("live transcript: transcript job failed for %s: %s",
+                     transcription_id, exc)
+        _set_status(status="error", phase="error", error=str(exc))
+    finally:
+        job["task"] = None
+        with _JOB_LOCK:
+            if _TRANSCRIPT_JOBS.get(transcription_id) is job:
+                job["updatedAt"] = _now()
+        _schedule_continuous_if_dirty(transcription_id, user_id)
+
+
+async def _refresh_transcript(job: dict) -> None:
+    user_id = job["userId"]
+    transcription_id = job["transcriptionId"]
+    dirty = db_list_reconstructable_segments(transcription_id, user_id)
+    if not dirty:
+        raise ValueError("There is no speech to reconstruct yet.")
+
+    # Close windows on pause boundaries and character budget, and never merge
+    # segments across a consumed/unconsumed state change: the first
+    # reconstruction must be able to set notedRevision correctly per block.
+    windows = []
+    run = []
+    run_state = None
+    for segment in dirty:
+        state = bool(segment.get("consumedBy"))
+        if run and state != run_state:
+            windows.extend(segment_windows(run))
+            run = []
+        run.append(segment)
+        run_state = state
+    if run:
+        windows.extend(segment_windows(run))
+    if not windows:
+        raise ValueError("There is no speech to reconstruct yet.")
+
+    window_index = 0
+    total_windows = len(windows)
+    for window in windows:
+        window_index += 1
+        if not _still_current(job):
+            raise NoteJobDeferred("recording started between transcript windows")
+        with _JOB_LOCK:
+            job["phase"] = "reconstructing"
+            job["updatedAt"] = _now()
+        await asyncio.sleep(0)
+
+        transcript = db_get_transcript(transcription_id, user_id)
+        if transcript is None:
+            raise ValueError("the transcription was deleted before the job ran")
+        blocks = list(transcript.get("blocks") or [])
+        current_revision = int(transcript.get("revision") or 0)
+        context = context_tail_blocks(blocks, LIVE_WINDOW // 2)
+        prompt = build_reconstruct_prompt(
+            render_reconstructed_text(context), window)
+        budget = live_output_budget(
+            len(prompt) + len(RECONSTRUCT_SYSTEM_PROMPT), history_chars=0)
+        if not budget["ok"]:
+            raise LiveNoteTooLong(
+                f"{len(window)} segment(s) do not fit the transcript window: "
+                f"{budget['reason']}")
+        parsed = await _call_live_llm(
+            job, prompt, RECONSTRUCT_SYSTEM_PROMPT, budget["budget"],
+            parse=lambda raw, _window=window: parse_reconstruction_json(
+                raw, _window),
+            label=(f"live_transcript {transcription_id} "
+                   f"w{window_index}/{total_windows}"),
+            subject="transcript",
+        )
+
+        window_segments = {}
+        seq_by_id = {}
+        for position, segment in enumerate(window):
+            sid = str(segment.get("id") or "").strip()
+            if not sid:
+                continue
+            window_segments[sid] = segment
+            try:
+                seq_by_id[sid] = int(segment.get("seq"))
+            except (TypeError, ValueError):
+                seq_by_id[sid] = position + 1
+        window_ids = set(window_segments)
+        by_source = {}
+        retained = []
+        dropped = []
+        for existing in blocks:
+            if not isinstance(existing, dict):
+                continue
+            source_ids = [
+                str(sid).strip()
+                for sid in (existing.get("sourceSegmentIds") or [])
+                if str(sid).strip()
+            ]
+            if set(source_ids) & window_ids:
+                for sid in source_ids:
+                    by_source.setdefault(sid, existing)
+                dropped.append(existing)
+            else:
+                retained.append(dict(existing))
+
+        new_revision = current_revision + 1
+        created = []
+        for content in parsed:
+            source_ids = [
+                str(sid) for sid in (content.get("sourceSegmentIds") or [])]
+            source_segments = [
+                window_segments[sid] for sid in source_ids
+                if sid in window_segments
+            ]
+            reopens_existing = any(sid in by_source for sid in source_ids)
+            if reopens_existing:
+                noted_revision = 0
+            elif source_segments and all(
+                    bool(segment.get("consumedBy"))
+                    for segment in source_segments):
+                noted_revision = new_revision
+            else:
+                noted_revision = 0
+            created.append({
+                "id": str(uuid.uuid4()),
+                "order": 0,
+                "speaker": content.get("speaker") or "",
+                "startSec": content.get("startSec", 0),
+                "endSec": content.get("endSec", 0),
+                "text": content.get("text") or "",
+                "sourceSegmentIds": source_ids,
+                "modifiedRevision": new_revision,
+                "notedRevision": noted_revision,
+            })
+
+        def _block_seq(item):
+            values = [
+                seq_by_id.get(str(sid), 0)
+                for sid in (item.get("sourceSegmentIds") or [])
+            ]
+            return min(values) if values else 0
+
+        def _block_start(item):
+            try:
+                return float(item.get("startSec") or 0)
+            except (TypeError, ValueError):
+                return 0.0
+
+        def _order_int(item):
+            value = item.get("order")
+            if value is None or isinstance(value, bool):
+                return None
+            try:
+                return int(value)
+            except (TypeError, ValueError):
+                return None
+
+        def _sort_key(item):
+            return (
+                _block_start(item), _block_seq(item),
+                _order_int(item) if _order_int(item) is not None else 0,
+            )
+
+        created.sort(key=lambda item: (
+            _block_start(item), _block_seq(item)))
+        dropped_orders = sorted(
+            order for order in (_order_int(item) for item in dropped)
+            if order is not None
+        )
+        if dropped and len(dropped_orders) == len(dropped) \
+                and len(created) == len(dropped):
+            for item, order_value in zip(created, dropped_orders):
+                item["order"] = order_value
+            combined = retained + created
+            combined.sort(key=_sort_key)
+        elif dropped:
+            combined = retained + created
+            combined.sort(key=_sort_key)
+            for position, item in enumerate(combined):
+                item["order"] = position
+        else:
+            retained_orders = [
+                order for order in (_order_int(item) for item in retained)
+                if order is not None
+            ]
+            start_order = (max(retained_orders) + 1) if retained_orders else 0
+            for offset, item in enumerate(created):
+                item["order"] = start_order + offset
+            combined = retained + created
+            combined.sort(key=_sort_key)
+
+        through_values = []
+        included_ids = []
+        for segment in window:
+            sid = str(segment.get("id") or "").strip()
+            if sid:
+                included_ids.append(sid)
+            try:
+                through_values.append(int(segment.get("seq") or 0))
+            except (TypeError, ValueError):
+                through_values.append(0)
+        through_seq = max(through_values) if through_values else 0
+        committed = db_commit_transcript_revision(
+            transcription_id, user_id, combined, included_ids,
+            through_seq=through_seq, base_revision=current_revision)
+        if committed is None:
+            raise LiveNoteError(
+                "the transcript changed while committing a reconstruction window")
+        committed_revision = int(committed.get("revision") or 0)
+        with _JOB_LOCK:
+            job["revision"] = committed_revision
+            job["updatedAt"] = _now()
+        payload = {
+            "transcriptionId": transcription_id,
+            "transcript": {
+                "text": committed.get("text") or "",
+                "revision": committed_revision,
+                "updatedAt": committed.get("updatedAt"),
+                "throughSeq": int(committed.get("throughSeq") or 0),
+            },
+        }
+        try:
+            await publish_db_event(
+                user_id, "live_transcript_updated", payload)
+        except Exception as exc:  # noqa: BLE001 -- never fail a committed window
+            logger.warning(
+                "live transcript: could not publish transcript update for %s: %s",
+                transcription_id, exc)
+
+
 async def _call_live_llm(job: dict, prompt: str, system: str,
                          num_predict: int, parse=None, tools=None,
                          run_tool=None, refresh_prompt=None,
-                         history_seed=None, label: str = ""):
+                         history_seed=None, label: str = "",
+                         subject: str = "note"):
     """One model call whose LLM phase the priority gate can cancel.
 
     The cancellation hook is registered **only around this call** and cleared
@@ -2438,7 +2829,7 @@ async def _call_live_llm(job: dict, prompt: str, system: str,
                     raise
                 logger.warning(
                     f"live notes: {LIVE_MODEL} repeated itself and Ollama "
-                    f"aborted the note answer (attempt 1); retrying with a "
+                    f"aborted the {subject} answer (attempt 1); retrying with a "
                     f"stronger repeat penalty -- {exc}"
                 )
                 continue
@@ -2468,7 +2859,7 @@ async def _call_live_llm(job: dict, prompt: str, system: str,
                 )
         raise LiveNoteError(
             f"{LIVE_MODEL} did not produce a usable answer twice. The last "
-            f"reason: {last_error or 'no answer'}. The note was not changed. "
+            f"reason: {last_error or 'no answer'}. The {subject} was not changed. "
             "Retry the update; the timing lines above say whether the model was "
             "slow (a prompt rate in the tens of tok/s is CPU inference: "
             "`docker exec ollama ollama ps` must say 100% GPU) or answering "

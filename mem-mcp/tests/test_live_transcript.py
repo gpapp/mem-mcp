@@ -8,8 +8,13 @@ reconstruction prompt demands of the model, and which malformed block answers
 the parser refuses instead of committing as speech.
 """
 
+import asyncio
+import copy
 import json
+import re
+import types
 import unittest
+import uuid
 
 import live_notes as ln
 import live_transcript as lt
@@ -922,6 +927,743 @@ class TranscriptInvalidationTests(unittest.TestCase):
         })
         self.assertEqual(driver.queries, [])
         self.assertEqual(calls, [])
+
+
+def reconstruct_reply(prompt, texts=None):
+    """A valid reconstruction answer covering every raw id in the prompt."""
+    ids = re.findall(r"^\d+\. id=(\S+)", prompt, re.M)
+    blocks = []
+    for sid in ids:
+        blocks.append({
+            "speaker": "Ana",
+            "text": (texts or {}).get(sid, f"Corrected {sid}."),
+            "sourceSegmentIds": [sid],
+        })
+    return json.dumps({"blocks": blocks})
+
+
+class _TranscriptJobHarness:
+    """In-memory graph, gate, LLM and event bus for the lifted job bodies."""
+
+    def __init__(self, segments, *, transcript=None, llm_reply=None,
+                 background=True, transcription_exists=True):
+        self.segments = []
+        for index, segment in enumerate(segments, start=1):
+            item = dict(segment)
+            item.setdefault("seq", index)
+            item.setdefault("reconstructedRevision", 0)
+            item.setdefault("speaker", "Ana")
+            item.setdefault("boundary", False)
+            item.setdefault("consumedBy", None)
+            self.segments.append(item)
+        self.transcript = copy.deepcopy(
+            transcript if transcript is not None
+            else transcript_snapshot([], revision=0, throughSeq=0, text="")
+        )
+        self.background = background
+        self.transcription_exists = transcription_exists
+        self.gate = ln.LivePriorityGate(background_summarize=background)
+        self.events = []
+        self.commits = []
+        self.llm_calls = []
+        self.errors = []
+        self.warnings = []
+        self.logs = []
+        self.scheduled = []
+        self.llm_reply = llm_reply
+        self.tick = 0
+        self.NoteJobDeferred = type("NoteJobDeferred", (RuntimeError,), {})
+
+    def now(self):
+        self.tick += 1
+        return f"2026-12-18T11:00:{self.tick:02d}+00:00"
+
+    def _log(self, level, *args):
+        if len(args) > 1:
+            try:
+                message = str(args[0]) % args[1:]
+            except Exception:  # noqa: BLE001 -- log formatting is not under test
+                message = " ".join(str(arg) for arg in args)
+        else:
+            message = str(args[0]) if args else ""
+        self.logs.append((level, message))
+        if level == "error":
+            self.errors.append(message)
+        elif level == "warning":
+            self.warnings.append(message)
+
+    def logger(self):
+        return types.SimpleNamespace(
+            info=lambda *a, **k: self._log("info", *a),
+            warning=lambda *a, **k: self._log("warning", *a),
+            error=lambda *a, **k: self._log("error", *a),
+        )
+
+    def get_transcription(self, transcription_id, user_id):
+        if not self.transcription_exists:
+            return None
+        return {
+            "id": transcription_id,
+            "userId": user_id,
+            "status": "paused",
+            "noteId": "note-1",
+            "reconstructedRevision": int(
+                self.transcript.get("revision") or 0),
+        }
+
+    def get_transcript(self, transcription_id, user_id):
+        return copy.deepcopy(self.transcript)
+
+    def list_reconstructable(self, transcription_id, user_id):
+        dirty = [
+            copy.deepcopy(segment) for segment in self.segments
+            if not int(segment.get("reconstructedRevision") or 0)
+        ]
+        dirty.sort(key=lambda item: int(item.get("seq") or 0))
+        return dirty
+
+    def commit(self, transcription_id, user_id, blocks,
+               included_segment_ids, through_seq, base_revision):
+        self.commits.append({
+            "transcription_id": transcription_id,
+            "user_id": user_id,
+            "blocks": copy.deepcopy(list(blocks or [])),
+            "included_segment_ids": list(included_segment_ids or []),
+            "through_seq": through_seq,
+            "base_revision": base_revision,
+        })
+        current_revision = int(self.transcript.get("revision") or 0)
+        if base_revision != current_revision:
+            return None
+        new_revision = current_revision + 1
+        stored = copy.deepcopy(list(blocks or []))
+        self.transcript = {
+            "text": lt.render_reconstructed_text(stored),
+            "revision": new_revision,
+            "throughSeq": max(
+                int(self.transcript.get("throughSeq") or 0),
+                int(through_seq or 0),
+            ),
+            "blocks": stored,
+            "updatedAt": self.now(),
+        }
+        wanted = set(included_segment_ids or [])
+        for segment in self.segments:
+            if segment["id"] in wanted:
+                segment["reconstructedRevision"] = new_revision
+        return copy.deepcopy(self.transcript)
+
+    async def publish(self, user_id, event_type, payload):
+        self.events.append(
+            (user_id, event_type, copy.deepcopy(payload)))
+
+    def schedule(self, transcription_id, user_id):
+        self.scheduled.append((transcription_id, user_id))
+
+    async def fake_llm(self, prompt, system="", model="", num_predict=0,
+                       timeout=0.0, options=None, tools=None, history=None,
+                       return_message=False, label="", **kwargs):
+        self.llm_calls.append({
+            "prompt": prompt,
+            "system": system,
+            "model": model,
+            "num_predict": num_predict,
+            "options": options,
+            "history": copy.deepcopy(history),
+            "label": label,
+        })
+        if self.llm_reply is not None:
+            reply = self.llm_reply(self.llm_calls[-1], self)
+            if asyncio.iscoroutine(reply):
+                reply = await reply
+            if isinstance(reply, BaseException):
+                raise reply
+            content = reply
+        else:
+            content = reconstruct_reply(prompt)
+        if return_message:
+            return {"role": "assistant", "content": content,
+                    "tool_calls": []}
+        return content
+
+    def namespace(self, extra=None):
+        import threading
+
+        names = (
+            "start_transcript_job",
+            "transcript_job_status",
+            "transcript_job_active",
+            "clear_transcript_job_state",
+            "_transcript_job_public",
+            "_run_transcript_job",
+            "_refresh_transcript",
+            "_publish_transcript_job_event",
+            "_announce_transcript",
+            "_still_current",
+            "_user_lock",
+            "_call_live_llm",
+        )
+        values = {
+            "asyncio": asyncio,
+            "json": json,
+            "uuid": uuid,
+            "threading": threading,
+            "Optional": object,
+            "LIVE_GATE": self.gate,
+            "LIVE_BACKGROUND_SUMMARIZE": self.background,
+            "LIVE_WINDOW": 6000,
+            "LIVE_MODEL": "test-model",
+            "LIVE_SAMPLING": dict(ln.LIVE_SAMPLING),
+            "LIVE_SAMPLING_RETRY": dict(ln.LIVE_SAMPLING_RETRY),
+            "LIVE_TOOL_ROUNDS": 0,
+            "LIVE_CONTINUOUS_DEBOUNCE_MS": 0,
+            "is_repeat_abort": ln.is_repeat_abort,
+            "LiveNoteError": ln.LiveNoteError,
+            "LiveNoteTooLong": ln.LiveNoteTooLong,
+            "NoteJobDeferred": self.NoteJobDeferred,
+            "RecordingActiveError": ln.RecordingActiveError,
+            "get_llm_response": self.fake_llm,
+            "vault_sessions": types.SimpleNamespace(
+                get_asr_token=lambda user_id: None),
+            "ASR_WS_URL": "",
+            "asr_unload_url": ln.asr_unload_url,
+            "httpx": types.SimpleNamespace(),
+            "logger": self.logger(),
+            "publish_db_event": self.publish,
+            "db_get_transcription": self.get_transcription,
+            "db_get_transcript": self.get_transcript,
+            "db_list_reconstructable_segments": self.list_reconstructable,
+            "db_commit_transcript_revision": self.commit,
+            "RECONSTRUCT_SYSTEM_PROMPT": lt.RECONSTRUCT_SYSTEM_PROMPT,
+            "render_reconstructed_text": lt.render_reconstructed_text,
+            "context_tail_blocks": lt.context_tail_blocks,
+            "build_reconstruct_prompt": lt.build_reconstruct_prompt,
+            "parse_reconstruction_json": lt.parse_reconstruction_json,
+            "segment_windows": ln.segment_windows,
+            "live_output_budget": ln.live_output_budget,
+            "_JOB_LOCK": threading.Lock(),
+            "_TRANSCRIPT_JOBS": {},
+            "_CONTINUOUS": {},
+            "_CONTINUOUS_LOCK": threading.Lock(),
+            "_NOTE_USER_LOCKS": {},
+            "_NOTE_LOCKS_GUARD": threading.Lock(),
+            "_TERMINAL_JOB_STATUSES": ("done", "error", "deferred"),
+            "_now": self.now,
+            "_schedule_continuous_if_dirty": self.schedule,
+        }
+        if extra:
+            values.update(extra)
+        return _lift_manager_functions(names, **values)
+
+
+class TranscriptJobTests(unittest.TestCase):
+    """The serialized reconstruction job drives the shipping job bodies."""
+
+    def _run_job(self, namespace, transcription_id="tr-1",
+                 user_id="alice"):
+        async def scenario():
+            namespace["start_transcript_job"](transcription_id, user_id)
+            job = namespace["_TRANSCRIPT_JOBS"][transcription_id]
+            task = job.get("task")
+            await task
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            return job
+
+        return asyncio.run(scenario())
+
+    def test_start_transcript_job_requires_dirty_segments(self):
+        empty = _TranscriptJobHarness([])
+        namespace = empty.namespace()
+        with self.assertRaisesRegex(
+                ValueError, "There is no speech to reconstruct yet."):
+            namespace["start_transcript_job"]("tr-1", "alice")
+        self.assertEqual(namespace["_TRANSCRIPT_JOBS"], {})
+        self.assertEqual(empty.events, [])
+
+        for existing_status in ("queued", "running"):
+            with self.subTest(status=existing_status):
+                harness = _TranscriptJobHarness([raw("s1", 0, "hello")])
+                namespace = harness.namespace()
+                existing = {
+                    "transcriptionId": "tr-1",
+                    "userId": "alice",
+                    "status": existing_status,
+                    "phase": "queued",
+                    "revision": 4,
+                    "error": None,
+                    "startedAt": None,
+                    "finishedAt": None,
+                }
+                namespace["_TRANSCRIPT_JOBS"]["tr-1"] = existing
+                result = namespace["start_transcript_job"](
+                    "tr-1", "alice")
+                self.assertEqual(result,
+                                 namespace["_transcript_job_public"](existing))
+                self.assertIs(namespace["_TRANSCRIPT_JOBS"]["tr-1"], existing)
+                self.assertEqual(harness.commits, [])
+                self.assertEqual(harness.events, [])
+
+    def test_transcript_job_status_and_active_reflect_job_state(self):
+        harness = _TranscriptJobHarness([raw("s1", 0, "hello")])
+        namespace = harness.namespace()
+        self.assertFalse(namespace["transcript_job_active"]("tr-1", "alice"))
+        self.assertEqual(
+            namespace["transcript_job_status"]("tr-1", "alice"),
+            {
+                "transcriptionId": "tr-1",
+                "status": "idle",
+                "phase": None,
+                "revision": 0,
+                "error": None,
+                "startedAt": None,
+                "finishedAt": None,
+            },
+        )
+        job = {
+            "transcriptionId": "tr-1",
+            "userId": "alice",
+            "status": "running",
+            "phase": "reconstructing",
+            "revision": 3,
+            "error": None,
+            "startedAt": "start",
+            "finishedAt": None,
+        }
+        namespace["_TRANSCRIPT_JOBS"]["tr-1"] = job
+        self.assertTrue(namespace["transcript_job_active"]("tr-1", "alice"))
+        self.assertFalse(namespace["transcript_job_active"]("tr-1", "bo"))
+        public = namespace["_transcript_job_public"](job)
+        self.assertEqual(
+            set(public),
+            {"transcriptionId", "status", "phase", "revision", "error",
+             "startedAt", "finishedAt"},
+        )
+        self.assertEqual(
+            namespace["transcript_job_status"]("tr-1", "alice"), public)
+
+        harness.transcription_exists = False
+        self.assertIsNone(namespace["transcript_job_status"]("tr-x", "alice"))
+
+    def test_transcript_job_commits_windows_and_publishes_updates(self):
+        harness = _TranscriptJobHarness([
+            {**raw("s1", 0, "meet Tuesday", end=5, boundary=True), "seq": 1},
+            {**raw("s2", 5, "sorry", end=10), "seq": 2},
+            {**raw("s3", 10, "Wednesday", end=15), "seq": 3},
+        ])
+        namespace = harness.namespace()
+        job = self._run_job(namespace)
+
+        self.assertEqual(len(harness.llm_calls), 2)
+        first_prompt = harness.llm_calls[0]["prompt"]
+        second_prompt = harness.llm_calls[1]["prompt"]
+        self.assertIn("(none)", first_prompt)
+        self.assertIn("id=s1", first_prompt)
+        self.assertNotIn("id=s2", first_prompt)
+        self.assertIn("id=s2", second_prompt)
+        self.assertIn("id=s3", second_prompt)
+        self.assertNotIn("id=s1", second_prompt)
+        self.assertIn("[00:00] Ana: Corrected s1.", second_prompt)
+        self.assertEqual(
+            [call["label"] for call in harness.llm_calls],
+            ["live_transcript tr-1 w1/2", "live_transcript tr-1 w2/2"],
+        )
+        for call in harness.llm_calls:
+            self.assertEqual(
+                call["history"][0],
+                {"role": "system",
+                 "content": lt.RECONSTRUCT_SYSTEM_PROMPT},
+            )
+
+        self.assertEqual(len(harness.commits), 2)
+        self.assertEqual(harness.commits[0]["base_revision"], 0)
+        self.assertEqual(harness.commits[0]["included_segment_ids"], ["s1"])
+        self.assertEqual(harness.commits[0]["through_seq"], 1)
+        self.assertEqual(harness.commits[1]["base_revision"], 1)
+        self.assertEqual(
+            harness.commits[1]["included_segment_ids"], ["s2", "s3"])
+        self.assertEqual(harness.commits[1]["through_seq"], 3)
+
+        self.assertEqual(harness.transcript["revision"], 2)
+        self.assertEqual(
+            [segment["reconstructedRevision"]
+             for segment in harness.segments],
+            [1, 2, 2],
+        )
+        self.assertEqual(
+            [segment["text"] for segment in harness.segments],
+            ["meet Tuesday", "sorry", "Wednesday"],
+            msg="reconstruction must never rewrite raw segment text",
+        )
+        blocks = harness.transcript["blocks"]
+        self.assertEqual(
+            sorted(sid for item in blocks
+                   for sid in item["sourceSegmentIds"]),
+            ["s1", "s2", "s3"],
+        )
+        self.assertEqual(
+            [item["modifiedRevision"] for item in blocks], [1, 2, 2])
+        self.assertEqual(
+            [item["notedRevision"] for item in blocks], [0, 0, 0])
+
+        self.assertEqual(job["status"], "done")
+        self.assertEqual(job["phase"], "done")
+        self.assertEqual(job["revision"], 2)
+        self.assertIsNone(job["error"])
+        self.assertIsNotNone(job["finishedAt"])
+        self.assertFalse(namespace["transcript_job_active"]("tr-1", "alice"))
+
+        job_events = [
+            (user_id, payload) for user_id, event_type, payload
+            in harness.events if event_type == "live_transcript_job"
+        ]
+        self.assertEqual(
+            [payload["status"] for _, payload in job_events],
+            ["queued", "running", "done"],
+        )
+        self.assertEqual(
+            {payload["transcriptionId"] for _, payload in job_events},
+            {"tr-1"},
+        )
+        for user_id, payload in job_events:
+            self.assertEqual(user_id, "alice")
+            self.assertEqual(
+                set(payload),
+                {"transcriptionId", "status", "phase", "revision", "error",
+                 "startedAt", "finishedAt"},
+            )
+        self.assertEqual(job_events[-1][1]["revision"], 2)
+
+        updates = [
+            (user_id, payload) for user_id, event_type, payload
+            in harness.events if event_type == "live_transcript_updated"
+        ]
+        self.assertEqual(len(updates), 2)
+        self.assertEqual(updates[0][0], "alice")
+        self.assertEqual(
+            set(updates[0][1]), {"transcriptionId", "transcript"})
+        self.assertEqual(updates[0][1]["transcriptionId"], "tr-1")
+        first_transcript = updates[0][1]["transcript"]
+        self.assertEqual(
+            set(first_transcript),
+            {"text", "revision", "updatedAt", "throughSeq"},
+        )
+        self.assertEqual(first_transcript["revision"], 1)
+        self.assertEqual(first_transcript["throughSeq"], 1)
+        self.assertEqual(
+            first_transcript["text"], "[00:00] Ana: Corrected s1.")
+        self.assertEqual(
+            updates[1][1]["transcript"]["revision"], 2)
+        self.assertEqual(
+            updates[1][1]["transcript"]["throughSeq"], 3)
+        self.assertIn(
+            "Corrected s2.", updates[1][1]["transcript"]["text"])
+        self.assertIn(
+            "Corrected s3.", updates[1][1]["transcript"]["text"])
+
+    def test_first_reconstruction_preserves_existing_consumed_note(self):
+        consumed = _TranscriptJobHarness([
+            raw("s1", 0, "old one", consumedBy="note-1"),
+            raw("s2", 5, "old two", consumedBy="note-1"),
+        ])
+        namespace = consumed.namespace()
+        self._run_job(namespace)
+        self.assertEqual(len(consumed.llm_calls), 1)
+        for item in consumed.transcript["blocks"]:
+            self.assertEqual(item["modifiedRevision"], 1)
+            self.assertEqual(
+                item["notedRevision"], item["modifiedRevision"],
+                msg="already-consumed speech must not be re-summarised",
+            )
+
+        mixed = _TranscriptJobHarness([
+            {**raw("s1", 0, "old", end=5, consumedBy="note-1"), "seq": 1},
+            {**raw("s2", 5, "new", end=10, consumedBy=None), "seq": 2},
+        ])
+        namespace = mixed.namespace()
+        self._run_job(namespace)
+        self.assertEqual(
+            len(mixed.llm_calls), 2,
+            msg="windows must not merge different consumed states",
+        )
+        self.assertIn("id=s1", mixed.llm_calls[0]["prompt"])
+        self.assertNotIn("id=s2", mixed.llm_calls[0]["prompt"])
+        self.assertIn("id=s2", mixed.llm_calls[1]["prompt"])
+        self.assertNotIn("id=s1", mixed.llm_calls[1]["prompt"])
+        blocks = mixed.transcript["blocks"]
+        first = next(item for item in blocks
+                     if "s1" in item["sourceSegmentIds"])
+        second = next(item for item in blocks
+                      if "s2" in item["sourceSegmentIds"])
+        self.assertEqual(first["modifiedRevision"], 1)
+        self.assertEqual(first["notedRevision"], 1)
+        self.assertEqual(second["modifiedRevision"], 2)
+        self.assertEqual(second["notedRevision"], 0)
+
+        with self.assertRaises(ln.LiveNoteError) as caught:
+            lt.parse_reconstruction_json(
+                json.dumps({"blocks": [{
+                    "speaker": "Ana",
+                    "text": "Merged.",
+                    "sourceSegmentIds": ["s1", "s2"],
+                }]}),
+                mixed.segments,
+            )
+        self.assertIn("consumed", str(caught.exception).lower())
+
+    def test_spoken_correction_reopens_settled_block(self):
+        old_blocks = [
+            {**block("b1", 1, 0, "Unchanged settled.",
+                     source_ids=["s1"]),
+             "modifiedRevision": 2, "notedRevision": 2},
+            {**block("b2", 2, 10, "Meeting Tuesday.",
+                     source_ids=["s2"]),
+             "modifiedRevision": 2, "notedRevision": 2},
+        ]
+        transcript = transcript_snapshot(
+            old_blocks, revision=2, throughSeq=2,
+            text=lt.render_reconstructed_text(old_blocks),
+            updatedAt="2026-12-18T10:00:00+00:00",
+        )
+        harness = _TranscriptJobHarness(
+            [
+                {**raw("s1", 0, "old raw", end=5,
+                       consumedBy="note-1"),
+                 "seq": 1, "reconstructedRevision": 2},
+                {**raw("s2", 10, "meet Tuesday... sorry Wednesday",
+                       end=15, consumedBy="note-1"),
+                 "seq": 2, "reconstructedRevision": 0},
+            ],
+            transcript=transcript,
+            llm_reply=lambda call, _h: json.dumps({"blocks": [{
+                "speaker": "Ana",
+                "text": "Let's meet Wednesday.",
+                "sourceSegmentIds": ["s2"],
+            }]}),
+        )
+        namespace = harness.namespace()
+        self._run_job(namespace)
+
+        self.assertEqual(len(harness.commits), 1)
+        self.assertEqual(harness.commits[0]["base_revision"], 2)
+        self.assertEqual(
+            harness.commits[0]["included_segment_ids"], ["s2"])
+        self.assertEqual(harness.transcript["revision"], 3)
+        blocks = harness.transcript["blocks"]
+        kept = next(item for item in blocks
+                    if "s1" in item["sourceSegmentIds"])
+        self.assertEqual(kept, old_blocks[0])
+        revised = next(item for item in blocks
+                       if "s2" in item["sourceSegmentIds"])
+        self.assertEqual(revised["order"], 2)
+        self.assertEqual(revised["text"], "Let's meet Wednesday.")
+        self.assertEqual(revised["modifiedRevision"], 3)
+        self.assertLess(revised["notedRevision"], revised["modifiedRevision"])
+        self.assertEqual(
+            revised["sourceSegmentIds"], ["s2"])
+        self.assertEqual(
+            [segment["text"] for segment in harness.segments],
+            ["old raw", "meet Tuesday... sorry Wednesday"],
+        )
+
+    def test_transcript_job_failure_leaves_previous_transcript_intact(self):
+        old_blocks = [
+            {**block("b1", 0, 0, "Existing.", source_ids=["s1"]),
+             "modifiedRevision": 2, "notedRevision": 2},
+        ]
+        transcript = transcript_snapshot(
+            old_blocks, revision=2, throughSeq=1,
+            text=lt.render_reconstructed_text(old_blocks),
+            updatedAt="2026-12-18T10:00:00+00:00",
+        )
+        cases = {
+            "parse": lambda call, _h: "not json",
+            "llm": lambda call, _h: RuntimeError("model offline"),
+        }
+        for label, reply in cases.items():
+            with self.subTest(failure=label):
+                harness = _TranscriptJobHarness(
+                    [{**raw("s2", 5, "new speech", end=10),
+                      "seq": 2, "reconstructedRevision": 0}],
+                    transcript=transcript,
+                    llm_reply=reply,
+                )
+                namespace = harness.namespace()
+                job = self._run_job(namespace)
+
+                self.assertEqual(harness.commits, [])
+                self.assertEqual(harness.transcript, transcript)
+                self.assertEqual(
+                    harness.segments[0]["reconstructedRevision"], 0)
+                self.assertEqual(
+                    harness.segments[0]["text"], "new speech")
+                self.assertTrue(
+                    any("transcript job failed" in message
+                        and "tr-1" in message
+                        for message in harness.errors),
+                    msg=f"expected an ERROR log, got {harness.logs}",
+                )
+                self.assertEqual(job["status"], "error")
+                self.assertEqual(job["phase"], "error")
+                self.assertTrue(job["error"])
+                self.assertEqual(
+                    [payload["status"]
+                     for _uid, event_type, payload in harness.events
+                     if event_type == "live_transcript_job"],
+                    ["queued", "running", "error"],
+                )
+                self.assertEqual(
+                    [event_type for _uid, event_type, _payload
+                     in harness.events
+                     if event_type == "live_transcript_updated"],
+                    [],
+                )
+
+    def test_dirty_segments_retry_after_restart_or_failed_job(self):
+        state = {"fail": True}
+
+        def reply(call, _harness):
+            if state["fail"]:
+                return "not json"
+            return reconstruct_reply(call["prompt"])
+
+        harness = _TranscriptJobHarness(
+            [raw("s1", 0, "hello", end=5)],
+            llm_reply=reply,
+        )
+        namespace = harness.namespace()
+        first_job = self._run_job(namespace)
+        self.assertEqual(first_job["status"], "error")
+        namespace["clear_transcript_job_state"]("tr-1")
+        self.assertNotIn("tr-1", namespace["_TRANSCRIPT_JOBS"])
+        self.assertEqual(
+            [segment["id"]
+             for segment in harness.list_reconstructable("tr-1", "alice")],
+            ["s1"],
+        )
+
+        state["fail"] = False
+        restarted = harness.namespace()
+        second_job = self._run_job(restarted)
+        self.assertEqual(second_job["status"], "done")
+        self.assertEqual(harness.segments[0]["reconstructedRevision"], 1)
+        self.assertEqual(
+            harness.list_reconstructable("tr-1", "alice"), [])
+        list_blocks = _lift_manager_function(
+            "db_list_transcript_blocks",
+            db_get_transcript=harness.get_transcript,
+        )
+        unconsumed = list_blocks("tr-1", "alice", only_unnoted=True)
+        self.assertEqual(len(unconsumed), 1)
+        self.assertEqual(unconsumed[0]["sourceSegmentIds"], ["s1"])
+        self.assertEqual(unconsumed[0]["notedRevision"], 0)
+
+    def test_default_mode_recording_cancels_transcript_job_to_deferred(self):
+        harness = _TranscriptJobHarness(
+            [
+                {**raw("s1", 0, "first", end=5, boundary=True), "seq": 1},
+                {**raw("s2", 5, "second", end=10), "seq": 2},
+            ],
+            background=False,
+        )
+
+        async def reply(call, state):
+            if len(state.llm_calls) == 1:
+                return reconstruct_reply(call["prompt"])
+            state.gate.begin_recording("alice")
+            await asyncio.sleep(0.05)
+            raise AssertionError(
+                "a cancelled reconstruction call must not continue")
+
+        harness.llm_reply = reply
+        namespace = harness.namespace()
+
+        async def scenario():
+            namespace["start_transcript_job"]("tr-1", "alice")
+            job = namespace["_TRANSCRIPT_JOBS"]["tr-1"]
+            task = job["task"]
+            await task
+            harness.gate.end_recording("alice")
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            return job
+
+        job = asyncio.run(scenario())
+        self.assertEqual(len(harness.llm_calls), 2)
+        self.assertEqual(len(harness.commits), 1)
+        self.assertEqual(harness.transcript["revision"], 1)
+        self.assertEqual(
+            [item["sourceSegmentIds"]
+             for item in harness.transcript["blocks"]],
+            [["s1"]],
+        )
+        self.assertEqual(
+            [segment["reconstructedRevision"]
+             for segment in harness.segments],
+            [1, 0],
+        )
+        self.assertEqual(
+            [segment["id"]
+             for segment in harness.list_reconstructable("tr-1", "alice")],
+            ["s2"],
+            msg="the cancelled window must remain dirty for the next pause",
+        )
+        self.assertEqual(job["status"], "deferred")
+        self.assertEqual(job["phase"], "deferred")
+        self.assertEqual(
+            [payload["status"]
+             for _uid, event_type, payload in harness.events
+             if event_type == "live_transcript_job"],
+            ["queued", "running", "deferred"],
+        )
+        self.assertEqual(
+            [payload["transcript"]["revision"]
+             for _uid, event_type, payload in harness.events
+             if event_type == "live_transcript_updated"],
+            [1],
+        )
+        self.assertEqual(
+            [segment["text"] for segment in harness.segments],
+            ["first", "second"],
+        )
+
+    def test_clear_transcript_job_state_cancels_job_and_timer(self):
+        harness = _TranscriptJobHarness(
+            [raw("s1", 0, "hello", end=5)], background=True)
+        namespace = harness.namespace()
+
+        async def scenario():
+            task = asyncio.create_task(asyncio.sleep(60))
+            timer = asyncio.create_task(asyncio.sleep(60))
+            namespace["_TRANSCRIPT_JOBS"]["tr-1"] = {
+                "transcriptionId": "tr-1",
+                "userId": "alice",
+                "status": "running",
+                "phase": "reconstructing",
+                "revision": 0,
+                "error": None,
+                "startedAt": None,
+                "finishedAt": None,
+                "task": task,
+            }
+            namespace["_CONTINUOUS"]["tr-1"] = {
+                "userId": "alice",
+                "dirty": True,
+                "timer": timer,
+            }
+            namespace["clear_transcript_job_state"]("tr-1")
+            self.assertNotIn("tr-1", namespace["_TRANSCRIPT_JOBS"])
+            self.assertNotIn("tr-1", namespace["_CONTINUOUS"])
+            for pending in (task, timer):
+                try:
+                    await pending
+                except asyncio.CancelledError:
+                    pass
+            self.assertTrue(task.cancelled())
+            self.assertTrue(timer.cancelled())
+            namespace["clear_transcript_job_state"]("tr-missing")
+
+        asyncio.run(scenario())
 
 
 if __name__ == "__main__":
