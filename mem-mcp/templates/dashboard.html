@@ -1924,6 +1924,13 @@
   // the rest of the view state for the same reason as serviceTab: a reload
   // should land back on the pane the user was reading, not reset to the rail.
   const LIVE_TABS = ['transcription', 'notes'];
+  // The server's stop cleanup is bounded (tail drain up to 20 s, reader wait
+  // 6 s, writer/queue join 5 s). Keep both browser fallbacks longer than that:
+  // the socket close lets the tail arrive live, and the stop-path gate waiter
+  // still hears `live_gate_released` before refreshing to Paused.
+  const LIVE_STOP_CLOSE_GRACE_MS = 40000;
+  const LIVE_STOP_GATE_WAIT_MS = 40000;
+  const LIVE_STOP_REFRESH_DELAY_MS = 1800;
   let liveTab = 'transcription';
   let activeLiveTranscriptionId = null;
   let liveSessions = [];
@@ -1959,6 +1966,8 @@
   // while no waiter existed: without remembering it, a stop would wait for a
   // push that had already been delivered.
   let liveGateReleased = null;
+  let liveStopRefreshTimer = null;
+  let liveStopRefreshToken = 0;
   let liveEditingSegmentId = null;
   let liveOffset = 0;
   let selectedFactId = null;
@@ -2320,10 +2329,11 @@
       this.ws = null;
       if (ws && ws.readyState === WebSocket.OPEN) {
         try { ws.send(JSON.stringify({type: 'stop'})); } catch (e) { /* closing */ }
-        // The server drains its segment writer before it closes. Give it a
-        // moment, then close the socket ourselves so a stuck connection cannot
-        // leave the recorder stuck.
-        setTimeout(() => { try { ws.close(); } catch (e) { /* closed */ } }, 2500);
+        // The server drains the ASR tail and its segment writer before closing
+        // (bounded cleanup up to ~31 s). Give it that full window so the last
+        // transcript arrives live, then close the socket ourselves so a stuck
+        // connection cannot leave the recorder stuck.
+        setTimeout(() => { try { ws.close(); } catch (e) { /* closed */ } }, LIVE_STOP_CLOSE_GRACE_MS);
       }
       this._teardownAudio();
       if (!silent && wasActive) this._emit('stopped', {});
@@ -4397,14 +4407,15 @@
   // A push settles it: `live_gate_released` arrives the moment the gate opens,
   // and `live_gate_state` on SSE connect covers a reconnect. There is no
   // `/status` poll.
-  async function settleLiveGate(id, attempts) {
+  async function settleLiveGate(id, timeoutMs) {
     // The push settles this, and it usually arrived before this was called.
     // `liveGateReleased` is the event we kept for exactly that ordering.
     if (liveGateReleased && liveGateReleased.id === id) {
       liveGateReleased = null;
       return true;
     }
-    return await waitForLiveGate(1500);
+    const waitMs = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 1500;
+    return await waitForLiveGate(waitMs);
   }
 
   function waitForLiveGate(timeoutMs) {
@@ -4421,9 +4432,9 @@
     });
   }
 
-  function awaitLiveGate(id) {
+  function awaitLiveGate(id, timeoutMs) {
     if (!liveGatePending) return Promise.resolve(true);
-    return settleLiveGate(id).then(free => {
+    return settleLiveGate(id, timeoutMs).then(free => {
       liveGatePending = false;
       renderLiveControls(liveDetail && liveDetail.transcription);
       return free;
@@ -4531,6 +4542,7 @@
     }
     // A recording closes the gate: any remembered release is from before it.
     liveGateReleased = null;
+    cancelLiveStopRefresh();
     if (!asrTokenSet) {
       await loadAsrToken({force: true});
       if (!asrTokenSet) {
@@ -4620,6 +4632,14 @@
     }
   }
 
+  function cancelLiveStopRefresh() {
+    liveStopRefreshToken += 1;
+    if (liveStopRefreshTimer !== null) {
+      clearTimeout(liveStopRefreshTimer);
+      liveStopRefreshTimer = null;
+    }
+  }
+
   async function onLiveCaptureStopped(id) {
     const wasRecording = liveRecording;
     liveRecording = false;
@@ -4630,18 +4650,31 @@
     if (wasRecording) liveGatePending = true;
     renderLiveControls(liveDetail && liveDetail.transcription);
     if (!wasRecording) return;
-    // The server drains its segment writer on pause/stop; give it a beat
-    // before reading so the final clause is not missing from the transcript.
-    setTimeout(async () => {
-      if (activeLiveTranscriptionId !== id) {
-        liveGatePending = false;
-        renderLiveControls(liveDetail && liveDetail.transcription);
-        return;
-      }
+    cancelLiveStopRefresh();
+    const stopToken = liveStopRefreshToken;
+    const abandonIfStale = () => {
+      if (stopToken !== liveStopRefreshToken) return true;
+      if (activeLiveTranscriptionId === id) return false;
+      liveGatePending = false;
+      renderLiveControls(liveDetail && liveDetail.transcription);
+      return true;
+    };
+    // The server drains its segment writer and ASR tail on stop; give it a
+    // beat before the first read, then wait (SSE-driven) for the gate release
+    // and read again so the final segments and `paused` label land together.
+    liveStopRefreshTimer = setTimeout(async () => {
+      liveStopRefreshTimer = null;
+      if (abandonIfStale()) return;
       await openLiveTranscription(id, {force: true, silent: true});
+      if (abandonIfStale()) return;
       await loadLive({force: true});
-      await awaitLiveGate(id);
-    }, 1800);
+      if (abandonIfStale()) return;
+      await awaitLiveGate(id, LIVE_STOP_GATE_WAIT_MS);
+      if (abandonIfStale()) return;
+      await openLiveTranscription(id, {force: true, silent: true});
+      if (abandonIfStale()) return;
+      await loadLive({force: true});
+    }, LIVE_STOP_REFRESH_DELAY_MS);
   }
 
   async function pauseLiveRecording() {

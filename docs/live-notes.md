@@ -246,6 +246,20 @@ that discards it). A failed flush or drain timeout is logged and cleanup still
 proceeds; the drain is bounded by `_LIVE_TAIL_DRAIN_SECONDS` and `queue.join()`
 by 5 s.
 
+Forwarding to the browser is best-effort and stays before parsing/queueing so
+live latency is unchanged, but a failed `send_text`/`send_bytes` (for example the
+browser closed its socket) must not abort the reader: it disables only further
+forwards, and later upstream messages are still parsed — so the decoded tail is
+queued/stored and `stats` still sets `drained`. `asyncio.CancelledError` still
+re-raises. `LiveCapture.stop()` likewise keeps its safety `ws.close()` fallback
+at `LIVE_STOP_CLOSE_GRACE_MS` (40 s), longer than the server's bounded stop
+cleanup (20 s tail drain + 6 s reader wait + 5 s writer/queue join), so a normal
+stop lets the server deliver the tail and close first while a stuck socket is
+still bounded. `StopCleanupTests` drives a browser send failure with a tail
+transcript + stats after flush (tail stored before `paused`, cleanup finished, no
+tail-loss/drain-timeout warning), and `LiveCaptureAudioOrderTests` pins the close
+grace.
+
 Cleanup also cannot be skipped by task cancellation. In Python 3.11+
 `asyncio.CancelledError` is a `BaseException`, not an `Exception`, so awaiting
 a cancelled `writer_task`/`audio_task` (or a cancelled upstream reader) with
@@ -511,7 +525,8 @@ in place; a `live_note_updated` must never re-introduce `/status` polling, and
 `scheduleLivePoll` just clears the old
 timer and never calls `/status`; `settleLiveGate` resolves from
 `liveGateReleased`, the waiter woken by a push, or times out cleanly when the
-stream is down (a later 409 re-arms it). On SSE `onopen`, if the active panel
+stream is down (a later 409 re-arms it; the default wait is 1.5 s, while the
+stop path passes a 40 s tail-sized timeout). On SSE `onopen`, if the active panel
 still has a job marked running, the client refreshes the transcription detail
 once (the normal detail read, not `/status`) so a terminal event missed during
 disconnect is recovered. `onerror` only leaves EventSource to reconnect; it
@@ -523,6 +538,19 @@ the socket closes, while the browser's own `stopped` handler only asks 1.8 s
 later (`onLiveCaptureStopped` waits for the server's segment writer).
 `liveGateReleased` keeps `{id, at}`, so a waiter that arrives afterwards settles
 at once, and it is cleared when a pause, stop or start is asked for.
+
+**The stop refresh must wait for the release and read again after it.** The
+1.8 s first read can still catch the row as `recording` while the tail drains;
+the stop path therefore awaits `live_gate_released` with
+`LIVE_STOP_GATE_WAIT_MS` (40 s; `settleLiveGate` keeps its 1.5 s default for
+other callers), then re-fetches both the detail and the sidebar list so the pane
+and row show `Paused` with the final segments instead of lingering on the stale
+Recording snapshot. It stays SSE-driven (zero `/status` calls), and a
+`liveStopRefreshToken` plus the active transcription id invalidate stale timers
+and partial awaits when a recording is switched, stopped again or restarted.
+`LivePanelPushTests` drives a release arriving at 3.5 s with fake timers and
+asserts the post-release detail/list reads, `Paused · 9 segments`, and the final
+tail segment; reverting the waiter or the post-release refresh fails it.
 
 `onLiveJobEvent` and `onLiveGateReleased` guard their `renderLiveControls` call
 on an open transcription: an event can arrive before a pane is showing one, and
@@ -565,7 +593,12 @@ remembered release must settle `settleLiveGate` in under a second, and with
 second one counts only URLs containing `/status`, because the harness's own
 app init fetches `memories` through the same `api.get` and a plain counter
 reported a poll that never happened. Both mutations bit: removing `_announce`
-from `_set_job`, and removing the `sseOpen()` guard.
+from `_set_job`, and removing the `sseOpen()` guard. A third stop-late
+case drives `onLiveCaptureStopped` with fake timers: the gate release lands
+after the old 1.5s wait would have expired, and the test asserts the wait is
+aligned to the stop budget and that detail and sidebar are re-fetched after
+the release so the label renders `Paused · N segments` with the final tail
+segment instead of the stale `Recording` state (still zero `/status` calls).
 
 **A live turn is not a sentence, so the transcript block is joined before the
 model reads it.** asr-mcp ends a turn on 320 ms of sub-threshold audio, not on
@@ -944,7 +977,9 @@ Two consequences worth keeping:
   pair of `await`s in `close_upstream`, and that swap is the whole bug.
 - `test_live_notes.StopCleanupTests` executes the shipping `live_stream` route
   against a fake socket/upstream to pin Stop teardown under writer/watchdog
-  cancellation, tail flush failure, drain timeout and a cancelled reader.
+  cancellation, tail flush failure, drain timeout and a cancelled reader, plus a
+  browser socket that disconnects mid-stop (the tail is still queued/stored and
+  the `stats` ack still drains).
 - New classes in `test_live_notes.py` pin the continuous contract:
   `LiveContinuationTests` (canonical assistant turn, history char count,
   budget incl. history, system-prompt authority sentence, exported debounce

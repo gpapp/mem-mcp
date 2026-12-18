@@ -4083,16 +4083,40 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
                     queue.task_done()
 
         async def asr_reader(connection, offset: float, quiet: dict, drained):
+            browser_closed = False
             try:
                 async for raw in connection:
                     if isinstance(raw, bytes):
                         # ASR speaks JSON to us; binary is unexpected but harmless
                         # to pass through for a client that understands it.
-                        await websocket.send_bytes(raw)
+                        if not browser_closed:
+                            try:
+                                await websocket.send_bytes(raw)
+                            except asyncio.CancelledError:
+                                raise
+                            except Exception as exc:  # noqa: BLE001 - best-effort forward
+                                browser_closed = True
+                                mem.logger.warning(
+                                    f"live notes: browser forward failed for "
+                                    f"{transcription_id}: {type(exc).__name__}: {exc}"
+                                )
                         continue
                     # Forward first: the user watching the transcript must not wait
-                    # for a Neo4j write. Persisting is the queue's job.
-                    await websocket.send_text(raw)
+                    # for a Neo4j write. Persisting is the queue's job. A closed
+                    # browser socket only stops forwarding; the reader still has
+                    # to parse and queue the ASR tail and its `stats` ack so stop
+                    # can persist the last utterance and finish cleanup.
+                    if not browser_closed:
+                        try:
+                            await websocket.send_text(raw)
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception as exc:  # noqa: BLE001 - best-effort forward
+                            browser_closed = True
+                            mem.logger.warning(
+                                f"live notes: browser forward failed for "
+                                f"{transcription_id}: {type(exc).__name__}: {exc}"
+                            )
                     try:
                         payload = json.loads(raw)
                     except (ValueError, TypeError):

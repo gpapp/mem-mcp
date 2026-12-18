@@ -2323,6 +2323,43 @@ class LiveCaptureAudioOrderTests(unittest.TestCase):
                              "send anything -- an open, silent connection is the "
                              "symptom this check exists to prevent")
 
+    def test_stop_does_not_close_the_socket_before_the_server_tail_cleanup(self):
+        # The server may flush asr-mcp for tens of seconds (tail drain + reader +
+        # writer join). Closing the browser socket at 2.5 s cut off the decoded
+        # tail. The safety close must outlast that bounded cleanup while still
+        # remaining a fallback for a stuck connection.
+        expr = ("(async () => {\n"
+                "  const realSetTimeout = window.setTimeout;\n"
+                "  let scheduled = null;\n"
+                "  let closed = false;\n"
+                "  window.setTimeout = (fn, ms) => { scheduled = { fn: fn, ms: ms }; return 1; };\n"
+                "  window.WebSocket = { OPEN: 1 };\n"
+                "  LiveCapture.active = true;\n"
+                "  LiveCapture.ws = { readyState: 1, send() {}, close() { closed = true; } };\n"
+                "  LiveCapture._teardownAudio = () => {};\n"
+                "  try { await LiveCapture.stop(true); }\n"
+                "  finally { window.setTimeout = realSetTimeout; }\n"
+                "  const ms = scheduled ? scheduled.ms : null;\n"
+                "  const callback = scheduled && typeof scheduled.fn === 'function';\n"
+                "  if (scheduled) scheduled.fn();\n"
+                "  return { ms: ms, callback: callback, closed: closed };\n"
+                "})()")
+        result = self._run([("stopped", expr)])["stopped"]
+        self.assertNotIsInstance(result, str, msg=result)
+        self.assertTrue(result["callback"],
+                        msg="a stuck socket still needs a bounded close fallback")
+        self.assertTrue(result["closed"],
+                        msg="the fallback callback must close the socket")
+        ms = result["ms"]
+        self.assertIsNotNone(ms, msg="stop did not schedule a safety close")
+        self.assertGreaterEqual(
+            ms, 35000,
+            msg=f"the browser closed after only {ms}ms, before the server's "
+                "bounded tail cleanup (20s drain + 6s reader + 5s writer join)",
+        )
+        self.assertLessEqual(ms, 60000,
+                             msg="the stuck-socket fallback must stay bounded")
+
 
 class PauseTailTests(unittest.TestCase):
     """A pause must end the stream, not merely hang up on it.
@@ -2422,7 +2459,9 @@ class StopCleanupTests(unittest.TestCase):
     """
 
     def _run_stop(self, *, fail_send=False, send_stats=True,
-                  cancel_reader=False, drain_timeout=0.5):
+                  cancel_reader=False, drain_timeout=0.5,
+                  browser_send_fails=False, tail_text=None,
+                  tail_binary=False):
         import asyncio
         import json
         import types
@@ -2435,6 +2474,9 @@ class StopCleanupTests(unittest.TestCase):
         published = []
         ws = None
         upstream = None
+
+        class FakeDisconnect(Exception):
+            pass
 
         class FakeLogger:
             def info(self, msg):
@@ -2465,10 +2507,14 @@ class StopCleanupTests(unittest.TestCase):
 
             async def send_text(self, raw):
                 events.append(("ws_send_text", raw))
+                if browser_send_fails:
+                    raise FakeDisconnect("browser socket closed")
                 self.sent_text.append(raw)
 
             async def send_bytes(self, raw):
                 events.append(("ws_send_bytes", raw))
+                if browser_send_fails:
+                    raise FakeDisconnect("browser socket closed")
 
             async def receive(self):
                 events.append(("ws_receive",))
@@ -2491,8 +2537,19 @@ class StopCleanupTests(unittest.TestCase):
                 events.append(("upstream_send", frame == ln.LIVE_FLUSH_FRAME))
                 if fail_send:
                     raise RuntimeError("upstream gone")
-                if frame == ln.LIVE_FLUSH_FRAME and send_stats:
-                    await self.incoming.put(json.dumps({"type": "stats"}))
+                if frame == ln.LIVE_FLUSH_FRAME:
+                    if tail_binary:
+                        await self.incoming.put(b"\x00\x01")
+                    if tail_text:
+                        await self.incoming.put(json.dumps({
+                            "type": "transcript",
+                            "text": tail_text,
+                            "speaker": "Ana",
+                            "start": 1.0,
+                            "end": 2.0,
+                        }))
+                    if send_stats:
+                        await self.incoming.put(json.dumps({"type": "stats"}))
 
             async def close(self):
                 self.closed = True
@@ -2591,7 +2648,7 @@ class StopCleanupTests(unittest.TestCase):
             "vault_sessions": types.SimpleNamespace(
                 get_asr_token=lambda user_id: "test-token"),
             "WebSocket": object,
-            "WebSocketDisconnect": type("WebSocketDisconnect", (Exception,), {}),
+            "WebSocketDisconnect": FakeDisconnect,
             "_websocket_user": lambda websocket: "alice",
             "_websocket_request_origin": lambda websocket: "",
             "_ws_fail": no_op,
@@ -2691,6 +2748,44 @@ class StopCleanupTests(unittest.TestCase):
         self.assertTrue(result.sent_frames,
                         msg="stop must attempt the tail flush even if it fails")
         self._assert_cleanup_finished(result)
+
+    def test_a_closed_browser_does_not_drop_the_tail_or_stop_the_stats_ack(self):
+        # A real stop can outlive the browser's socket: the server spends a few
+        # seconds flushing asr-mcp's tail, and the browser's safety close fires
+        # first. Forwarding is best-effort, so a failed browser send must not
+        # abort the reader before it parses and queues the tail that follows.
+        tail = "the missing tail words"
+        result = self._run_stop(
+            browser_send_fails=True, tail_text=tail, tail_binary=True,
+            drain_timeout=1.0, send_stats=True,
+        )
+        self._assert_cleanup_finished(result)
+        self.assertTrue(
+            any(event[0] == "ws_send_bytes" for event in result.events),
+            msg="the binary frame must still be offered to the browser first",
+        )
+        stored = [event[1] for event in result.events
+                  if event[0] == "db_append_segment"]
+        self.assertTrue(
+            any(args[2] == tail for args in stored),
+            msg=f"the decoded tail was lost after the browser send failed: "
+                f"stored={stored}; logs={result.logs}",
+        )
+        tail_at = next(i for i, event in enumerate(result.events)
+                       if event[0] == "db_append_segment" and event[1][2] == tail)
+        paused_at = result.events.index(("db_status", "paused"))
+        self.assertLess(tail_at, paused_at,
+                        msg="the tail must be stored before stop marks the row paused")
+        self.assertFalse(
+            any(level == "warning" and "ASR stream ended" in msg
+                for level, msg in result.logs),
+            msg="a disconnected browser is not an ASR stream failure",
+        )
+        self.assertFalse(
+            any(level == "warning" and "tail of tr-1 did not arrive" in msg
+                for level, msg in result.logs),
+            msg="the stats ack was not processed after the browser send failed",
+        )
 
     def test_stop_cleanup_survives_a_tail_drain_timeout(self):
         result = self._run_stop(send_stats=False, drain_timeout=0.05)
@@ -2820,7 +2915,7 @@ class LiveGateRaceTests(unittest.TestCase):
                          msg="gate state arrives as an SSE message")
         stopped = self._js("templates/dashboard.html", "onLiveCaptureStopped")
         self.assertIn("liveGatePending = true", stopped)
-        self.assertIn("awaitLiveGate(id)", stopped)
+        self.assertIn("awaitLiveGate(id, LIVE_STOP_GATE_WAIT_MS)", stopped)
 
     def test_start_is_disabled_while_the_row_still_says_recording(self):
         # A `recording` row the gate does not back kept the sidebar label on
@@ -3854,6 +3949,148 @@ class LivePanelPushTests(unittest.TestCase):
         self.assertTrue(free, msg=out.get("fatal", "the remembered release was ignored"))
         self.assertLess(elapsed, 1000,
                         msg="waiting means it fell through to the timeout")
+
+    def test_stop_refreshes_the_paused_label_when_the_gate_releases_late(self):
+        # The stop handler's first refresh can run while the server still says
+        # `recording`; the gate release can then arrive after the short default
+        # waiter would have timed out. The stop path must wait for that release
+        # with a tail-sized timeout and re-fetch detail + sidebar once it lands,
+        # rather than leaving `Recording` on screen while the API says `paused`.
+        out = self._run([("stop", r"""
+(async () => {
+  const realSetTimeout = window.setTimeout;
+  const realClearTimeout = window.clearTimeout;
+  const timers = [];
+  let now = 0;
+  window.setTimeout = (fn, ms) => {
+    const id = timers.length + 1;
+    timers.push({ id: id, fn: fn, ms: Number(ms || 0), due: now + Number(ms || 0), cancelled: false });
+    return id;
+  };
+  window.clearTimeout = (id) => {
+    const timer = timers.find(t => t.id === id);
+    if (timer) timer.cancelled = true;
+  };
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  const originalGet = api.get;
+  try {
+    let released = false;
+    let detailCalls = 0;
+    let listCalls = 0;
+    let statusCalls = 0;
+    const recordingDetail = {
+      transcription: {
+        id: 't1', name: 'Kickoff', status: 'recording', segmentCount: 7,
+        clientId: null, contextId: null, language: 'auto',
+      },
+      segments: [{ id: 's1', text: 'first words', speaker: 'Ana', startSec: 0, endSec: 1 }],
+      note: null, job: null,
+    };
+    const pausedDetail = {
+      transcription: {
+        id: 't1', name: 'Kickoff', status: 'paused', segmentCount: 9,
+        clientId: null, contextId: null, language: 'auto',
+      },
+      segments: [
+        { id: 's1', text: 'first words', speaker: 'Ana', startSec: 0, endSec: 1 },
+        { id: 's9', text: 'final tail words', speaker: 'Ana', startSec: 170, endSec: 182 },
+      ],
+      note: null, job: null,
+    };
+    api.get = async (url) => {
+      const u = String(url);
+      if (u.indexOf('/status') !== -1) { statusCalls += 1; return { recording: false }; }
+      if (u === 'live/transcriptions') {
+        listCalls += 1;
+        return { transcriptions: [(released ? pausedDetail : recordingDetail).transcription] };
+      }
+      if (u === 'live/transcriptions/t1') {
+        detailCalls += 1;
+        return JSON.parse(JSON.stringify(released ? pausedDetail : recordingDetail));
+      }
+      return {};
+    };
+    activeLiveTranscriptionId = 't1';
+    liveRecording = true;
+    livePaused = false;
+    liveGatePending = false;
+    liveGateReleased = null;
+    liveLoaded = true;
+    liveJob = null;
+    liveSessions = [recordingDetail.transcription];
+    liveDetail = JSON.parse(JSON.stringify(recordingDetail));
+    asrTokenSet = true;
+    await onLiveCaptureStopped('t1');
+    if (liveGatePending !== true) return { fatal: 'stop did not mark the gate pending' };
+    const first = timers.find(t => !t.cancelled && t.ms === 1800);
+    if (!first) return { fatal: 'stop did not schedule its initial detail refresh' };
+    now = first.due;
+    first.cancelled = true;
+    const pending = first.fn();
+    await flush();
+    const wait = timers.find(t => !t.cancelled && t !== first);
+    const waitMs = wait ? wait.ms : null;
+    // Deliver the release at 3.5 s. A short 1.5 s waiter would already have
+    // timed out here; the stop-specific waiter must still be listening.
+    now = 3500;
+    for (const timer of timers) {
+      if (!timer.cancelled && timer !== first && timer.due <= now) {
+        timer.cancelled = true;
+        timer.fn();
+      }
+    }
+    await flush();
+    const beforeRelease = { detail: detailCalls, list: listCalls };
+    released = true;
+    onLiveGateReleased({ transcriptionId: 't1' });
+    await flush();
+    await pending;
+    await flush();
+    return {
+      waitMs: waitMs,
+      statusCalls: statusCalls,
+      detailCalls: detailCalls,
+      listCalls: listCalls,
+      beforeRelease: beforeRelease,
+      pending: liveGatePending,
+      status: liveDetail && liveDetail.transcription ? liveDetail.transcription.status : null,
+      state: document.getElementById('live-state').textContent,
+      sessions: document.getElementById('live-session-list').innerHTML,
+      segments: document.getElementById('live-segments').innerHTML,
+    };
+  } finally {
+    api.get = originalGet;
+    window.setTimeout = realSetTimeout;
+    window.clearTimeout = realClearTimeout;
+  }
+})()
+""")])["stop"]
+        self.assertNotIsInstance(out, str, msg=out)
+        self.assertNotIn("fatal", out, msg=out.get("fatal"))
+        self.assertEqual(out["statusCalls"], 0,
+                         msg="gate state arrives by SSE; never poll /status")
+        self.assertIsNotNone(out["waitMs"], msg="the stop path did not wait for the gate")
+        self.assertGreaterEqual(
+            out["waitMs"], 30000,
+            msg=f"the stop waiter gave up after {out['waitMs']}ms -- shorter "
+                "than the server's tail cleanup",
+        )
+        self.assertEqual(out["status"], "paused")
+        self.assertEqual(out["state"], "Paused · 9 segments",
+                         msg="the post-release refresh did not replace the stale Recording label")
+        self.assertIn("Paused · 9 segments", out["sessions"],
+                      msg="the sidebar row stayed stale after the gate release")
+        self.assertIn("final tail words", out["segments"],
+                      msg="the final segments were not fetched after the gate release")
+        self.assertFalse(out["pending"])
+        self.assertGreater(
+            out["detailCalls"], out["beforeRelease"]["detail"],
+            msg="the stop path did not re-fetch detail after release",
+        )
+        self.assertGreater(
+            out["listCalls"], out["beforeRelease"]["list"],
+            msg="the stop path did not refresh the sidebar after release",
+        )
 
     def test_settle_live_gate_never_calls_the_status_endpoint(self):
         out = self._run([("gate", """
