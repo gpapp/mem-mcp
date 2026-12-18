@@ -66,10 +66,14 @@ while recording — never continuous note updates.
   stay committed, and the pause pipeline does not run its note stage when
   reconstruction is deferred. This also covers a quick pause → resume while
   pause-time reconstruction is still in flight.
-- Each commit is short, contains no LLM call, and runs under `asyncio.shield`
-  so a microphone that starts during the final Qdrant/Neo4j write cannot tear
-  the stores apart. That is the one place where processing briefly outlives the
-  arrival of audio, and it is bounded by the commit rather than the model call.
+- Each note commit is short, contains no LLM call, and runs under
+  `asyncio.shield` so a microphone that starts during the final Qdrant/Neo4j
+  write cannot tear the stores apart. Transcript window commits are synchronous
+  (`db_commit_transcript_revision` is called without an intervening `await` in
+  `_refresh_transcript`), so no microphone start can interleave with the
+  transcription write. The shielded note write is the one place where
+  processing briefly outlives the arrival of audio, and it is bounded by the
+  commit rather than the model call.
 - `MEM_LIVE_UNLOAD_ON_RECORD=1` evicts `MEM_LIVE_MODEL` when recording starts.
   asr-mcp and Ollama share a 4 GB card; the task is never awaited, so the
   microphone never waits on an HTTP round trip to Ollama.
@@ -190,14 +194,20 @@ the serialized jobs; `live_notes.py` remains stdlib-only.
   `LiveNoteError` on an unusable answer; failures leave the previous transcript,
   blocks and dirty markers untouched and report `error` on the transcript job.
   A source segment omitted by the model is never silently dropped.
-- **Persistence and rendering.** A successful window commits atomically with a
-  revision guard (`reconstructedRevision` +1 per committed window), replaces
-  only blocks intersecting that window's source segments, preserves retained
-  blocks' order, recomputes deterministic `reconstructedText` via
-  `render_reconstructed_text` (`[mm:ss] Speaker: text` speaker paragraphs), sets
-  `reconstructedThroughSeq` monotonically and stamps included raw segments with
-  the new positive `reconstructedRevision`. Raw segment text/speaker are never
-  rewritten.
+- **Persistence and rendering.** A successful window writes the transcription
+  node under a revision guard (`coalesce(t.reconstructedRevision, 0) =
+  baseRevision`, `reconstructedRevision` +1 per committed window), replaces only
+  blocks intersecting that window's source segments, preserves retained blocks'
+  order, recomputes deterministic `reconstructedText` via
+  `render_reconstructed_text` (`[mm:ss] Speaker: text` speaker paragraphs), and
+  sets `reconstructedThroughSeq` monotonically. In a separate Neo4j statement
+  (`db_commit_transcript_revision` uses a second `s.run`), included existing
+  raw segments are stamped with the new positive `reconstructedRevision`;
+  `_refresh_transcript` then separately clears consumption markers for reopened
+  source segments and publishes the SSE snapshot. These are not one
+  transaction, so a failure between statements can leave the transcript node
+  committed while raw segment markers remain dirty. Raw segment text/speaker are
+  never rewritten.
 - **Block schema.** Each block in `reconstructedBlocks` JSON carries `id`
   (UUID), `order`, `speaker`, `startSec`, `endSec`, `text`,
   `sourceSegmentIds`, `modifiedRevision` and `notedRevision`. A raw segment's
@@ -239,14 +249,20 @@ the serialized jobs; `live_notes.py` remains stdlib-only.
 - **Guards.** Segment edit/delete returns `409` while a transcript job is
   queued/running (`A transcript reconstruction is running. Wait for it to
   finish before editing segments.`). Deleting a transcription returns `409`
-  while a note or transcript job is active and then clears transcript job,
-  continuous scheduler, pause pipeline and note-history state plus the node
-  fields. Manual note actions while paused: an active transcript job answers
-  `409`; dirty segments with no active job queue the serialized
-  reconstruct-then-note pipeline and answer `202`; clean input runs the
-  existing incremental/full note job. The retroactive correction sweep refuses
-  `409` if any affected transcription has an active transcript job, otherwise
-  invalidates affected segments/blocks atomically and schedules as above.
+  while recording, while a transcript job is active, or while a note job is
+  queued/running, and on success clears transcript job, continuous scheduler,
+  pause pipeline and note-history state plus the node fields. Manual note
+  actions while paused: an active transcript job answers `409`; dirty segments
+  with no active job queue the serialized reconstruct-then-note pipeline and
+  answer `202`; clean input runs the existing incremental/full note job. The
+  retroactive correction sweep's route check is client-wide
+  (`transcript_jobs_active_for_client`): it refuses `409` if **any**
+  transcription for that client has an active transcript job, even one the
+  rules would not touch. Otherwise `db_apply_corrections_to_client` rewrites
+  each affected segment in its own session (counting per-segment errors) and
+  then invalidates affected segments/blocks per affected transcription on a
+  best-effort basis, without an atomic rollback across them, and schedules as
+  above.
 - **Pause/stop trigger.** Both the explicit Pause branch (after tail flush,
   boundary mark, status `paused` and gate release) and Stop's `finally` schedule
   the pause pipeline server-side; the browser no longer calls `summarizeLive()`
@@ -431,9 +447,11 @@ The browser's `liveRecording` / `livePaused` are a guess made a second early;
   the `paused` ack (sent after `end_recording`), by the `live_gate_released`
   SSE push, or by the initial `live_gate_state` SSE message sent when
   `/api/events` connects; there is no `/status` polling;
-- `renderLiveControls` disables Update / Rebuild / Delete on it and the state
-  line says "Finishing the last seconds…", so the click that produced the 409 is
-  not offered in the first place;
+- in default mode (`MEM_LIVE_BACKGROUND_SUMMARIZE=0`), `renderLiveControls`
+  disables Update / Rebuild / Delete on it and the state line says "Finishing
+  the last seconds…", so the click that produced the 409 is not offered in the
+  first place. In background mode only Delete is disabled by `liveGatePending`;
+  Update and Rebuild are gated by the recording/busy checks instead;
 - a 409 that still arrives is **a wait, not an error**: `summarizeLive` and
   `rebuildLiveNote` set the flag, await the gate and ask the user to press again.
   The race is transient and self-clearing, which is what separates it from the
@@ -1026,9 +1044,11 @@ model will not call.
   While recording, **Update now**/**Rebuild note** are disabled and their routes
   refuse with `409` (the note pane explains updates happen on pause); Delete is
   disabled while recording, a job is busy, a transcript job is active or the gate
-  is pending, and a paused transcript job disables note actions until its `409`
-  settles. The browser no longer optimistically calls `summarizeLive()` on the
-  `paused` WebSocket ack — the server schedule owns the pause pipeline.
+  is pending. While a transcript job is queued/running
+  (`liveTranscriptJobActive`), **Update now**/**Rebuild note** stay disabled and
+  re-enable on the terminal `live_transcript_job` SSE event. The browser no
+  longer optimistically calls `summarizeLive()` on the `paused` WebSocket ack —
+  the server schedule owns the pause pipeline.
 
 ### Stale statuses repair themselves, and the boot resets the rest
 
