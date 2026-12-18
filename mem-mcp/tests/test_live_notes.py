@@ -804,11 +804,19 @@ class BackgroundSummarizeTests(unittest.TestCase):
             db_get_note_for_transcription=lambda tid, uid: None,
             db_list_segments=lambda tid, uid: [],
             note_job_status=lambda tid, uid: {"status": "idle"},
+            db_get_transcript=lambda tid, uid: {"text": "", "revision": 0,
+                                                "throughSeq": 0,
+                                                "updatedAt": None},
+            transcript_job_status=lambda tid, uid: {"status": "idle"},
         )
         ns = {"mem": mem}
         gui_functions({"_live_detail"}, ns)
         out = ns["_live_detail"]("t1", "alice")
         self.assertTrue(out["backgroundSummarize"])
+        self.assertEqual(out["transcript"],
+                         {"text": "", "revision": 0, "updatedAt": None,
+                          "throughSeq": 0})
+        self.assertEqual(out["transcriptJob"], {"status": "idle"})
 
     def test_dashboard_uses_background_summarize_flag(self):
         import test_share_endpoints

@@ -632,7 +632,8 @@ def _correction_candidates(user_id: str, client_id: str) -> tuple:
             """
             MATCH (t:Transcription {userId: $userId, clientId: $clientId})
                   -[:HAS_SEGMENT]->(s:TranscriptionSegment)
-            RETURN s.id AS id, s.text AS text
+            RETURN s.id AS id, s.text AS text,
+                   s.transcriptionId AS transcriptionId
             """,
             userId=user_id, clientId=client_id,
         ).data() or []
@@ -796,6 +797,7 @@ async def db_apply_corrections_to_client(user_id: str, client_id: str,
 
     segments, entries, facts = _correction_candidates(user_id, client["id"])
     driver = _require_driver()
+    affected_transcripts = {}
 
     for row in segments:
         text = row.get("text")
@@ -815,6 +817,10 @@ async def db_apply_corrections_to_client(user_id: str, client_id: str,
                     id=row["id"], userId=user_id, text=new_text,
                 )
             result["segments"]["changed"] += 1
+            transcription_id = row.get("transcriptionId")
+            if transcription_id:
+                affected_transcripts.setdefault(
+                    transcription_id, []).append(row["id"])
         except Exception as exc:
             result["segments"]["errors"] += 1
             logger.warning(f"corrections: could not rewrite segment {row.get('id')}: {exc}")
@@ -875,6 +881,24 @@ async def db_apply_corrections_to_client(user_id: str, client_id: str,
         f"entries {result['entries']['changed']}/{result['entries']['scanned']}, "
         f"facts {result['facts']['changed']}/{result['facts']['scanned']}"
     )
+    if affected_transcripts:
+        try:
+            asyncio.get_running_loop()
+            loop_running = True
+        except (RuntimeError, NameError):
+            loop_running = False
+        for transcription_id, segment_ids in affected_transcripts.items():
+            db_invalidate_transcript_segments(
+                transcription_id, user_id, segment_ids)
+            if not loop_running:
+                continue
+            if LIVE_GATE.is_recording(user_id):
+                if LIVE_BACKGROUND_SUMMARIZE:
+                    await notify_live_segments_stored(
+                        transcription_id, user_id)
+            else:
+                schedule_note_pipeline(
+                    transcription_id, user_id, "unconsumed")
     return result
 
 
@@ -2595,6 +2619,32 @@ def transcript_job_active(transcription_id: str, user_id: str) -> bool:
             and job.get("userId") == user_id
             and job.get("status") in ("queued", "running")
         )
+
+
+def transcript_jobs_active_for_client(user_id: str, client_id: str) -> bool:
+    """True when any transcription for this client has an active transcript job."""
+    if not (user_id or "").strip() or not (client_id or "").strip():
+        return False
+    with _JOB_LOCK:
+        active_ids = {
+            transcription_id
+            for transcription_id, job in _TRANSCRIPT_JOBS.items()
+            if job
+            and job.get("userId") == user_id
+            and job.get("status") in ("queued", "running")
+        }
+    if not active_ids:
+        return False
+    driver = _require_driver()
+    with driver.session() as s:
+        rows = s.run(
+            """
+            MATCH (t:Transcription {userId: $userId, clientId: $clientId})
+            RETURN t.id AS id
+            """,
+            userId=user_id, clientId=client_id,
+        ).data() or []
+    return any(row.get("id") in active_ids for row in rows)
 
 
 def _transcript_job_public(job: dict) -> dict:

@@ -23,7 +23,9 @@ from test_live_notes import (
     _FakeDriver,
     _FakeResult,
     _lift_manager_function,
+    gui_functions,
 )
+from asr_corrections import apply_corrections
 
 
 def _lift_manager_functions(names, **extra_globals):
@@ -1922,6 +1924,652 @@ class TranscriptJobTests(unittest.TestCase):
         asyncio.run(scenario())
 
 
+class _HttpError(Exception):
+    def __init__(self, status_code=500, detail=None):
+        super().__init__(detail)
+        self.status_code = status_code
+        self.detail = detail
+
+
+class _JsonResponse:
+    def __init__(self, status_code=200, content=None):
+        self.status_code = status_code
+        self.content = content
+
+
+def _gui_route_namespace(mem, **extra):
+    import asyncio
+
+    namespace = {
+        "web_app": types.SimpleNamespace(
+            get=lambda *a, **k: (lambda fn: fn),
+            post=lambda *a, **k: (lambda fn: fn),
+            patch=lambda *a, **k: (lambda fn: fn),
+            delete=lambda *a, **k: (lambda fn: fn),
+        ),
+        "mem": mem,
+        "asyncio": asyncio,
+        "HTTPException": _HttpError,
+        "JSONResponse": _JsonResponse,
+        "_require_user": lambda request: "alice",
+        "_conflict": lambda exc: _HttpError(409, str(exc)),
+        "_service_unavailable": lambda exc: _HttpError(503, str(exc)),
+    }
+    namespace.update(extra)
+    return namespace
+
+
+def _lift_common_function(name, namespace):
+    import ast
+
+    path = (Path(__file__).resolve().parent.parent
+            / "src/mem_mcp/core/common.py")
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    node = next(n for n in tree.body
+                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and n.name == name)
+    module = ast.Module(body=[node], type_ignores=[])
+    ast.fix_missing_locations(module)
+    exec(compile(module, str(path), "exec"), namespace)
+    return namespace[name]
+
+
+class LiveApiRouteTests(unittest.TestCase):
+    """API/SSE contract for reconstructed transcripts and route guards."""
+
+    ROOT = Path(__file__).resolve().parent.parent
+
+    def _read(self, relative):
+        return (self.ROOT / relative).read_text(encoding="utf-8")
+
+    def test_live_detail_includes_transcript_and_transcript_job_without_blocks(self):
+        job = {
+            "transcriptionId": "tr-1",
+            "status": "running",
+            "phase": "reconstructing",
+            "revision": 3,
+            "error": None,
+            "startedAt": "s",
+            "finishedAt": None,
+        }
+        mem = types.SimpleNamespace(
+            LIVE_BACKGROUND_SUMMARIZE=False,
+            repair_stale_recording_status=lambda record, user_id: record,
+            db_get_transcription=lambda tid, uid: (
+                {"id": tid} if uid == "alice" else None),
+            db_get_note_for_transcription=lambda tid, uid: None,
+            db_list_segments=lambda tid, uid: [{"id": "s1", "text": "hi"}],
+            note_job_status=lambda tid, uid: {"status": "idle"},
+            db_get_transcript=lambda tid, uid: {
+                "text": "Hello.",
+                "revision": 3,
+                "throughSeq": 7,
+                "updatedAt": "2026-12-18T10:00:00+00:00",
+                "blocks": [{"id": "b1"}],
+            },
+            transcript_job_status=lambda tid, uid: dict(job),
+        )
+        ns = {"mem": mem}
+        gui_functions({"_live_detail"}, ns)
+        detail = ns["_live_detail"]("tr-1", "alice")
+        self.assertEqual(
+            detail["transcript"],
+            {"text": "Hello.", "revision": 3,
+             "updatedAt": "2026-12-18T10:00:00+00:00", "throughSeq": 7},
+        )
+        self.assertNotIn("blocks", detail["transcript"])
+        self.assertEqual(detail["transcriptJob"], job)
+        self.assertEqual(detail["segments"], [{"id": "s1", "text": "hi"}])
+        self.assertIsNone(ns["_live_detail"]("tr-1", "bo"))
+
+    def test_note_routes_refuse_while_recording_with_clear_409(self):
+        called = []
+        mem = types.SimpleNamespace(
+            RecordingActiveError=ln.RecordingActiveError,
+            TranscriptReconstructionPending=ln.TranscriptReconstructionPending,
+            LiveNoteTooLong=ln.LiveNoteTooLong,
+            LIVE_BACKGROUND_SUMMARIZE=False,
+            start_note_job=lambda *a: (_ for _ in ()).throw(
+                ln.RecordingActiveError("Note updates run when the recording is paused.")),
+            transcript_job_active=lambda tid, uid: False,
+            schedule_note_pipeline=lambda *a: called.append(a),
+        )
+        ns = _gui_route_namespace(mem)
+        gui_functions({"api_summarize_live_transcription",
+                       "api_reprocess_live_transcription"}, ns)
+        request = types.SimpleNamespace()
+        with self.assertRaises(_HttpError) as caught:
+            asyncio.run(ns["api_summarize_live_transcription"](request, "tr-1"))
+        self.assertEqual(caught.exception.status_code, 409)
+        self.assertIn("paused", caught.exception.detail)
+        with self.assertRaises(_HttpError) as caught:
+            asyncio.run(ns["api_reprocess_live_transcription"](
+                request, "tr-1", types.SimpleNamespace(mode="all")))
+        self.assertEqual(caught.exception.status_code, 409)
+        self.assertEqual(called, [])
+
+    def test_note_routes_refuse_or_queue_while_transcript_pending(self):
+        scheduled = []
+
+        def make_mem(active):
+            def start(*a):
+                raise ln.TranscriptReconstructionPending(
+                    "Transcript reconstruction is still pending.")
+            return types.SimpleNamespace(
+                RecordingActiveError=ln.RecordingActiveError,
+                TranscriptReconstructionPending=ln.TranscriptReconstructionPending,
+                LiveNoteTooLong=ln.LiveNoteTooLong,
+                LIVE_BACKGROUND_SUMMARIZE=False,
+                start_note_job=start,
+                transcript_job_active=lambda tid, uid: active,
+                schedule_note_pipeline=lambda tid, uid, mode: scheduled.append(
+                    (tid, uid, mode)),
+            )
+
+        gui_functions({"api_summarize_live_transcription",
+                       "api_reprocess_live_transcription"},
+                      _gui_route_namespace(make_mem(True)))
+        # Lift again for each namespace because exec writes functions there.
+        active_ns = _gui_route_namespace(make_mem(True))
+        gui_functions({"api_summarize_live_transcription",
+                       "api_reprocess_live_transcription"}, active_ns)
+        request = types.SimpleNamespace()
+        with self.assertRaises(_HttpError) as caught:
+            asyncio.run(active_ns["api_summarize_live_transcription"](
+                request, "tr-1"))
+        self.assertEqual(caught.exception.status_code, 409)
+        self.assertEqual(
+            caught.exception.detail,
+            "A transcript reconstruction is running. Wait for it to finish.",
+        )
+        self.assertEqual(scheduled, [])
+
+        queued_ns = _gui_route_namespace(make_mem(False))
+        gui_functions({"api_summarize_live_transcription",
+                       "api_reprocess_live_transcription"}, queued_ns)
+        response = asyncio.run(queued_ns["api_summarize_live_transcription"](
+            request, "tr-1"))
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.content["job"], {
+            "transcriptionId": "tr-1", "mode": "unconsumed",
+            "status": "queued", "phase": "queued", "consumedSegments": 0,
+            "changed": False, "error": None, "noteId": None,
+            "startedAt": None, "finishedAt": None, "recording": False,
+        })
+        response = asyncio.run(queued_ns["api_reprocess_live_transcription"](
+            request, "tr-1", types.SimpleNamespace(mode="all")))
+        self.assertEqual(response.status_code, 202)
+        self.assertEqual(response.content["job"]["mode"], "all")
+        self.assertEqual(response.content["job"]["status"], "queued")
+        self.assertEqual(scheduled, [
+            ("tr-1", "alice", "unconsumed"), ("tr-1", "alice", "all")])
+
+    def test_raw_segment_edit_delete_refuse_while_transcript_job_active(self):
+        mutations = []
+        invalidations = []
+        scheduled = []
+        notified = []
+
+        class Gate:
+            recording = True
+            def is_recording(self, user_id):
+                return self.recording
+
+        gate = Gate()
+        state = {"active": True, "background": False, "status": "paused"}
+        mem = types.SimpleNamespace(
+            LIVE_GATE=gate,
+            LIVE_BACKGROUND_SUMMARIZE=False,
+            transcript_job_active=lambda tid, uid: state["active"],
+            db_update_segment=lambda *a: (
+                mutations.append(("update", a)) or {"id": a[1], "text": a[3]}),
+            db_delete_segment=lambda *a: (
+                mutations.append(("delete", a)) or True),
+            db_invalidate_transcript_segments=lambda tid, uid, ids: (
+                invalidations.append((tid, uid, list(ids))) or {
+                    "dirtySegmentIds": list(ids), "removedBlockIds": [],
+                    "transcript": {}}),
+            db_get_transcription=lambda tid, uid: {"id": tid, "status": state["status"]},
+            schedule_note_pipeline=lambda *a: scheduled.append(a),
+            notify_live_segments_stored=lambda *a: _async_record(notified, a),
+        )
+        ns = _gui_route_namespace(mem)
+        gui_functions({"api_update_live_segment", "api_delete_live_segment"}, ns)
+        request = types.SimpleNamespace()
+        body = types.SimpleNamespace(text="new", speaker="Ana")
+
+        for route, args in (
+            ("api_update_live_segment", (request, "tr-1", "s1", body)),
+            ("api_delete_live_segment", (request, "tr-1", "s1")),
+        ):
+            with self.subTest(refused=route):
+                with self.assertRaises(_HttpError) as caught:
+                    asyncio.run(ns[route](*args))
+                self.assertEqual(caught.exception.status_code, 409)
+                self.assertIn("reconstruction is running",
+                              caught.exception.detail)
+        self.assertEqual(mutations, [])
+
+        # Paused edit: invalidates even for a speaker-only change and schedules
+        # the note pipeline immediately (the reconstruction job chains first).
+        state.update(active=False, status="paused")
+        gate.recording = False
+        result = asyncio.run(ns["api_update_live_segment"](
+            request, "tr-1", "s1", types.SimpleNamespace(text="same", speaker="Bo")))
+        self.assertEqual(result, {"segment": {"id": "s1", "text": "same"}})
+        self.assertEqual(invalidations, [("tr-1", "alice", ["s1"])])
+        self.assertEqual(scheduled, [("tr-1", "alice", "unconsumed")])
+        self.assertEqual(notified, [])
+
+        # Paused delete: removes the segment, invalidates and schedules note.
+        invalidations.clear()
+        scheduled.clear()
+        result = asyncio.run(ns["api_delete_live_segment"](
+            request, "tr-1", "s1"))
+        self.assertEqual(result, {"deleted": True})
+        self.assertEqual(invalidations, [("tr-1", "alice", ["s1"])])
+        self.assertEqual(scheduled, [("tr-1", "alice", "unconsumed")])
+
+        # Recording in background mode: notify the continuous debounce, never
+        # schedule the paused note pipeline.
+        state.update(status="recording")
+        gate.recording = True
+        mem.LIVE_BACKGROUND_SUMMARIZE = True
+        invalidations.clear()
+        scheduled.clear()
+        notified.clear()
+        asyncio.run(ns["api_update_live_segment"](
+            request, "tr-1", "s1", body))
+        self.assertEqual(invalidations, [("tr-1", "alice", ["s1"])])
+        self.assertEqual(notified, [("tr-1", "alice")])
+        self.assertEqual(scheduled, [])
+
+        # Recording with background mode off: dirty markers persist, no work.
+        mem.LIVE_BACKGROUND_SUMMARIZE = False
+        notified.clear()
+        scheduled.clear()
+        invalidations.clear()
+        asyncio.run(ns["api_delete_live_segment"](request, "tr-1", "s1"))
+        self.assertEqual(invalidations, [("tr-1", "alice", ["s1"])])
+        self.assertEqual(notified, [])
+        self.assertEqual(scheduled, [])
+
+        # No affected block: nothing to schedule or notify.
+        mem.db_invalidate_transcript_segments = lambda tid, uid, ids: (
+            invalidations.append((tid, uid, list(ids))) or {
+                "dirtySegmentIds": [], "removedBlockIds": [], "transcript": {}})
+        state.update(status="paused")
+        gate.recording = False
+        invalidations.clear()
+        scheduled.clear()
+        notified.clear()
+        asyncio.run(ns["api_update_live_segment"](request, "tr-1", "s1", body))
+        self.assertEqual(scheduled, [])
+        self.assertEqual(notified, [])
+
+    def test_delete_transcription_refuses_while_transcript_job_active(self):
+        deleted = []
+        state = {"active": True}
+        mem = types.SimpleNamespace(
+            LIVE_GATE=types.SimpleNamespace(is_recording=lambda uid: False),
+            note_job_status=lambda tid, uid: {"status": "idle"},
+            transcript_job_active=lambda tid, uid: state["active"],
+        )
+        async def fake_delete(transcription_id, user_id, delete_note=False):
+            deleted.append((transcription_id, user_id, delete_note))
+            return {"deleted": True, "noteId": "n1", "noteDeleted": False}
+        mem.db_delete_transcription = fake_delete
+        ns = _gui_route_namespace(mem)
+        gui_functions({"api_delete_live_transcription"}, ns)
+        request = types.SimpleNamespace()
+        with self.assertRaises(_HttpError) as caught:
+            asyncio.run(ns["api_delete_live_transcription"](request, "tr-1"))
+        self.assertEqual(caught.exception.status_code, 409)
+        self.assertIn("reconstruction is running", caught.exception.detail)
+        self.assertEqual(deleted, [])
+
+        state["active"] = False
+        result = asyncio.run(ns["api_delete_live_transcription"](
+            request, "tr-1", delete_note=True))
+        self.assertEqual(result, {"deleted": True, "noteId": "n1",
+                                  "noteDeleted": False})
+        self.assertEqual(deleted, [("tr-1", "alice", True)])
+
+        # The graph delete itself clears the in-memory transcript job/continuous
+        # state before removing the nodes.
+        import ast
+        source = self._read("src/mem_mcp/api/live_manager.py")
+        tree = ast.parse(source)
+        node = next(n for n in tree.body
+                    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and n.name == "db_delete_transcription")
+        body = ast.get_source_segment(source, node)
+        for call in ("clear_transcript_job_state(transcription_id)",
+                     "clear_continuous_state(transcription_id)"):
+            self.assertIn(call, body)
+        self.assertLess(
+            body.index("clear_transcript_job_state(transcription_id)"),
+            body.index("DETACH DELETE t"),
+        )
+
+    def test_transcript_commit_publishes_live_transcript_updated_and_job_events(self):
+        import ast
+        harness = _TranscriptJobHarness([
+            {**raw("s1", 0, "meet Tuesday", end=5), "seq": 1},
+        ])
+        namespace = harness.namespace()
+
+        async def scenario():
+            namespace["start_transcript_job"]("tr-1", "alice")
+            await namespace["_TRANSCRIPT_JOBS"]["tr-1"]["task"]
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+
+        asyncio.run(scenario())
+        self.assertTrue(harness.events)
+        self.assertEqual({uid for uid, _t, _p in harness.events}, {"alice"})
+        job_events = [payload for _u, event_type, payload in harness.events
+                      if event_type == "live_transcript_job"]
+        self.assertEqual(
+            [payload["status"] for payload in job_events],
+            ["queued", "running", "done"],
+        )
+        for payload in job_events:
+            self.assertEqual(
+                set(payload),
+                {"transcriptionId", "status", "phase", "revision", "error",
+                 "startedAt", "finishedAt"},
+            )
+        updates = [payload for _u, event_type, payload in harness.events
+                   if event_type == "live_transcript_updated"]
+        self.assertEqual(len(updates), 1)
+        update = updates[0]
+        self.assertEqual(set(update), {"transcriptionId", "transcript"})
+        self.assertEqual(update["transcriptionId"], "tr-1")
+        transcript = update["transcript"]
+        self.assertEqual(
+            set(transcript), {"text", "revision", "updatedAt", "throughSeq"})
+        self.assertEqual(transcript["revision"], 1)
+        self.assertEqual(transcript["throughSeq"], 1)
+        self.assertEqual(transcript["text"], harness.transcript["text"])
+        self.assertEqual(transcript["updatedAt"], harness.transcript["updatedAt"])
+
+        # Publish happens only after the graph commit, never before it.
+        source = self._read("src/mem_mcp/api/live_manager.py")
+        tree = ast.parse(source)
+        node = next(n for n in tree.body
+                    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and n.name == "_refresh_transcript")
+        body = ast.get_source_segment(source, node)
+        self.assertLess(
+            body.index("db_commit_transcript_revision("),
+            body.index("live_transcript_updated"),
+        )
+
+    def test_transcript_events_are_user_scoped(self):
+        from datetime import datetime
+
+        subscribers = []
+        published = []
+
+        async def publish(user_id, event_type, payload):
+            published.append((user_id, event_type, payload))
+            event = {"user_id": user_id, "event_type": event_type,
+                     "payload": payload, "timestamp": datetime.now().isoformat()}
+            for queue in subscribers:
+                await queue.put(event)
+
+        mem = types.SimpleNamespace(
+            db_subscribers=subscribers,
+            LIVE_GATE=types.SimpleNamespace(is_recording=lambda uid: False),
+            logger=types.SimpleNamespace(
+                error=lambda *a: None, info=lambda *a: None),
+        )
+        ns = _gui_route_namespace(mem, json=json)
+        ns["_require_user"] = lambda request: request.user
+        ns["EventSourceResponse"] = lambda gen: types.SimpleNamespace(gen=gen)
+        gui_functions({"sse_events"}, ns)
+
+        class Request:
+            def __init__(self, user):
+                self.user = user
+                self.disconnected = False
+            async def is_disconnected(self):
+                return self.disconnected
+
+        async def scenario():
+            alice_request, bob_request = Request("alice"), Request("bob")
+            alice = await ns["sse_events"](alice_request)
+            bob = await ns["sse_events"](bob_request)
+            # Bob's event is delivered first, so Alice's generator has to skip
+            # a foreign event before yielding her own; Bob reads his directly.
+            await publish("bob", "live_transcript_job",
+                          {"transcriptionId": "tr-bob"})
+            await publish("alice", "live_transcript_updated",
+                          {"transcriptionId": "tr-1",
+                           "transcript": {"text": "x", "revision": 1,
+                                          "updatedAt": None, "throughSeq": 1}})
+            alice_initial = await alice.gen.__anext__()
+            bob_initial = await bob.gen.__anext__()
+            self.assertEqual(alice_initial["event"], "live_gate_state")
+            self.assertEqual(bob_initial["event"], "live_gate_state")
+            alice_event = await alice.gen.__anext__()
+            bob_event = await bob.gen.__anext__()
+            self.assertEqual(alice_event["event"], "live_transcript_updated")
+            self.assertEqual(
+                json.loads(alice_event["data"])["transcriptionId"], "tr-1")
+            self.assertNotIn("tr-bob", alice_event["data"])
+            self.assertEqual(bob_event["event"], "live_transcript_job")
+            self.assertEqual(
+                json.loads(bob_event["data"])["transcriptionId"], "tr-bob")
+            self.assertNotIn("tr-1", bob_event["data"])
+            self.assertEqual([(uid, etype) for uid, etype, _p in published],
+                             [("bob", "live_transcript_job"),
+                              ("alice", "live_transcript_updated")])
+            await alice.gen.aclose()
+            await bob.gen.aclose()
+            self.assertEqual(mem.db_subscribers, [])
+
+        asyncio.run(scenario())
+
+        # Transcript job status and detail are only visible to their owner.
+        harness = _TranscriptJobHarness([raw("s1", 0, "hi")])
+        namespace = harness.namespace()
+
+        async def seed_job():
+            namespace["start_transcript_job"]("tr-1", "alice")
+            await namespace["_TRANSCRIPT_JOBS"]["tr-1"]["task"]
+            await asyncio.sleep(0)
+
+        asyncio.run(seed_job())
+        self.assertTrue(all(uid == "alice"
+                            for uid, _t, _p in harness.events))
+
+    def test_correction_sweep_refuses_active_transcript_job_and_invalidates_changed_segments(self):
+        import threading
+
+        # Route guard: checked after maintenance is claimed, before apply, and
+        # maintenance is released on refusal.
+        releases = []
+        applied = []
+        active = {"value": True}
+
+        async def fake_apply(user_id, client_id):
+            applied.append((user_id, client_id))
+            return {"clientId": client_id, "ruleCount": 1}
+
+        mem = types.SimpleNamespace(
+            claim_maintenance=lambda uid, reason: True,
+            release_maintenance=lambda uid: releases.append(uid),
+            transcript_jobs_active_for_client=lambda uid, cid: active["value"],
+            db_apply_corrections_to_client=fake_apply,
+        )
+        ns = _gui_route_namespace(mem)
+        gui_functions({"api_apply_corrections"}, ns)
+        request = types.SimpleNamespace()
+        body = types.SimpleNamespace(clientId="c1")
+        with self.assertRaises(_HttpError) as caught:
+            asyncio.run(ns["api_apply_corrections"](request, body))
+        self.assertEqual(caught.exception.status_code, 409)
+        self.assertIn("reconstruction is running", caught.exception.detail)
+        self.assertEqual(applied, [])
+        self.assertEqual(releases, ["alice"])
+
+        active["value"] = False
+        result = asyncio.run(ns["api_apply_corrections"](request, body))
+        self.assertEqual(result, {"clientId": "c1", "ruleCount": 1})
+        self.assertEqual(applied, [("alice", "c1")])
+        self.assertEqual(releases, ["alice", "alice"])
+
+        import ast
+        source = self._read("src/mem_mcp/api/gui.py")
+        tree = ast.parse(source)
+        node = next(n for n in tree.body
+                    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and n.name == "api_apply_corrections")
+        route_body = ast.get_source_segment(source, node)
+        self.assertLess(
+            route_body.index("claim_maintenance"),
+            route_body.index("transcript_jobs_active_for_client"),
+        )
+        self.assertLess(
+            route_body.index("transcript_jobs_active_for_client"),
+            route_body.index("db_apply_corrections_to_client"),
+        )
+        self.assertIn("finally:", route_body)
+        self.assertIn("release_maintenance", route_body)
+
+        # Helper: only an active job belonging to this user and one of this
+        # client's transcriptions blocks the sweep.
+        def handler(query, params):
+            if "Transcription" in query and "clientId" in query:
+                return _FakeResult(rows=[{"id": "tr-1"}])
+            raise AssertionError(f"unexpected query: {query}")
+
+        driver = _FakeDriver(handler)
+        jobs = {}
+        helper_ns = _lift_manager_functions(
+            ["transcript_jobs_active_for_client"],
+            _TRANSCRIPT_JOBS=jobs,
+            _JOB_LOCK=threading.Lock(),
+            _require_driver=lambda: driver,
+        )
+        active_for_client = helper_ns["transcript_jobs_active_for_client"]
+        self.assertFalse(active_for_client("alice", "c1"))
+        jobs["tr-1"] = {"transcriptionId": "tr-1", "userId": "alice",
+                        "status": "queued"}
+        self.assertTrue(active_for_client("alice", "c1"))
+        self.assertFalse(active_for_client("bob", "c1"))
+        jobs["tr-1"]["status"] = "done"
+        self.assertFalse(active_for_client("alice", "c1"))
+
+        # Sweep: changed segments invalidate their transcription blocks and
+        # trigger reconstruction/note work according to recording state.
+        writes = []
+        invalidations = []
+        scheduled = []
+        notified = []
+
+        def sweep_handler(query, params):
+            if "SET s.text" in query:
+                writes.append((params["id"], params["text"]))
+                return _FakeResult()
+            raise AssertionError(f"unexpected query: {query}")
+
+        class Gate:
+            recording = False
+            def is_recording(self, user_id):
+                return self.recording
+
+        gate = Gate()
+
+        async def fake_notify(tid, uid):
+            notified.append((tid, uid))
+            return True
+
+        sweep_ns = _lift_manager_functions(
+            ["db_apply_corrections_to_client"],
+            _require_driver=lambda: _FakeDriver(sweep_handler),
+            _correction_target=lambda uid, cid: {"id": cid, "name": "Client"},
+            db_client_correction_rules=lambda uid, cid: [
+                {"wrong": "1dp", "right": "OneDP"}],
+            _correction_candidates=lambda uid, cid: (
+                [
+                    {"id": "s1", "text": "the 1dp team",
+                     "transcriptionId": "tr-1"},
+                    {"id": "s2", "text": "nothing here",
+                     "transcriptionId": "tr-1"},
+                    {"id": "s3", "text": "1dp again",
+                     "transcriptionId": "tr-2"},
+                ],
+                [],
+                [],
+            ),
+            apply_corrections=apply_corrections,
+            logger=types.SimpleNamespace(
+                info=lambda *a: None, warning=lambda *a: None),
+            db_invalidate_transcript_segments=lambda tid, uid, ids: (
+                invalidations.append((tid, uid, list(ids))) or {
+                    "dirtySegmentIds": list(ids), "removedBlockIds": [],
+                    "transcript": {}}),
+            schedule_note_pipeline=lambda *a: scheduled.append(a),
+            notify_live_segments_stored=fake_notify,
+            LIVE_GATE=gate,
+            LIVE_BACKGROUND_SUMMARIZE=False,
+            asyncio=asyncio,
+        )
+        apply_fn = sweep_ns["db_apply_corrections_to_client"]
+
+        async def noop_update(*a, **k):
+            return True
+
+        result = asyncio.run(apply_fn("alice", "c1",
+                                      update_diary=noop_update,
+                                      update_memory=noop_update))
+        self.assertEqual(writes, [("s1", "the OneDP team"),
+                                  ("s3", "OneDP again")])
+        self.assertEqual(invalidations, [
+            ("tr-1", "alice", ["s1"]), ("tr-2", "alice", ["s3"])])
+        self.assertEqual(scheduled, [
+            ("tr-1", "alice", "unconsumed"), ("tr-2", "alice", "unconsumed")])
+        self.assertEqual(notified, [])
+        self.assertEqual(result["segments"]["changed"], 2)
+        self.assertEqual(set(result), {
+            "clientId", "clientName", "ruleCount",
+            "segments", "entries", "facts"})
+
+        # Recording in background mode notifies the continuous debounce rather
+        # than running the paused note pipeline.
+        writes.clear()
+        invalidations.clear()
+        scheduled.clear()
+        notified.clear()
+        gate.recording = True
+        sweep_ns["LIVE_BACKGROUND_SUMMARIZE"] = True
+        asyncio.run(apply_fn("alice", "c1", update_diary=noop_update,
+                             update_memory=noop_update))
+        self.assertEqual(invalidations, [
+            ("tr-1", "alice", ["s1"]), ("tr-2", "alice", ["s3"])])
+        self.assertEqual(notified, [("tr-1", "alice"), ("tr-2", "alice")])
+        self.assertEqual(scheduled, [])
+
+        # Recording with background mode off leaves dirty markers for pause.
+        notified.clear()
+        invalidations.clear()
+        sweep_ns["LIVE_BACKGROUND_SUMMARIZE"] = False
+        asyncio.run(apply_fn("alice", "c1", update_diary=noop_update,
+                             update_memory=noop_update))
+        self.assertEqual(invalidations, [
+            ("tr-1", "alice", ["s1"]), ("tr-2", "alice", ["s3"])])
+        self.assertEqual(notified, [])
+        self.assertEqual(scheduled, [])
+
+
+async def _async_record(target, item):
+    target.append(item)
+    return True
+
+
 class MemoryReexportTests(unittest.TestCase):
     """The GUI reaches the pause pipeline through ``domain/memory.py``.
 
@@ -1973,6 +2621,23 @@ class MemoryReexportTests(unittest.TestCase):
                     f"live_manager; mem.{name} raises AttributeError",
             )
         self.assertEqual(sorted(gui_uses - from_live_manager), [])
+
+    def test_transcript_route_helpers_are_reexported_through_memory(self):
+        import ast
+
+        memory = ast.parse(self._read("src/mem_mcp/domain/memory.py"))
+        from_live_manager = set()
+        for node in memory.body:
+            if isinstance(node, ast.ImportFrom) \
+                    and node.module == "live_manager":
+                for alias in node.names:
+                    from_live_manager.add(alias.asname or alias.name)
+        for name in ("db_get_transcript", "transcript_job_status",
+                     "transcript_job_active",
+                     "db_invalidate_transcript_segments",
+                     "transcript_jobs_active_for_client"):
+            self.assertIn(name, from_live_manager,
+                          msg=f"domain/memory.py does not re-export {name}")
 
 
 class PausePipelineTests(unittest.TestCase):

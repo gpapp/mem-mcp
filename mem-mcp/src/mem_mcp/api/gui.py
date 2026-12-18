@@ -3214,11 +3214,20 @@ def _live_detail(transcription_id: str, user_id: str) -> Optional[dict]:
     note = mem.db_get_note_for_transcription(transcription_id, user_id)
     if note:
         note["references"] = mem.db_get_note_references(note["id"], user_id)
+    transcript_row = mem.db_get_transcript(transcription_id, user_id) or {}
+    transcript = {
+        "text": transcript_row.get("text") or "",
+        "revision": int(transcript_row.get("revision") or 0),
+        "updatedAt": transcript_row.get("updatedAt"),
+        "throughSeq": int(transcript_row.get("throughSeq") or 0),
+    }
     return {
         "transcription": record,
         "segments": mem.db_list_segments(transcription_id, user_id),
         "note": note,
         "job": mem.note_job_status(transcription_id, user_id),
+        "transcript": transcript,
+        "transcriptJob": mem.transcript_job_status(transcription_id, user_id),
         "backgroundSummarize": bool(getattr(mem, "LIVE_BACKGROUND_SUMMARIZE", False)),
     }
 
@@ -3300,6 +3309,10 @@ async def api_apply_corrections(request: Request, body: CorrectionClient):
             detail="Another maintenance operation is running — wait for it to finish.",
         )
     try:
+        if mem.transcript_jobs_active_for_client(user_id, body.clientId):
+            raise _conflict(RuntimeError(
+                "A transcript reconstruction is running for this client. "
+                "Wait for it to finish before applying corrections."))
         result = await mem.db_apply_corrections_to_client(user_id, body.clientId)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -3456,6 +3469,11 @@ async def api_delete_live_transcription(request: Request,
             status_code=409,
             detail="Stop the recording before deleting a transcription.",
         )
+    if mem.transcript_job_active(transcription_id, user_id):
+        raise HTTPException(
+            status_code=409,
+            detail="A transcript reconstruction is running. Wait for it to finish before deleting the recording.",
+        )
     job = await asyncio.to_thread(
         mem.note_job_status, transcription_id, user_id)
     if job and job.get("status") in ("queued", "running"):
@@ -3478,6 +3496,11 @@ async def api_delete_live_transcription(request: Request,
 async def api_update_live_segment(request: Request, transcription_id: str,
                                   segment_id: str, body: LiveSegmentUpdate):
     user_id = _require_user(request)
+    if mem.transcript_job_active(transcription_id, user_id):
+        raise HTTPException(
+            status_code=409,
+            detail="A transcript reconstruction is running. Wait for it to finish before editing segments.",
+        )
     try:
         segment = await asyncio.to_thread(
             mem.db_update_segment, transcription_id, segment_id, user_id,
@@ -3487,6 +3510,20 @@ async def api_update_live_segment(request: Request, transcription_id: str,
         raise HTTPException(status_code=400, detail=str(exc))
     if segment is None:
         raise HTTPException(status_code=404, detail="Segment not found.")
+    invalidation = await asyncio.to_thread(
+        mem.db_invalidate_transcript_segments, transcription_id, user_id,
+        [segment_id])
+    dirty = bool(invalidation and (
+        invalidation.get("dirtySegmentIds")
+        or invalidation.get("removedBlockIds")))
+    if dirty:
+        record = await asyncio.to_thread(
+            mem.db_get_transcription, transcription_id, user_id)
+        if record and record.get("status") == "paused" \
+                and not mem.LIVE_GATE.is_recording(user_id):
+            mem.schedule_note_pipeline(transcription_id, user_id, "unconsumed")
+        elif getattr(mem, "LIVE_BACKGROUND_SUMMARIZE", False):
+            await mem.notify_live_segments_stored(transcription_id, user_id)
     return {"segment": segment}
 
 
@@ -3497,12 +3534,31 @@ async def api_update_live_segment(request: Request, transcription_id: str,
 async def api_delete_live_segment(request: Request, transcription_id: str,
                                   segment_id: str):
     user_id = _require_user(request)
+    if mem.transcript_job_active(transcription_id, user_id):
+        raise HTTPException(
+            status_code=409,
+            detail="A transcript reconstruction is running. Wait for it to finish before editing segments.",
+        )
     deleted = await asyncio.to_thread(
         mem.db_delete_segment, transcription_id, segment_id, user_id)
     if not deleted:
         raise HTTPException(status_code=404, detail="Segment not found.")
     # Deliberately allowed even when the segment is already in a note: the
     # note keeps its text snapshot, which the UI warns about before asking.
+    invalidation = await asyncio.to_thread(
+        mem.db_invalidate_transcript_segments, transcription_id, user_id,
+        [segment_id])
+    dirty = bool(invalidation and (
+        invalidation.get("dirtySegmentIds")
+        or invalidation.get("removedBlockIds")))
+    if dirty:
+        record = await asyncio.to_thread(
+            mem.db_get_transcription, transcription_id, user_id)
+        if record and record.get("status") == "paused" \
+                and not mem.LIVE_GATE.is_recording(user_id):
+            mem.schedule_note_pipeline(transcription_id, user_id, "unconsumed")
+        elif getattr(mem, "LIVE_BACKGROUND_SUMMARIZE", False):
+            await mem.notify_live_segments_stored(transcription_id, user_id)
     return {"deleted": True}
 
 
@@ -3524,6 +3580,24 @@ async def api_summarize_live_transcription(request: Request,
         raise _conflict(exc)
     except mem.LiveNoteTooLong as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except mem.TranscriptReconstructionPending:
+        if mem.transcript_job_active(transcription_id, user_id):
+            raise _conflict(mem.TranscriptReconstructionPending(
+                "A transcript reconstruction is running. Wait for it to finish."))
+        mem.schedule_note_pipeline(transcription_id, user_id, "unconsumed")
+        return JSONResponse(status_code=202, content={"job": {
+            "transcriptionId": transcription_id,
+            "mode": "unconsumed",
+            "status": "queued",
+            "phase": "queued",
+            "consumedSegments": 0,
+            "changed": False,
+            "error": None,
+            "noteId": None,
+            "startedAt": None,
+            "finishedAt": None,
+            "recording": False,
+        }})
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except RuntimeError as exc:
@@ -3551,6 +3625,24 @@ async def api_reprocess_live_transcription(request: Request,
         raise _conflict(exc)
     except mem.LiveNoteTooLong as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except mem.TranscriptReconstructionPending:
+        if mem.transcript_job_active(transcription_id, user_id):
+            raise _conflict(mem.TranscriptReconstructionPending(
+                "A transcript reconstruction is running. Wait for it to finish."))
+        mem.schedule_note_pipeline(transcription_id, user_id, mode)
+        return JSONResponse(status_code=202, content={"job": {
+            "transcriptionId": transcription_id,
+            "mode": mode,
+            "status": "queued",
+            "phase": "queued",
+            "consumedSegments": 0,
+            "changed": False,
+            "error": None,
+            "noteId": None,
+            "startedAt": None,
+            "finishedAt": None,
+            "recording": False,
+        }})
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except RuntimeError as exc:
