@@ -1266,7 +1266,7 @@
           <div class="live-panel-scroll">
             <div id="live-job-banner" class="live-job-banner"></div>
             <div id="live-note-body" class="live-note-body markdown-body">
-              <div class="live-note-empty">Nothing summarised yet. Pause the recording, or press <strong>Update now</strong>.</div>
+              <div class="live-note-empty">Nothing summarised yet. Pause or stop the recording to update the note.</div>
             </div>
             <div id="live-references" class="live-ref-list"></div>
           </div>
@@ -2802,7 +2802,8 @@
     eventSource.onopen = () => {
       // A reconnect can miss the terminal `live_note_job` event. Resync the
       // active panel with one detail read instead of polling `/status`.
-      if (activeLiveTranscriptionId && liveJobActive(liveJob)) {
+      if (activeLiveTranscriptionId &&
+          (liveJobActive(liveJob) || liveTranscriptJobActive(liveTranscriptJob))) {
         openLiveTranscription(activeLiveTranscriptionId, {
           force: true, silent: true, background: true,
         });
@@ -4097,13 +4098,23 @@
     try {
       const detail = await api.get('live/transcriptions/' + encodeURIComponent(id));
       if (staleResponse()) return;
-      activeLiveTranscriptionId = id;
-      liveDetail = detail;
-      liveDetail.transcript = detail.transcript || {
+      const sameLoaded = activeLiveTranscriptionId === id && liveDetail &&
+        liveDetail.transcription && liveDetail.transcription.id === id;
+      const previousTranscript = sameLoaded ? liveDetail.transcript : null;
+      const previousTranscriptJob = sameLoaded ? liveTranscriptJob : null;
+      const incomingTranscript = detail.transcript || {
         text: '', revision: 0, updatedAt: null, throughSeq: 0,
       };
+      const currentRevision = Number(
+        (previousTranscript && previousTranscript.revision) || 0);
+      const incomingRevision = Number(incomingTranscript.revision || 0);
+      activeLiveTranscriptionId = id;
+      liveDetail = detail;
+      liveDetail.transcript = (sameLoaded && incomingRevision < currentRevision)
+        ? previousTranscript : incomingTranscript;
       liveJob = detail.job || null;
-      liveTranscriptJob = detail.transcriptJob || null;
+      liveTranscriptJob = mergeLiveTranscriptJob(
+        detail.transcriptJob || null, previousTranscriptJob);
       liveLoadedTranscriptionId = id;
       liveEditingSegmentId = null;
       liveOffset = (detail.segments || []).reduce((m, s) => Math.max(m, Number(s.endSec) || 0), 0);
@@ -4292,7 +4303,7 @@
     if (title) title.textContent = note && note.name ? note.name : '';
     if (open) open.disabled = !note;
     if (!note) {
-      body.innerHTML = '<div class="live-note-empty">Nothing summarised yet. Pause the recording, or press <strong>Update now</strong>.</div>';
+      body.innerHTML = '<div class="live-note-empty">Nothing summarised yet. Pause or stop the recording to update the note.</div>';
       if (refs) refs.innerHTML = '';
       if (saved) saved.textContent = '';
     } else {
@@ -4347,6 +4358,42 @@
     return !!(job && (job.status === 'queued' || job.status === 'running'));
   }
 
+  function liveTranscriptJobTerminal(job) {
+    return !!(job && (job.status === 'done' || job.status === 'error'
+                      || job.status === 'deferred'));
+  }
+
+  function mergeLiveTranscriptJob(incoming, current) {
+    if (!incoming) return current || null;
+    if (!current) return incoming;
+    if (current.transcriptionId && incoming.transcriptionId &&
+        current.transcriptionId !== incoming.transcriptionId) {
+      return incoming;
+    }
+    const inRev = Number(incoming.revision || 0);
+    const curRev = Number(current.revision || 0);
+    if (liveTranscriptJobTerminal(current)) {
+      if (!liveTranscriptJobTerminal(incoming) && inRev < curRev) {
+        return current;
+      }
+      if (liveTranscriptJobTerminal(incoming) && inRev < curRev) {
+        return current;
+      }
+      return incoming;
+    }
+    if (liveTranscriptJobTerminal(incoming)) return incoming;
+    if (current.status === 'running' && incoming.status === 'queued') {
+      return current;
+    }
+    if (inRev < curRev) return current;
+    return incoming;
+  }
+
+  function liveConflictIsGatePriority(err) {
+    const detail = String((err && (err.detail || err.message)) || '');
+    return /audio has priority/i.test(detail);
+  }
+
   function sseOpen() {
     return !!(sseSource && sseSource.readyState === 1);
   }
@@ -4389,7 +4436,9 @@
   function onLiveTranscriptJob(data) {
     if (!data || !data.transcriptionId) return;
     if (data.transcriptionId !== activeLiveTranscriptionId) return;
-    liveTranscriptJob = data;
+    const merged = mergeLiveTranscriptJob(data, liveTranscriptJob);
+    if (!merged || merged === liveTranscriptJob) return;
+    liveTranscriptJob = merged;
     renderLiveTranscript();
     if (liveDetail && liveDetail.transcription) renderLiveControls(liveDetail.transcription);
   }
@@ -4622,13 +4671,25 @@
       renderLiveControls(liveDetail.transcription);
       scheduleLivePoll();
     } catch (e) {
-      if (e && e.status === 409) {
+      if (e && e.status === 409 && liveConflictIsGatePriority(e)) {
         // The race the disabled buttons exist to avoid, so the answer is to
         // wait for the gate rather than to report a failure the user cannot act on.
         liveGatePending = true;
         renderLiveControls(liveDetail.transcription);
         await awaitLiveGate(id);
         toast('⏳ Audio had priority — press Update now again');
+        return;
+      }
+      if (e && e.status === 409) {
+        // A transcript reconstruction or note job is already running, or the
+        // button state was stale: refresh the panel instead of waiting on a
+        // gate release that may never come.
+        toastApiError(e, 'Could not summarise the transcript');
+        try {
+          await openLiveTranscription(id, {
+            force: true, silent: true, background: true,
+          });
+        } catch (_) {}
         return;
       }
       toastApiError(e, 'Could not summarise the transcript');
@@ -4656,11 +4717,20 @@
       renderLiveJob();
       scheduleLivePoll();
     } catch (e) {
-      if (e && e.status === 409) {
+      if (e && e.status === 409 && liveConflictIsGatePriority(e)) {
         liveGatePending = true;
         renderLiveControls(liveDetail.transcription);
         await awaitLiveGate(id);
         toast('⏳ Audio had priority — press Rebuild note again');
+        return;
+      }
+      if (e && e.status === 409) {
+        toastApiError(e, 'Could not rebuild the note');
+        try {
+          await openLiveTranscription(id, {
+            force: true, silent: true, background: true,
+          });
+        } catch (_) {}
         return;
       }
       toastApiError(e, 'Could not rebuild the note');

@@ -84,6 +84,7 @@ from live_transcript import (
     build_reconstruct_prompt,
     context_tail_blocks,
     parse_reconstruction_json,
+    parse_reconstruction_result,
     render_reconstructed_text,
 )
 
@@ -887,18 +888,45 @@ async def db_apply_corrections_to_client(user_id: str, client_id: str,
             loop_running = True
         except (RuntimeError, NameError):
             loop_running = False
+        result["transcripts"] = {
+            "scanned": len(affected_transcripts),
+            "invalidated": 0,
+            "scheduled": 0,
+            "errors": 0,
+        }
         for transcription_id, segment_ids in affected_transcripts.items():
-            db_invalidate_transcript_segments(
-                transcription_id, user_id, segment_ids)
-            if not loop_running:
+            try:
+                invalidation = db_invalidate_transcript_segments(
+                    transcription_id, user_id, segment_ids)
+            except Exception as exc:  # noqa: BLE001 -- one failure must not stop the rest
+                result["transcripts"]["errors"] += 1
+                logger.warning(
+                    "corrections: could not invalidate transcript %s: %s",
+                    transcription_id, exc)
                 continue
-            if LIVE_GATE.is_recording(user_id):
-                if LIVE_BACKGROUND_SUMMARIZE:
-                    await notify_live_segments_stored(
+            result["transcripts"]["invalidated"] += 1
+            changed = bool(invalidation and (
+                invalidation.get("dirtySegmentIds")
+                or invalidation.get("removedBlockIds")))
+            if not loop_running or not changed:
+                continue
+            try:
+                if LIVE_GATE.is_recording(user_id):
+                    if LIVE_BACKGROUND_SUMMARIZE:
+                        await notify_live_segments_stored(
+                            transcription_id, user_id)
+                else:
+                    transcription = db_get_transcription(
                         transcription_id, user_id)
-            else:
-                schedule_note_pipeline(
-                    transcription_id, user_id, "unconsumed")
+                    if transcription and transcription.get("status") == "paused":
+                        schedule_note_pipeline(
+                            transcription_id, user_id, "unconsumed")
+                        result["transcripts"]["scheduled"] += 1
+            except Exception as exc:  # noqa: BLE001 -- isolate per transcription
+                result["transcripts"]["errors"] += 1
+                logger.warning(
+                    "corrections: could not schedule transcript %s: %s",
+                    transcription_id, exc)
     return result
 
 
@@ -1168,6 +1196,55 @@ def _transcript_dict(row) -> dict:
     }
 
 
+def _cas_rewrite_transcript_blocks(transcription_id: str, user_id: str,
+                                   transform, attempts: int = 5):
+    """Optimistically rewrite block JSON against revision and raw JSON.
+
+    Every block-list writer that does not commit a new transcript revision
+    goes through here.  The write is guarded on both the transcript revision
+    and the exact block JSON that was read, so a concurrent commit or block
+    rewrite makes the write a no-op and the transform re-runs on fresh state.
+    Persistent contention raises instead of reporting a stale success.
+    """
+    driver = _require_driver()
+    for _ in range(max(1, int(attempts))):
+        transcript = db_get_transcript(transcription_id, user_id)
+        if transcript is None:
+            return {"changed": 0, "transcript": None}
+        outcome = transform(transcript)
+        if not outcome:
+            return {"changed": 0, "transcript": transcript}
+        new_blocks, changed = outcome
+        if not changed:
+            return {"changed": 0, "transcript": transcript}
+        current_blocks = list(transcript.get("blocks") or [])
+        expected = json.dumps(current_blocks, ensure_ascii=False)
+        encoded = json.dumps(new_blocks, ensure_ascii=False)
+        base_revision = int(transcript.get("revision") or 0)
+        with driver.session() as s:
+            row = s.run(
+                """
+                MATCH (t:Transcription {id: $id, userId: $userId})
+                WHERE coalesce(t.reconstructedRevision, 0) = $baseRevision
+                  AND coalesce(t.reconstructedBlocks, '[]') = $expectedBlocks
+                SET t.reconstructedBlocks = $blocks,
+                    t.updatedAt = datetime()
+                RETURN count(t) AS written
+                """,
+                id=transcription_id, userId=user_id,
+                baseRevision=base_revision,
+                expectedBlocks=expected,
+                blocks=encoded,
+            ).single()
+        if row and int(row.get("written") or 0):
+            updated = dict(transcript)
+            updated["blocks"] = new_blocks
+            return {"changed": changed, "transcript": updated}
+    raise RuntimeError(
+        "the transcript changed while updating its reconstructed blocks; "
+        "retry the action")
+
+
 def db_get_transcript(transcription_id: str, user_id: str) -> Optional[dict]:
     """The reconstructed transcript snapshot for one session.
 
@@ -1321,18 +1398,9 @@ def db_mark_transcript_blocks_noted(
             continue
     if not requested:
         return 0
-    driver = _require_driver()
-    with driver.session() as s:
-        row = s.run(
-            """
-            MATCH (t:Transcription {id: $id, userId: $userId})
-            RETURN t.reconstructedBlocks AS blocks
-            """,
-            id=transcription_id, userId=user_id,
-        ).single()
-        if not row:
-            return 0
-        blocks = _parse_transcript_blocks(row.get("blocks"))
+
+    def _settle(transcript):
+        blocks = [dict(block) for block in (transcript.get("blocks") or [])]
         changed = 0
         for block in blocks:
             block_id = str(block.get("id") or "").strip()
@@ -1348,17 +1416,11 @@ def db_mark_transcript_blocks_noted(
                 continue
             block["notedRevision"] = revision
             changed += 1
-        if changed:
-            s.run(
-                """
-                MATCH (t:Transcription {id: $id, userId: $userId})
-                SET t.reconstructedBlocks = $blocks,
-                    t.updatedAt = datetime()
-                """,
-                id=transcription_id, userId=user_id,
-                blocks=json.dumps(blocks, ensure_ascii=False),
-            )
-    return changed
+        return (blocks, changed) if changed else None
+
+    result = _cas_rewrite_transcript_blocks(
+        transcription_id, user_id, _settle)
+    return int(result.get("changed") or 0)
 
 
 def db_clear_transcript_segment_consumption(
@@ -1404,10 +1466,6 @@ def db_invalidate_transcript_segments(
     revision immediately so deleted speech disappears from the rendered text;
     otherwise the old block text stays until reconstruction replaces it.
     """
-    transcript = db_get_transcript(transcription_id, user_id)
-    if transcript is None:
-        return {"dirtySegmentIds": [], "removedBlockIds": [],
-                "transcript": None}
     input_ids = []
     seen = set()
     for sid in (segment_ids or []):
@@ -1416,80 +1474,78 @@ def db_invalidate_transcript_segments(
             seen.add(sid)
             input_ids.append(sid)
     if not input_ids:
+        transcript = db_get_transcript(transcription_id, user_id)
         return {"dirtySegmentIds": [], "removedBlockIds": [],
                 "transcript": transcript}
     input_set = set(input_ids)
-    original_blocks = list(transcript.get("blocks") or [])
-    new_blocks = []
-    removed_block_ids = []
-    reset_ids = []
-    reset_seen = set()
-    for block in original_blocks:
-        source_ids = [str(sid) for sid in (block.get("sourceSegmentIds") or [])
-                      if sid]
-        if not input_set.intersection(source_ids):
-            new_blocks.append(block)
-            continue
-        for sid in source_ids:
-            if sid not in reset_seen:
-                reset_seen.add(sid)
-                reset_ids.append(sid)
-        remaining = [sid for sid in source_ids if sid not in input_set]
-        if not remaining:
-            block_id = str(block.get("id") or "").strip()
-            if block_id:
-                removed_block_ids.append(block_id)
-            continue
-        updated_block = dict(block)
-        updated_block["sourceSegmentIds"] = remaining
-        new_blocks.append(updated_block)
-    if not reset_ids:
-        return {"dirtySegmentIds": [], "removedBlockIds": [],
-                "transcript": transcript}
     driver = _require_driver()
-    with driver.session() as s:
-        rows = s.run(
-            """
-            MATCH (t:Transcription {id: $id, userId: $userId})
-                  -[:HAS_SEGMENT]->(seg:TranscriptionSegment {userId: $userId})
-            WHERE seg.id IN $segmentIds
-            SET seg.reconstructedRevision = 0
-            REMOVE seg.consumedBy, seg.consumedAt
-            RETURN seg.id AS id
-            ORDER BY seg.seq ASC
-            """,
-            id=transcription_id, userId=user_id,
-            segmentIds=reset_ids,
-        ).data()
-        dirty_ids = [row["id"] for row in rows if row.get("id")]
-        if removed_block_ids:
-            committed = db_commit_transcript_revision(
-                transcription_id, user_id,
-                blocks=new_blocks,
-                included_segment_ids=[],
-                through_seq=int(transcript.get("throughSeq") or 0),
-                base_revision=int(transcript.get("revision") or 0),
-            )
-            if committed is not None:
-                transcript = committed
-        else:
-            s.run(
+    attempts = 5
+    for _ in range(attempts):
+        transcript = db_get_transcript(transcription_id, user_id)
+        if transcript is None:
+            return {"dirtySegmentIds": [], "removedBlockIds": [],
+                    "transcript": None}
+        original_blocks = list(transcript.get("blocks") or [])
+        new_blocks = []
+        removed_block_ids = []
+        reset_ids = []
+        reset_seen = set()
+        for block in original_blocks:
+            source_ids = [str(sid) for sid in (block.get("sourceSegmentIds") or [])
+                          if sid]
+            if not input_set.intersection(source_ids):
+                new_blocks.append(block)
+                continue
+            for sid in source_ids:
+                if sid not in reset_seen:
+                    reset_seen.add(sid)
+                    reset_ids.append(sid)
+            remaining = [sid for sid in source_ids if sid not in input_set]
+            if not remaining:
+                block_id = str(block.get("id") or "").strip()
+                if block_id:
+                    removed_block_ids.append(block_id)
+                continue
+            updated_block = dict(block)
+            updated_block["sourceSegmentIds"] = remaining
+            updated_block["modifiedRevision"] = int(
+                transcript.get("revision") or 0) + 1
+            updated_block["notedRevision"] = 0
+            new_blocks.append(updated_block)
+        if not reset_ids:
+            return {"dirtySegmentIds": [], "removedBlockIds": [],
+                    "transcript": transcript}
+        with driver.session() as s:
+            rows = s.run(
                 """
                 MATCH (t:Transcription {id: $id, userId: $userId})
-                SET t.reconstructedBlocks = $blocks,
-                    t.updatedAt = datetime()
+                      -[:HAS_SEGMENT]->(seg:TranscriptionSegment {userId: $userId})
+                WHERE seg.id IN $segmentIds
+                SET seg.reconstructedRevision = 0
+                REMOVE seg.consumedBy, seg.consumedAt
+                RETURN seg.id AS id
+                ORDER BY seg.seq ASC
                 """,
                 id=transcription_id, userId=user_id,
-                blocks=json.dumps(new_blocks, ensure_ascii=False),
-            )
-            updated = dict(transcript)
-            updated["blocks"] = new_blocks
-            transcript = updated
-    return {
-        "dirtySegmentIds": dirty_ids,
-        "removedBlockIds": removed_block_ids,
-        "transcript": transcript,
-    }
+                segmentIds=reset_ids,
+            ).data()
+        dirty_ids = [row["id"] for row in rows if row.get("id")]
+        committed = db_commit_transcript_revision(
+            transcription_id, user_id,
+            blocks=new_blocks,
+            included_segment_ids=[],
+            through_seq=int(transcript.get("throughSeq") or 0),
+            base_revision=int(transcript.get("revision") or 0),
+        )
+        if committed is not None:
+            return {
+                "dirtySegmentIds": dirty_ids,
+                "removedBlockIds": removed_block_ids,
+                "transcript": committed,
+            }
+    raise RuntimeError(
+        "the transcript changed while invalidating reconstructed blocks; "
+        "retry the edit")
 
 
 # ---------------------------------------------------------------------------
@@ -1661,30 +1717,26 @@ def release_note_segments(note_id: str, user_id: str) -> int:
             MATCH (t:Transcription {noteId: $noteId, userId: $userId})
             REMOVE t.noteId
             SET t.updatedAt = datetime()
-            RETURN t.id AS id, t.reconstructedBlocks AS blocks
+            RETURN t.id AS id
             """,
             noteId=note_id, userId=user_id,
         ).data()
-        for linked_row in linked:
-            transcription_id = linked_row.get("id")
-            if not transcription_id:
-                continue
-            blocks = _parse_transcript_blocks(linked_row.get("blocks"))
+    for linked_row in linked:
+        transcription_id = linked_row.get("id")
+        if not transcription_id:
+            continue
+
+        def _reopen(transcript):
+            blocks = [dict(block) for block in (transcript.get("blocks") or [])]
             changed = False
             for block in blocks:
                 if block.get("notedRevision") != 0:
                     block["notedRevision"] = 0
                     changed = True
-            if changed:
-                s.run(
-                    """
-                    MATCH (t:Transcription {id: $id, userId: $userId})
-                    SET t.reconstructedBlocks = $blocks,
-                        t.updatedAt = datetime()
-                    """,
-                    id=transcription_id, userId=user_id,
-                    blocks=json.dumps(blocks, ensure_ascii=False),
-                )
+            return (blocks, 1) if changed else None
+
+        _cas_rewrite_transcript_blocks(
+            transcription_id, user_id, _reopen)
     for linked_row in linked:
         if linked_row.get("id"):
             clear_note_history(linked_row["id"])
@@ -2433,6 +2485,13 @@ async def _run_pause_pipeline(transcription_id: str, user_id: str,
                 dirty = _dirty_reconstructable_segments(
                     transcription_id, user_id)
                 if dirty:
+                    # The pause pipeline owns this pass now; clear the
+                    # continuous dirty flag so its finally-hook debounce does
+                    # not try to start a second empty transcript job.
+                    with _CONTINUOUS_LOCK:
+                        continuous = _CONTINUOUS.get(transcription_id)
+                        if continuous and continuous.get("userId") == user_id:
+                            continuous["dirty"] = False
                     try:
                         start_transcript_job(transcription_id, user_id)
                     except (RecordingActiveError, ValueError,
@@ -2621,6 +2680,32 @@ def transcript_job_active(transcription_id: str, user_id: str) -> bool:
         )
 
 
+def transcription_mutation_busy(transcription_id: str,
+                                user_id: str) -> Optional[str]:
+    """Conflict message when a raw-segment mutation must wait for live work.
+
+    Raw edits/deletes serialize against transcript commits, note jobs and a
+    queued pause pipeline so invalidation cannot race a block writer.
+    """
+    if transcript_job_active(transcription_id, user_id):
+        return ("A transcript reconstruction is running. "
+                "Wait for it to finish before editing segments.")
+    with _JOB_LOCK:
+        note_job = _NOTE_JOBS.get(transcription_id)
+        if note_job and note_job.get("userId") == user_id \
+                and note_job.get("status") in ("queued", "running"):
+            return ("A note update is running. "
+                    "Wait for it to finish before editing segments.")
+    with _PAUSE_PIPELINES_LOCK:
+        entry = _PAUSE_PIPELINES.get(transcription_id)
+        if entry and entry.get("userId") == user_id:
+            task = entry.get("task")
+            if task is None or not task.done():
+                return ("A note update is running. "
+                        "Wait for it to finish before editing segments.")
+    return None
+
+
 def transcript_jobs_active_for_client(user_id: str, client_id: str) -> bool:
     """True when any transcription for this client has an active transcript job."""
     if not (user_id or "").strip() or not (client_id or "").strip():
@@ -2645,6 +2730,40 @@ def transcript_jobs_active_for_client(user_id: str, client_id: str) -> bool:
             userId=user_id, clientId=client_id,
         ).data() or []
     return any(row.get("id") in active_ids for row in rows)
+
+
+def live_work_busy_for_client(user_id: str,
+                              client_id: str) -> Optional[str]:
+    """Conflict message when a note job or pause pipeline is active for a client."""
+    if not (user_id or "").strip() or not (client_id or "").strip():
+        return None
+    with _JOB_LOCK:
+        note_ids = {
+            tid for tid, job in _NOTE_JOBS.items()
+            if job and job.get("userId") == user_id
+            and job.get("status") in ("queued", "running")
+        }
+    with _PAUSE_PIPELINES_LOCK:
+        for tid, entry in _PAUSE_PIPELINES.items():
+            if entry and entry.get("userId") == user_id:
+                task = entry.get("task")
+                if task is None or not task.done():
+                    note_ids.add(tid)
+    if not note_ids:
+        return None
+    driver = _require_driver()
+    with driver.session() as s:
+        rows = s.run(
+            """
+            MATCH (t:Transcription {userId: $userId, clientId: $clientId})
+            RETURN t.id AS id
+            """,
+            userId=user_id, clientId=client_id,
+        ).data() or []
+    if any(row.get("id") in note_ids for row in rows):
+        return ("A note update is running for this client. Wait for it "
+                "to finish before applying corrections.")
+    return None
 
 
 def _transcript_job_public(job: dict) -> dict:
@@ -2854,23 +2973,77 @@ async def _refresh_transcript(job: dict) -> None:
             raise ValueError("the transcription was deleted before the job ran")
         blocks = list(transcript.get("blocks") or [])
         current_revision = int(transcript.get("revision") or 0)
+        window_ids = {
+            str(segment.get("id") or "").strip()
+            for segment in window if str(segment.get("id") or "").strip()
+        }
         context = context_tail_blocks(blocks, LIVE_WINDOW // 2)
+        # Prior blocks that may be revised/merged: every unnoted block and a
+        # bounded tail of settled blocks.  Blocks intersecting this raw window
+        # are already being replaced, so they are not prior context.
+        editable_prior = []
+        seen_prior = set()
+        for existing in blocks:
+            if not isinstance(existing, dict):
+                continue
+            source_ids = {
+                str(sid).strip()
+                for sid in (existing.get("sourceSegmentIds") or [])
+                if str(sid).strip()
+            }
+            if source_ids & window_ids:
+                continue
+            modified = int(existing.get("modifiedRevision") or 0)
+            noted = int(existing.get("notedRevision") or 0)
+            if noted != modified:
+                block_id = str(existing.get("id") or "").strip()
+                if block_id and block_id not in seen_prior:
+                    seen_prior.add(block_id)
+                    editable_prior.append(existing)
+        settled = [
+            existing for existing in blocks
+            if isinstance(existing, dict)
+            and int(existing.get("modifiedRevision") or 0) > 0
+            and int(existing.get("notedRevision") or 0)
+            == int(existing.get("modifiedRevision") or 0)
+        ]
+        for existing in context_tail_blocks(settled, LIVE_WINDOW // 2):
+            source_ids = {
+                str(sid).strip()
+                for sid in (existing.get("sourceSegmentIds") or [])
+                if str(sid).strip()
+            }
+            block_id = str(existing.get("id") or "").strip()
+            if source_ids & window_ids or not block_id or block_id in seen_prior:
+                continue
+            seen_prior.add(block_id)
+            editable_prior.append(existing)
         prompt = build_reconstruct_prompt(
-            render_reconstructed_text(context), window)
+            render_reconstructed_text(context), window,
+            prior_blocks=editable_prior)
         budget = live_output_budget(
             len(prompt) + len(RECONSTRUCT_SYSTEM_PROMPT), history_chars=0)
         if not budget["ok"]:
             raise LiveNoteTooLong(
                 f"{len(window)} segment(s) do not fit the transcript window: "
                 f"{budget['reason']}")
-        parsed = await _call_live_llm(
+        parsed_result = await _call_live_llm(
             job, prompt, RECONSTRUCT_SYSTEM_PROMPT, budget["budget"],
-            parse=lambda raw, _window=window: parse_reconstruction_json(
-                raw, _window),
+            parse=lambda raw, _window=window,
+            _prior=editable_prior: parse_reconstruction_result(
+                raw, _window, prior_blocks=_prior),
             label=(f"live_transcript {transcription_id} "
                    f"w{window_index}/{total_windows}"),
             subject="transcript",
         )
+        parsed = parsed_result.get("blocks") or []
+        dropped_prior_ids = set(parsed_result.get("droppedBlockIds") or [])
+        edited_prior_ids = set(parsed_result.get("editedBlockIds") or [])
+        prior_by_id = {
+            str(item.get("id") or "").strip(): item
+            for item in editable_prior
+            if str(item.get("id") or "").strip()
+        }
 
         window_segments = {}
         seq_by_id = {}
@@ -2884,6 +3057,33 @@ async def _refresh_transcript(job: dict) -> None:
             except (TypeError, ValueError):
                 seq_by_id[sid] = position + 1
         window_ids = set(window_segments)
+        output_source_ids = {
+            str(sid).strip()
+            for content in parsed
+            for sid in (content.get("sourceSegmentIds") or [])
+            if str(sid).strip()
+        }
+        unchanged_prior_contents = set()
+        for content_index, content in enumerate(parsed):
+            content_sources = {
+                str(sid).strip()
+                for sid in (content.get("sourceSegmentIds") or [])
+                if str(sid).strip()
+            }
+            for block_id, existing in prior_by_id.items():
+                if block_id in dropped_prior_ids or block_id in edited_prior_ids:
+                    continue
+                existing_sources = {
+                    str(sid).strip()
+                    for sid in (existing.get("sourceSegmentIds") or [])
+                    if str(sid).strip()
+                }
+                if content_sources == existing_sources \
+                        and str(content.get("text") or "").strip() \
+                        == str(existing.get("text") or "").strip() \
+                        and str(content.get("speaker") or "").strip() \
+                        == str(existing.get("speaker") or "").strip():
+                    unchanged_prior_contents.add(content_index)
         by_source = {}
         retained = []
         dropped = []
@@ -2895,16 +3095,23 @@ async def _refresh_transcript(job: dict) -> None:
                 for sid in (existing.get("sourceSegmentIds") or [])
                 if str(sid).strip()
             ]
-            if set(source_ids) & window_ids:
-                for sid in source_ids:
-                    by_source.setdefault(sid, existing)
+            block_id = str(existing.get("id") or "").strip()
+            intersects_window = bool(set(source_ids) & window_ids)
+            explicit_drop = block_id in dropped_prior_ids
+            edited_prior = block_id in edited_prior_ids
+            if intersects_window or explicit_drop or edited_prior:
+                if intersects_window or edited_prior:
+                    for sid in source_ids:
+                        by_source.setdefault(sid, existing)
                 dropped.append(existing)
             else:
                 retained.append(dict(existing))
 
         new_revision = current_revision + 1
         created = []
-        for content in parsed:
+        for content_index, content in enumerate(parsed):
+            if content_index in unchanged_prior_contents:
+                continue
             source_ids = [
                 str(sid) for sid in (content.get("sourceSegmentIds") or [])]
             source_segments = [
@@ -3015,8 +3222,14 @@ async def _refresh_transcript(job: dict) -> None:
                         seen_reopen.add(sid)
                         reopen_ids.append(sid)
             if reopen_ids:
-                db_clear_transcript_segment_consumption(
-                    transcription_id, user_id, reopen_ids)
+                try:
+                    db_clear_transcript_segment_consumption(
+                        transcription_id, user_id, reopen_ids)
+                except Exception as exc:  # noqa: BLE001 -- commit already succeeded
+                    logger.warning(
+                        "live transcript: could not clear note consumption "
+                        "markers for %s after commit: %s",
+                        transcription_id, exc)
         committed_revision = int(committed.get("revision") or 0)
         with _JOB_LOCK:
             job["revision"] = committed_revision

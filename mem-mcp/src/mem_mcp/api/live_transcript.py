@@ -179,13 +179,26 @@ def context_tail_blocks(blocks, max_chars):
     return chosen
 
 
-def build_reconstruct_prompt(previous_text, dirty_segments):
+def _prior_block_label(block, index):
+    block_id = str(block.get("id") or "").strip() or f"prior-{index}"
+    source_ids = ", ".join(
+        str(sid) for sid in (block.get("sourceSegmentIds") or []) if sid)
+    modified = int(block.get("modifiedRevision") or 0)
+    noted = int(block.get("notedRevision") or 0)
+    state = "settled" if modified > 0 and noted == modified else "unnoted"
+    return (f"{index}. block {block_id} ({state}) "
+            f"sourceSegmentIds=[{source_ids}] {_render_block(block)}")
+
+
+def build_reconstruct_prompt(previous_text, dirty_segments, prior_blocks=None):
     """The exact user prompt for one reconstruction call.
 
     ``previous_text`` is the read-only rendered transcript tail; the dirty
-    segments are the only input the answer may cover, each shown with its id,
-    timestamp range, speaker and verbatim text so the model can map blocks back
-    to source segments.
+    segments are the required input the answer must cover, each shown with its
+    id, timestamp range, speaker and verbatim text.  ``prior_blocks`` are the
+    earlier blocks the answer may revise, merge or explicitly drop when the
+    new speech gives a spoken correction/editing instruction; blocks omitted
+    from that editable set remain read-only context.
     """
     previous = str(previous_text or "").strip() or "(none)"
     segment_lines = []
@@ -200,18 +213,42 @@ def build_reconstruct_prompt(previous_text, dirty_segments):
             f"[{format_timestamp(start)}-{format_timestamp(end)}] "
             f"{speaker}: {text}"
         )
-    return "\n".join([
+    prior = [item for item in (prior_blocks or []) if isinstance(item, dict)]
+    prior_lines = [
+        _prior_block_label(item, index)
+        for index, item in enumerate(prior, start=1)
+    ]
+    parts = [
         "### PREVIOUS TRANSCRIPT (READ-ONLY CONTEXT)",
         previous,
         "",
+    ]
+    if prior:
+        parts.extend([
+            "### PRIOR BLOCKS (EDITABLE ONLY FOR CONTINUATION, MERGE OR "
+            "EXPLICIT SPOKEN CORRECTION/EDITING)",
+            "\n".join(prior_lines),
+            "",
+        ])
+    parts.extend([
         "### RAW ASR SEGMENTS TO RECONSTRUCT",
         "\n".join(segment_lines) or "(none)",
         "",
         "Reconstruct all raw segments above into faithful continuous speech. "
-        "Cover every provided source segment id exactly once, honour spoken "
+        "Cover every provided raw segment id exactly once, honour spoken "
         "self-corrections, and output only the JSON object in this schema:",
         RECONSTRUCT_OUTPUT_SCHEMA,
     ])
+    if prior:
+        parts.append(
+            "Prior blocks are context: keep each unchanged unless new speech "
+            "merges with it or the speaker explicitly corrects/edits it. To "
+            "revise or merge a prior block, include its sourceSegmentIds in "
+            "the output block. If a spoken editing instruction removes a "
+            "prior block, name that prior block id in an optional "
+            "\"droppedBlockIds\" array on the same JSON object; never drop a "
+            "prior block silently.")
+    return "\n".join(parts)
 
 
 def _json_object(raw):
@@ -250,21 +287,62 @@ def _block_time(raw_value, label, index):
     return value
 
 
-def parse_reconstruction_json(raw, window_segments):
-    """Validate a reconstruction answer into content-only block dicts.
+def parse_reconstruction_result(raw, window_segments, prior_blocks=None):
+    """Validate a reconstruction answer, including optional prior-block edits.
 
-    Every window segment must be covered exactly once by blocks whose source
-    ids are known, non-empty, share one ``consumedBy`` truthiness state and do
-    not cross a raw pause boundary.  Missing block times are derived from the
-    block's source anchors and supplied times are clamped to them.  Only the
-    content keys ``speaker``, ``startSec``, ``endSec``, ``text`` and
-    ``sourceSegmentIds`` survive; storage fields such as ``id`` are assigned
-    later.  Any failure raises ``LiveNoteError`` so nothing is committed.
+    The required dirty window segments must all be covered exactly once unless
+    they belong to an explicitly dropped prior block (a spoken editing
+    instruction such as "remove the last sentence").  Prior blocks may be
+    revised or merged by naming their source ids in output blocks; omitting a
+    prior block entirely requires naming it in ``droppedBlockIds`` so no
+    context is lost silently.  Returns the content-only blocks plus the prior
+    block ids that were revised or explicitly dropped.
     """
     data = _json_object(raw)
     raw_blocks = data.get("blocks")
     if not isinstance(raw_blocks, list) or not raw_blocks:
         raise LiveNoteError("the model answer had no reconstruction blocks")
+
+    prior_list = [item for item in (prior_blocks or [])
+                  if isinstance(item, dict)]
+    prior_by_id = {}
+    prior_sources = {}
+    prior_source_blocks = {}
+    for item in prior_list:
+        block_id = str(item.get("id") or "").strip()
+        if not block_id:
+            continue
+        if block_id in prior_by_id:
+            raise LiveNoteError(
+                f"duplicate prior block id '{block_id}' in reconstruction")
+        prior_by_id[block_id] = item
+        ids = [str(sid).strip()
+               for sid in (item.get("sourceSegmentIds") or [])
+               if str(sid).strip()]
+        prior_sources[block_id] = ids
+        for sid in ids:
+            prior_source_blocks.setdefault(sid, []).append(block_id)
+
+    raw_dropped = data.get("droppedBlockIds")
+    dropped_ids = []
+    if raw_dropped is not None:
+        if not isinstance(raw_dropped, list):
+            raise LiveNoteError("droppedBlockIds must be a list of block ids")
+        for raw_id in raw_dropped:
+            if not isinstance(raw_id, str) or not raw_id.strip():
+                raise LiveNoteError("droppedBlockIds named an invalid block id")
+            block_id = raw_id.strip()
+            if block_id not in prior_by_id:
+                raise LiveNoteError(
+                    f"droppedBlockIds named unknown prior block id "
+                    f"'{block_id}'")
+            if block_id in dropped_ids:
+                raise LiveNoteError(
+                    f"droppedBlockIds repeated prior block id '{block_id}'")
+            dropped_ids.append(block_id)
+    dropped_sources = set()
+    for block_id in dropped_ids:
+        dropped_sources.update(prior_sources.get(block_id) or [])
 
     by_id = {}
     window_ids = []
@@ -280,6 +358,25 @@ def parse_reconstruction_json(raw, window_segments):
     if not window_ids:
         raise LiveNoteError("the reconstruction window had no source segments")
 
+    prior_anchors = {}
+    for block_id, item in prior_by_id.items():
+        for sid in prior_sources.get(block_id) or []:
+            if sid in by_id:
+                continue
+            anchor = prior_anchors.get(sid)
+            if anchor is None:
+                anchor = {
+                    "id": sid,
+                    "startSec": item.get("startSec", 0),
+                    "endSec": item.get("endSec", 0),
+                    "speaker": item.get("speaker") or "",
+                    "text": "",
+                    "consumedBy": None,
+                    "boundary": False,
+                }
+                prior_anchors[sid] = anchor
+            by_id[sid] = anchor
+
     run_by_id = {}
     run = 0
     for sid in window_ids:
@@ -287,6 +384,9 @@ def parse_reconstruction_json(raw, window_segments):
         if _segment_boundary(by_id[sid]):
             run += 1
     index_by_id = {sid: index for index, sid in enumerate(window_ids)}
+    for sid in prior_anchors:
+        run_by_id[sid] = run
+        index_by_id[sid] = len(index_by_id)
 
     parsed = []
     covered = set()
@@ -364,19 +464,72 @@ def parse_reconstruction_json(raw, window_segments):
             "_index": len(parsed),
         })
 
-    missing = [sid for sid in window_ids if sid not in covered]
+    covered_prior_sources = covered & set(prior_source_blocks)
+    for block_id in dropped_ids:
+        overlap = covered_prior_sources.intersection(
+            prior_sources.get(block_id) or [])
+        if overlap:
+            raise LiveNoteError(
+                f"prior block '{block_id}' was both dropped and revised")
+
+    missing = [sid for sid in window_ids
+               if sid not in covered and sid not in dropped_sources]
     if missing:
         raise LiveNoteError(
             "the reconstruction omitted source segment id(s): "
             + ", ".join(missing))
 
     parsed.sort(key=lambda block: (block["_first_index"], block["_index"]))
-    return [
+    content = [
         {key: block[key]
          for key in ("speaker", "startSec", "endSec", "text",
                      "sourceSegmentIds")}
         for block in parsed
     ]
+
+    edited_block_ids = []
+    for block_id, item in prior_by_id.items():
+        if block_id in dropped_ids:
+            continue
+        source_ids = prior_sources.get(block_id) or []
+        touching = [
+            block for block in content
+            if set(block["sourceSegmentIds"]) & set(source_ids)
+        ]
+        if not touching:
+            continue
+        unchanged = (
+            len(touching) == 1
+            and set(touching[0]["sourceSegmentIds"]) == set(source_ids)
+            and str(touching[0].get("text") or "").strip()
+            == str(item.get("text") or "").strip()
+            and str(touching[0].get("speaker") or "").strip()
+            == str(item.get("speaker") or "").strip()
+        )
+        if not unchanged:
+            edited_block_ids.append(block_id)
+
+    return {
+        "blocks": content,
+        "editedBlockIds": edited_block_ids,
+        "droppedBlockIds": dropped_ids,
+    }
+
+
+def parse_reconstruction_json(raw, window_segments, prior_blocks=None):
+    """Validate a reconstruction answer into content-only block dicts.
+
+    Every window segment must be covered exactly once by blocks whose source
+    ids are known, non-empty, share one ``consumedBy`` truthiness state and do
+    not cross a raw pause boundary, unless a prior block is explicitly dropped.
+    Missing block times are derived from the block's source anchors and
+    supplied times are clamped to them.  Only the content keys ``speaker``,
+    ``startSec``, ``endSec``, ``text`` and ``sourceSegmentIds`` survive;
+    storage fields such as ``id`` are assigned later.  Any failure raises
+    ``LiveNoteError`` so nothing is committed.
+    """
+    return parse_reconstruction_result(
+        raw, window_segments, prior_blocks=prior_blocks)["blocks"]
 
 
 def blocks_to_note_segments(blocks):

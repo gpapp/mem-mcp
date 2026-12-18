@@ -347,6 +347,65 @@ class ParseReconstructionTests(unittest.TestCase):
             ])
 
 
+    def test_prior_blocks_can_be_revised_merged_or_explicitly_dropped(self):
+        prior = [
+            {**block("b1", 1, 0, "Settled.", source_ids=["s1"]),
+             "modifiedRevision": 2, "notedRevision": 2},
+            {**block("b2", 2, 5, "Unnoted.", source_ids=["s2"]),
+             "modifiedRevision": 2, "notedRevision": 0},
+        ]
+        window = [raw("s3", 10, "actually corrected")]
+        result = lt.parse_reconstruction_result(
+            json.dumps({"blocks": [
+                {"speaker": "Ana", "text": "Settled corrected.",
+                 "sourceSegmentIds": ["s1", "s3"]},
+            ], "droppedBlockIds": ["b2"]}),
+            window, prior_blocks=prior)
+        self.assertEqual(len(result["blocks"]), 1)
+        self.assertEqual(result["blocks"][0]["sourceSegmentIds"],
+                         ["s1", "s3"])
+        self.assertIn("b1", result["editedBlockIds"])
+        self.assertEqual(result["droppedBlockIds"], ["b2"])
+
+        unchanged = lt.parse_reconstruction_result(
+            json.dumps({"blocks": [
+                {"speaker": "Ana", "text": "New.", "sourceSegmentIds": ["s3"]},
+            ]}),
+            window, prior_blocks=prior)
+        self.assertEqual(unchanged["blocks"][0]["text"], "New.")
+        self.assertEqual(unchanged["editedBlockIds"], [])
+        self.assertEqual(unchanged["droppedBlockIds"], [])
+
+    def test_prior_block_drop_validation_rejects_unknown_and_double_use(self):
+        prior = [{**block("b1", 1, 0, "Settled.", source_ids=["s1"]),
+                  "modifiedRevision": 2, "notedRevision": 2}]
+        window = [raw("s3", 10, "new")]
+        with self.assertRaisesRegex(ln.LiveNoteError, "unknown prior block"):
+            lt.parse_reconstruction_result(
+                json.dumps({"blocks": [
+                    {"speaker": "Ana", "text": "New.",
+                     "sourceSegmentIds": ["s3"]},
+                ], "droppedBlockIds": ["nope"]}),
+                window, prior_blocks=prior)
+        with self.assertRaisesRegex(ln.LiveNoteError, "both dropped and revised"):
+            lt.parse_reconstruction_result(
+                json.dumps({"blocks": [
+                    {"speaker": "Ana", "text": "New.",
+                     "sourceSegmentIds": ["s1", "s3"]},
+                ], "droppedBlockIds": ["b1"]}),
+                window, prior_blocks=prior)
+
+    def test_prompt_marks_prior_blocks_editable_and_drop_schema(self):
+        prior = [{**block("b1", 1, 0, "Settled.", source_ids=["s1"]),
+                  "modifiedRevision": 2, "notedRevision": 2}]
+        prompt = lt.build_reconstruct_prompt(
+            "Settled.", [raw("s2", 5, "actually changed")],
+            prior_blocks=prior)
+        self.assertIn("PRIOR BLOCKS", prompt)
+        self.assertIn("block b1 (settled)", prompt)
+        self.assertIn("droppedBlockIds", prompt)
+
+
 class BlocksToNoteSegmentsTests(unittest.TestCase):
     def test_blocks_to_note_segments_marks_each_block_as_paragraph_boundary(self):
         blocks = [
@@ -643,12 +702,23 @@ class TranscriptStorageTests(unittest.TestCase):
 
     def _mark_fn(self, driver):
         namespace = _lift_manager_functions(
-            ("db_mark_transcript_blocks_noted", "_parse_transcript_blocks"),
+            ("db_mark_transcript_blocks_noted",
+             "_cas_rewrite_transcript_blocks",
+             "db_get_transcript", "_transcript_dict", "_stamp",
+             "_parse_transcript_blocks"),
             _require_driver=lambda: driver,
             json=json,
             Optional=object,
         )
         return namespace["db_mark_transcript_blocks_noted"]
+
+    def _snapshot_row(self, blocks):
+        return _FakeResult(single={
+            "text": lt.render_reconstructed_text(blocks),
+            "revision": 3, "throughSeq": 3,
+            "blocks": json.dumps(blocks),
+            "updatedAt": "stamped",
+        })
 
     def test_mark_transcript_blocks_noted_updates_only_matching_revisions(self):
         stored = [
@@ -666,11 +736,19 @@ class TranscriptStorageTests(unittest.TestCase):
         writes = []
 
         def handler(query, params):
-            if "RETURN t.reconstructedBlocks AS blocks" in query:
-                return _FakeResult(single={"blocks": json.dumps(stored)})
-            if "SET t.reconstructedBlocks = $blocks" in query:
+            if "RETURN t.reconstructedText AS text" in query:
+                return _FakeResult(single={
+                    "text": lt.render_reconstructed_text(stored),
+                    "revision": 3, "throughSeq": 3,
+                    "blocks": json.dumps(stored),
+                    "updatedAt": "stamped",
+                })
+            if "RETURN count(t) AS written" in query:
+                self.assertEqual(params["baseRevision"], 3)
+                self.assertEqual(params["expectedBlocks"],
+                                 json.dumps(stored, ensure_ascii=False))
                 writes.append(params)
-                return _FakeResult()
+                return _FakeResult(single={"written": 1})
             raise AssertionError(query)
 
         driver = _FakeDriver(handler)
@@ -688,8 +766,15 @@ class TranscriptStorageTests(unittest.TestCase):
         self.assertEqual(by_id["b3"]["notedRevision"], 2)
         self.assertEqual(by_id["b4"]["notedRevision"], 0)
         self.assertEqual(by_id["b5"]["notedRevision"], 1)
-        write_query = driver.sessions[0].queries[-1][0]
+        write_query, _write_params = next(
+            (query, params) for session in driver.sessions
+            for query, params in session.queries
+            if "SET t.reconstructedBlocks = $blocks" in query)
         self.assertIn("SET t.reconstructedBlocks = $blocks", write_query)
+        self.assertIn("coalesce(t.reconstructedRevision, 0) = $baseRevision",
+                      write_query)
+        self.assertIn("coalesce(t.reconstructedBlocks, '[]') = $expectedBlocks",
+                      write_query)
         self.assertNotIn("t.reconstructedText =", write_query)
         self.assertNotIn("t.reconstructedRevision =", write_query)
 
@@ -705,11 +790,16 @@ class TranscriptStorageTests(unittest.TestCase):
         writes = []
 
         def handler(query, params):
-            if "RETURN t.reconstructedBlocks AS blocks" in query:
-                return _FakeResult(single={"blocks": json.dumps(stored)})
-            if "SET t.reconstructedBlocks = $blocks" in query:
+            if "RETURN t.reconstructedText AS text" in query:
+                return _FakeResult(single={
+                    "text": lt.render_reconstructed_text(stored),
+                    "revision": 3, "throughSeq": 3,
+                    "blocks": json.dumps(stored),
+                    "updatedAt": "stamped",
+                })
+            if "RETURN count(t) AS written" in query:
                 writes.append(params)
-                return _FakeResult()
+                return _FakeResult(single={"written": 1})
             raise AssertionError(query)
 
         driver = _FakeDriver(handler)
@@ -732,7 +822,7 @@ class TranscriptStorageTests(unittest.TestCase):
             {**block("b2", 2, 5, "Second."),
              "modifiedRevision": 4, "notedRevision": 0},
         ]
-        linked_rows = [{"id": "tr-1", "blocks": json.dumps(blocks)}]
+        linked_rows = [{"id": "tr-1"}]
         histories = []
 
         def handler(query, params):
@@ -740,22 +830,34 @@ class TranscriptStorageTests(unittest.TestCase):
                 return _FakeResult(single={"released": 2})
             if "REMOVE t.noteId" in query:
                 return _FakeResult(rows=linked_rows)
+            if "RETURN t.reconstructedText AS text" in query:
+                return _FakeResult(single={
+                    "text": lt.render_reconstructed_text(blocks),
+                    "revision": 3, "throughSeq": 3,
+                    "blocks": json.dumps(blocks),
+                    "updatedAt": "stamped",
+                })
             if "SET t.reconstructedBlocks = $blocks" in query:
-                return _FakeResult()
+                return _FakeResult(single={"written": 1})
             raise AssertionError(query)
 
         driver = _FakeDriver(handler)
         namespace = _lift_manager_functions(
-            ("release_note_segments", "_parse_transcript_blocks"),
+            ("release_note_segments", "_parse_transcript_blocks",
+             "_cas_rewrite_transcript_blocks", "db_get_transcript",
+             "_transcript_dict", "_stamp"),
             _require_driver=lambda: driver,
             json=json,
+            Optional=object,
             clear_note_history=lambda tid: histories.append(tid),
         )
         released = namespace["release_note_segments"]("note-1", "alice")
         self.assertEqual(released, 2)
         self.assertEqual(histories, ["tr-1"])
 
-        queries = driver.sessions[0].queries
+        queries = [
+            pair for session in driver.sessions for pair in session.queries
+        ]
         linked_index = next(
             index for index, (query, _) in enumerate(queries)
             if "REMOVE t.noteId" in query)
@@ -766,8 +868,12 @@ class TranscriptStorageTests(unittest.TestCase):
                         msg="blocks must be cleared after collecting links")
         linked_query = queries[linked_index][0]
         self.assertIn("RETURN t.id AS id", linked_query)
-        self.assertIn("t.reconstructedBlocks AS blocks", linked_query)
-        update_params = queries[update_index][1]
+        self.assertNotIn("reconstructedBlocks", linked_query)
+        update_query, update_params = queries[update_index]
+        self.assertIn("coalesce(t.reconstructedRevision, 0) = $baseRevision",
+                      update_query)
+        self.assertIn("coalesce(t.reconstructedBlocks, '[]') = $expectedBlocks",
+                      update_query)
         self.assertEqual(update_params["id"], "tr-1")
         self.assertEqual(update_params["userId"], "alice")
         saved = json.loads(update_params["blocks"])
@@ -777,26 +883,128 @@ class TranscriptStorageTests(unittest.TestCase):
 
     def test_release_note_segments_tolerates_malformed_block_json(self):
         histories = []
-        linked_rows = [{"id": "tr-1", "blocks": "{not json"}]
+        linked_rows = [{"id": "tr-1"}]
 
         def handler(query, params):
             if "REMOVE seg.consumedBy, seg.consumedAt" in query:
                 return _FakeResult(single={"released": 1})
             if "REMOVE t.noteId" in query:
                 return _FakeResult(rows=linked_rows)
+            if "RETURN t.reconstructedText AS text" in query:
+                return _FakeResult(single={
+                    "text": "", "revision": 0, "throughSeq": 0,
+                    "blocks": "{not json", "updatedAt": "stamped",
+                })
             if "SET t.reconstructedBlocks = $blocks" in query:
                 raise AssertionError("malformed blocks should not be rewritten")
             raise AssertionError(query)
 
         driver = _FakeDriver(handler)
         namespace = _lift_manager_functions(
-            ("release_note_segments", "_parse_transcript_blocks"),
+            ("release_note_segments", "_parse_transcript_blocks",
+             "_cas_rewrite_transcript_blocks", "db_get_transcript",
+             "_transcript_dict", "_stamp"),
             _require_driver=lambda: driver,
             json=json,
+            Optional=object,
             clear_note_history=lambda tid: histories.append(tid),
         )
         self.assertEqual(
             namespace["release_note_segments"]("note-1", "alice"), 1)
+        self.assertEqual(histories, ["tr-1"])
+
+    def test_mark_noted_retries_and_cannot_settle_reopened_block(self):
+        initial = [{**block("b1", 1, 0, "A"),
+                    "modifiedRevision": 2, "notedRevision": 0}]
+        newer = [{**block("b1", 1, 0, "A edited"),
+                  "modifiedRevision": 3, "notedRevision": 0}]
+        state = {"transcript": transcript_snapshot(
+            initial, revision=2, throughSeq=1)}
+        attempts = []
+
+        def handler(query, params):
+            if "RETURN t.reconstructedText AS text" in query:
+                snap = state["transcript"]
+                return _FakeResult(single={
+                    "text": snap["text"], "revision": snap["revision"],
+                    "throughSeq": snap["throughSeq"],
+                    "blocks": json.dumps(snap["blocks"]),
+                    "updatedAt": "stamped",
+                })
+            if "RETURN count(t) AS written" in query:
+                attempts.append(params)
+                state["transcript"] = transcript_snapshot(
+                    newer, revision=3, throughSeq=1)
+                return _FakeResult(single={"written": 0})
+            raise AssertionError(query)
+
+        driver = _FakeDriver(handler)
+        changed = self._mark_fn(driver)("tr-1", "alice", {"b1": 2})
+        self.assertEqual(changed, 0)
+        self.assertEqual(len(attempts), 1)
+        self.assertEqual(attempts[0]["baseRevision"], 2)
+        self.assertEqual(attempts[0]["expectedBlocks"],
+                         json.dumps(initial, ensure_ascii=False))
+        self.assertEqual(state["transcript"]["revision"], 3)
+        self.assertEqual(state["transcript"]["blocks"][0]["notedRevision"], 0)
+
+    def test_release_note_retries_and_preserves_newer_transcript_commit(self):
+        initial = [{**block("b1", 1, 0, "A"),
+                    "modifiedRevision": 2, "notedRevision": 2}]
+        newer = [
+            {**block("b1", 1, 0, "A revised"),
+             "modifiedRevision": 3, "notedRevision": 3},
+            {**block("b2", 2, 5, "B new"),
+             "modifiedRevision": 3, "notedRevision": 3},
+        ]
+        state = {"transcript": transcript_snapshot(
+            initial, revision=2, throughSeq=2)}
+        attempts = []
+        histories = []
+
+        def handler(query, params):
+            if "REMOVE seg.consumedBy, seg.consumedAt" in query:
+                return _FakeResult(single={"released": 1})
+            if "REMOVE t.noteId" in query:
+                return _FakeResult(rows=[{"id": "tr-1"}])
+            if "RETURN t.reconstructedText AS text" in query:
+                snap = state["transcript"]
+                return _FakeResult(single={
+                    "text": snap["text"], "revision": snap["revision"],
+                    "throughSeq": snap["throughSeq"],
+                    "blocks": json.dumps(snap["blocks"]),
+                    "updatedAt": "stamped",
+                })
+            if "RETURN count(t) AS written" in query:
+                attempts.append(params)
+                if len(attempts) == 1:
+                    state["transcript"] = transcript_snapshot(
+                        newer, revision=3, throughSeq=2)
+                    return _FakeResult(single={"written": 0})
+                return _FakeResult(single={"written": 1})
+            raise AssertionError(query)
+
+        driver = _FakeDriver(handler)
+        namespace = _lift_manager_functions(
+            ("release_note_segments", "_parse_transcript_blocks",
+             "_cas_rewrite_transcript_blocks", "db_get_transcript",
+             "_transcript_dict", "_stamp"),
+            _require_driver=lambda: driver,
+            json=json, Optional=object,
+            clear_note_history=lambda tid: histories.append(tid),
+        )
+        self.assertEqual(
+            namespace["release_note_segments"]("note-1", "alice"), 1)
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(attempts[0]["baseRevision"], 2)
+        self.assertEqual(attempts[1]["baseRevision"], 3)
+        self.assertEqual(attempts[1]["expectedBlocks"],
+                         json.dumps(newer, ensure_ascii=False))
+        saved = json.loads(attempts[1]["blocks"])
+        self.assertEqual([item["id"] for item in saved], ["b1", "b2"])
+        self.assertEqual([item["text"] for item in saved],
+                         ["A revised", "B new"])
+        self.assertEqual([item["notedRevision"] for item in saved], [0, 0])
         self.assertEqual(histories, ["tr-1"])
 
 
@@ -812,16 +1020,15 @@ class TranscriptInvalidationTests(unittest.TestCase):
                 rows = [{"id": sid} for sid in order
                         if sid in wanted and sid in existing]
                 return _FakeResult(rows=rows)
-            if "SET t.reconstructedBlocks = $blocks" in query:
-                if events is not None:
-                    events.append(("writeBlocks", params["blocks"]))
-                return _FakeResult()
             raise AssertionError(query)
 
         return _FakeDriver(handler)
 
-    def _invalidate(self, driver, transcript, commit=None, events=None):
+    def _invalidate(self, driver, transcript, commit=None,
+                    events=None, use_default=False):
         calls = []
+        if use_default:
+            commit = None
 
         def fake_commit(transcription_id, user_id, blocks,
                         included_segment_ids, through_seq, base_revision):
@@ -836,7 +1043,14 @@ class TranscriptInvalidationTests(unittest.TestCase):
             calls.append(call)
             if events is not None:
                 events.append(("commit", call))
-            return commit
+            if commit is not None:
+                return commit
+            return transcript_snapshot(
+                [dict(item) for item in blocks],
+                revision=base_revision + 1,
+                throughSeq=through_seq,
+                text=lt.render_reconstructed_text(blocks),
+            )
 
         namespace = _lift_manager_functions(
             ("db_invalidate_transcript_segments",),
@@ -865,10 +1079,18 @@ class TranscriptInvalidationTests(unittest.TestCase):
         result = invalidate("tr-1", "alice", ["s1"])
         self.assertEqual(result["dirtySegmentIds"], ["s1", "s2"])
         self.assertEqual(result["removedBlockIds"], [])
-        self.assertEqual(calls, [])
-        self.assertEqual(result["transcript"]["revision"], 4)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0]["base_revision"], 4)
+        self.assertEqual(calls[0]["included_segment_ids"], [])
+        self.assertEqual(result["transcript"]["revision"], 5)
         self.assertEqual(
-            result["transcript"]["blocks"][0]["sourceSegmentIds"], ["s2"])
+            calls[0]["blocks"][0]["sourceSegmentIds"], ["s2"])
+        self.assertEqual(calls[0]["blocks"][0]["modifiedRevision"], 5)
+        self.assertEqual(calls[0]["blocks"][0]["notedRevision"], 0)
+        self.assertEqual(
+            calls[0]["blocks"][0]["sourceSegmentIds"], ["s2"])
+        self.assertEqual(
+            calls[0]["blocks"][1]["sourceSegmentIds"], ["s3"])
 
         reset_query, reset_params = driver.sessions[0].queries[0]
         self.assertIn("SET seg.reconstructedRevision = 0", reset_query)
@@ -879,14 +1101,6 @@ class TranscriptInvalidationTests(unittest.TestCase):
         self.assertEqual(reset_params["segmentIds"], ["s1", "s2"])
         self.assertEqual(reset_params["id"], "tr-1")
         self.assertEqual(reset_params["userId"], "alice")
-
-        write_query, write_params = driver.sessions[0].queries[1]
-        self.assertIn("SET t.reconstructedBlocks = $blocks", write_query)
-        self.assertNotIn("t.reconstructedText =", write_query)
-        self.assertNotIn("t.reconstructedRevision =", write_query)
-        saved = json.loads(write_params["blocks"])
-        self.assertEqual(saved[0]["sourceSegmentIds"], ["s2"])
-        self.assertEqual(saved[1]["sourceSegmentIds"], ["s3"])
 
     def test_deleting_all_sources_of_a_block_drops_it_and_commits(self):
         blocks = [
@@ -937,13 +1151,16 @@ class TranscriptInvalidationTests(unittest.TestCase):
         result = invalidate("tr-1", "alice", ["s1"])
         self.assertEqual(result["dirtySegmentIds"], ["s2"])
         self.assertEqual(result["removedBlockIds"], [])
-        self.assertEqual(calls, [])
+        self.assertEqual(len(calls), 1)
         self.assertEqual(
             result["transcript"]["blocks"][0]["sourceSegmentIds"], ["s2"])
-        saved = json.loads(driver.sessions[0].queries[1][1]["blocks"])
-        self.assertEqual(saved[0]["sourceSegmentIds"], ["s2"])
+        self.assertEqual(
+            result["transcript"]["blocks"][0]["modifiedRevision"], 3)
+        self.assertEqual(result["transcript"]["blocks"][0]["notedRevision"], 0)
+        self.assertEqual(
+            calls[0]["blocks"][0]["sourceSegmentIds"], ["s2"])
         self.assertEqual([event[0] for event in events],
-                         ["reset", "writeBlocks"])
+                         ["reset", "commit"])
 
     def test_editing_a_sole_source_drops_block_but_keeps_source_dirty(self):
         blocks = [
@@ -989,6 +1206,76 @@ class TranscriptInvalidationTests(unittest.TestCase):
         })
         self.assertEqual(driver.queries, [])
         self.assertEqual(calls, [])
+
+    def test_invalidation_retries_after_commit_conflict(self):
+        blocks = [
+            {**block("b1", 1, 0, "One two.", source_ids=["s1", "s2"]),
+             "modifiedRevision": 4, "notedRevision": 4},
+        ]
+        state = {"transcript": transcript_snapshot(
+            blocks, revision=4, throughSeq=2)}
+        attempts = []
+
+        def fake_commit(transcription_id, user_id, blocks,
+                        included_segment_ids, through_seq, base_revision):
+            attempts.append((base_revision, blocks))
+            if len(attempts) == 1:
+                return None
+            committed = transcript_snapshot(
+                [dict(item) for item in blocks],
+                revision=base_revision + 1,
+                throughSeq=through_seq,
+                text=lt.render_reconstructed_text(blocks),
+            )
+            state["transcript"] = committed
+            return committed
+
+        driver = self._driver({"s1", "s2"})
+        namespace = _lift_manager_functions(
+            ("db_invalidate_transcript_segments",),
+            _require_driver=lambda: driver,
+            db_get_transcript=lambda tid, uid: state["transcript"],
+            db_commit_transcript_revision=fake_commit,
+            json=json, Optional=object,
+        )
+        result = namespace["db_invalidate_transcript_segments"](
+            "tr-1", "alice", ["s1"])
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(result["dirtySegmentIds"], ["s1", "s2"])
+        self.assertEqual(result["removedBlockIds"], [])
+        self.assertEqual(result["transcript"]["revision"], 5)
+        self.assertEqual(
+            result["transcript"]["blocks"][0]["sourceSegmentIds"], ["s2"])
+        self.assertEqual(
+            result["transcript"]["blocks"][0]["modifiedRevision"], 5)
+        self.assertEqual(
+            result["transcript"]["blocks"][0]["notedRevision"], 0)
+
+    def test_invalidation_persistent_conflict_raises_not_stale_success(self):
+        blocks = [
+            {**block("b1", 1, 0, "Edited.", source_ids=["s1"]),
+             "modifiedRevision": 2, "notedRevision": 2},
+        ]
+        transcript = transcript_snapshot(blocks, revision=2, throughSeq=1)
+        driver = self._driver({"s1"})
+        calls = []
+
+        def fake_commit(*args, **kwargs):
+            calls.append(args)
+            return None
+
+        namespace = _lift_manager_functions(
+            ("db_invalidate_transcript_segments",),
+            _require_driver=lambda: driver,
+            db_get_transcript=lambda tid, uid: transcript,
+            db_commit_transcript_revision=fake_commit,
+            json=json, Optional=object,
+        )
+        with self.assertRaisesRegex(RuntimeError, "transcript changed"):
+            namespace["db_invalidate_transcript_segments"](
+                "tr-1", "alice", ["s1"])
+        self.assertEqual(len(calls), 5)
+        self.assertTrue(driver.sessions)
 
 
 def reconstruct_reply(prompt, texts=None):
@@ -1262,6 +1549,7 @@ class _TranscriptJobHarness:
             "context_tail_blocks": lt.context_tail_blocks,
             "build_reconstruct_prompt": lt.build_reconstruct_prompt,
             "parse_reconstruction_json": lt.parse_reconstruction_json,
+            "parse_reconstruction_result": lt.parse_reconstruction_result,
             "segment_windows": ln.segment_windows,
             "live_output_budget": ln.live_output_budget,
             "_JOB_LOCK": threading.Lock(),
@@ -1647,6 +1935,165 @@ class TranscriptJobTests(unittest.TestCase):
         )
         self.assertEqual(sole.segments[1]["reconstructedRevision"], 4)
         self.assertIsNone(sole.segments[1]["consumedBy"])
+
+    def test_new_batch_merges_unnoted_prior_block_and_keeps_raw_unchanged(self):
+        old_blocks = [
+            {**block("b1", 1, 0, "We should meet.",
+                     source_ids=["s1"]),
+             "modifiedRevision": 1, "notedRevision": 0},
+        ]
+        transcript = transcript_snapshot(
+            old_blocks, revision=1, throughSeq=1,
+            text=lt.render_reconstructed_text(old_blocks),
+            updatedAt="2026-12-18T10:00:00+00:00",
+        )
+        harness = _TranscriptJobHarness(
+            [
+                {**raw("s1", 0, "we should meet", end=5),
+                 "seq": 1, "reconstructedRevision": 1},
+                {**raw("s2", 5, "on tuesday", end=10),
+                 "seq": 2, "reconstructedRevision": 0},
+            ],
+            transcript=transcript,
+            llm_reply=lambda call, _h: json.dumps({"blocks": [{
+                "speaker": "Ana",
+                "text": "We should meet on Tuesday.",
+                "sourceSegmentIds": ["s1", "s2"],
+            }]}),
+        )
+        namespace = harness.namespace()
+        self._run_job(namespace)
+        prompt = harness.llm_calls[0]["prompt"]
+        self.assertIn("PRIOR BLOCKS", prompt)
+        self.assertIn("block b1", prompt)
+        self.assertIn("sourceSegmentIds=[s1]", prompt)
+        self.assertEqual(len(harness.commits), 1)
+        self.assertEqual(harness.commits[0]["base_revision"], 1)
+        self.assertEqual(harness.commits[0]["included_segment_ids"], ["s2"])
+        blocks = harness.transcript["blocks"]
+        self.assertEqual(len(blocks), 1)
+        self.assertEqual(blocks[0]["text"], "We should meet on Tuesday.")
+        self.assertEqual(blocks[0]["sourceSegmentIds"], ["s1", "s2"])
+        self.assertEqual(blocks[0]["modifiedRevision"], 2)
+        self.assertEqual(blocks[0]["notedRevision"], 0)
+        self.assertEqual(
+            [segment["text"] for segment in harness.segments],
+            ["we should meet", "on tuesday"])
+
+    def test_new_batch_spoken_correction_rewrites_settled_block(self):
+        old_blocks = [
+            {**block("b1", 1, 0, "Meet Tuesday.",
+                     source_ids=["s1"]),
+             "modifiedRevision": 2, "notedRevision": 2},
+        ]
+        transcript = transcript_snapshot(
+            old_blocks, revision=2, throughSeq=1,
+            text=lt.render_reconstructed_text(old_blocks),
+            updatedAt="2026-12-18T10:00:00+00:00",
+        )
+        harness = _TranscriptJobHarness(
+            [
+                {**raw("s1", 0, "meet tuesday", end=5,
+                       consumedBy="note-1"),
+                 "seq": 1, "reconstructedRevision": 2},
+                {**raw("s2", 5, "actually wednesday", end=10),
+                 "seq": 2, "reconstructedRevision": 0},
+            ],
+            transcript=transcript,
+            llm_reply=lambda call, _h: json.dumps({"blocks": [{
+                "speaker": "Ana",
+                "text": "Meet Wednesday.",
+                "sourceSegmentIds": ["s1", "s2"],
+            }]}),
+        )
+        namespace = harness.namespace()
+        self._run_job(namespace)
+        self.assertIn("block b1 (settled)", harness.llm_calls[0]["prompt"])
+        self.assertEqual(len(harness.commits), 1)
+        self.assertEqual(harness.commits[0]["base_revision"], 2)
+        blocks = harness.transcript["blocks"]
+        self.assertEqual(len(blocks), 1)
+        self.assertEqual(blocks[0]["text"], "Meet Wednesday.")
+        self.assertEqual(blocks[0]["sourceSegmentIds"], ["s1", "s2"])
+        self.assertEqual(blocks[0]["modifiedRevision"], 3)
+        self.assertEqual(blocks[0]["notedRevision"], 0)
+        self.assertEqual(harness.consumption_cleared, [["s1"]])
+        self.assertEqual([segment["text"] for segment in harness.segments],
+                         ["meet tuesday", "actually wednesday"])
+
+    def test_new_batch_explicit_drop_removes_prior_block(self):
+        old_blocks = [
+            {**block("b1", 1, 0, "Delete this sentence.",
+                     source_ids=["s1"]),
+             "modifiedRevision": 2, "notedRevision": 2},
+        ]
+        transcript = transcript_snapshot(
+            old_blocks, revision=2, throughSeq=1,
+            text=lt.render_reconstructed_text(old_blocks),
+        )
+        harness = _TranscriptJobHarness(
+            [
+                {**raw("s1", 0, "delete this sentence", end=5,
+                       consumedBy="note-1"),
+                 "seq": 1, "reconstructedRevision": 2},
+                {**raw("s2", 5, "remove the last sentence", end=10),
+                 "seq": 2, "reconstructedRevision": 0},
+            ],
+            transcript=transcript,
+            llm_reply=lambda call, _h: json.dumps({
+                "blocks": [{
+                    "speaker": "Ana",
+                    "text": "Okay.",
+                    "sourceSegmentIds": ["s2"],
+                }],
+                "droppedBlockIds": ["b1"],
+            }),
+        )
+        namespace = harness.namespace()
+        self._run_job(namespace)
+        self.assertEqual(len(harness.commits), 1)
+        blocks = harness.transcript["blocks"]
+        self.assertEqual(len(blocks), 1)
+        self.assertEqual(blocks[0]["text"], "Okay.")
+        self.assertEqual(blocks[0]["sourceSegmentIds"], ["s2"])
+        self.assertEqual(harness.consumption_cleared, [["s1"]])
+
+    def test_post_commit_marker_clear_failure_does_not_flip_job_to_error(self):
+        old_blocks = [
+            {**block("b1", 1, 0, "Old.",
+                     source_ids=["s1"]),
+             "modifiedRevision": 2, "notedRevision": 2},
+        ]
+        transcript = transcript_snapshot(
+            old_blocks, revision=2, throughSeq=1,
+            text=lt.render_reconstructed_text(old_blocks),
+        )
+        harness = _TranscriptJobHarness(
+            [{**raw("s1", 0, "corrected raw", end=5,
+                    consumedBy="note-1"),
+              "seq": 1, "reconstructedRevision": 0}],
+            transcript=transcript,
+            llm_reply=lambda call, _h: json.dumps({"blocks": [{
+                "speaker": "Ana", "text": "Corrected raw.",
+                "sourceSegmentIds": ["s1"],
+            }]}),
+        )
+
+        def fail_clear(*args):
+            raise RuntimeError("transient consumption marker failure")
+
+        harness.clear_consumption = fail_clear
+        namespace = harness.namespace()
+        job = self._run_job(namespace)
+        self.assertEqual(job["status"], "done")
+        self.assertEqual(harness.commits and len(harness.commits), 1)
+        self.assertEqual(harness.transcript["revision"], 3)
+        self.assertEqual(harness.transcript["blocks"][0]["text"],
+                         "Corrected raw.")
+        self.assertTrue(any(
+            "could not clear note consumption" in message
+            for message in harness.warnings), msg=harness.logs)
+        self.assertEqual(harness.errors, [])
 
     def test_transcript_job_failure_leaves_previous_transcript_intact(self):
         old_blocks = [
@@ -2207,6 +2654,155 @@ class LiveApiRouteTests(unittest.TestCase):
         self.assertEqual(scheduled, [])
         self.assertEqual(notified, [])
 
+    def test_raw_segment_mutation_refuses_note_or_pause_job_conflict(self):
+        mutations = []
+        mem = types.SimpleNamespace(
+            LIVE_GATE=types.SimpleNamespace(is_recording=lambda uid: False),
+            LIVE_BACKGROUND_SUMMARIZE=False,
+            transcription_mutation_busy=lambda tid, uid: (
+                "A note update is running. Wait for it to finish before editing segments."),
+            db_update_segment=lambda *a: mutations.append(a) or {},
+            db_delete_segment=lambda *a: mutations.append(a) or True,
+            db_invalidate_transcript_segments=lambda *a: {"dirtySegmentIds": [],
+                                                          "removedBlockIds": []},
+            db_get_transcription=lambda tid, uid: {"id": tid, "status": "paused"},
+            schedule_note_pipeline=lambda *a: None,
+        )
+        ns = _gui_route_namespace(mem)
+        gui_functions({"api_update_live_segment", "api_delete_live_segment"}, ns)
+        request = types.SimpleNamespace()
+        body = types.SimpleNamespace(text="changed", speaker="Ana")
+        for route, args in (
+            ("api_update_live_segment", (request, "tr-1", "s1", body)),
+            ("api_delete_live_segment", (request, "tr-1", "s1")),
+        ):
+            with self.subTest(route=route):
+                with self.assertRaises(_HttpError) as caught:
+                    asyncio.run(ns[route](*args))
+                self.assertEqual(caught.exception.status_code, 409)
+                self.assertIn("note update is running",
+                              caught.exception.detail.lower())
+        self.assertEqual(mutations, [])
+
+    def test_correction_apply_offloads_active_check_and_refuses_note_job(self):
+        import ast
+        source = self._read("src/mem_mcp/api/gui.py")
+        tree = ast.parse(source)
+        node = next(n for n in tree.body
+                    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and n.name == "api_apply_corrections")
+        route_body = ast.get_source_segment(source, node)
+        self.assertIn(
+            "await asyncio.to_thread(\n            mem.transcript_jobs_active_for_client",
+            route_body)
+
+        applied = []
+        async def fake_apply(uid, cid):
+            applied.append((uid, cid))
+            return {"ok": True}
+
+        mem = types.SimpleNamespace(
+            claim_maintenance=lambda uid, reason: True,
+            release_maintenance=lambda uid: None,
+            transcript_jobs_active_for_client=lambda uid, cid: False,
+            live_work_busy_for_client=lambda uid, cid: (
+                "A note update is running for this client."),
+            db_apply_corrections_to_client=fake_apply,
+        )
+        ns = _gui_route_namespace(mem)
+        gui_functions({"api_apply_corrections"}, ns)
+        request = types.SimpleNamespace()
+        body = types.SimpleNamespace(clientId="c1")
+        with self.assertRaises(_HttpError) as caught:
+            asyncio.run(ns["api_apply_corrections"](request, body))
+        self.assertEqual(caught.exception.status_code, 409)
+        self.assertEqual(applied, [])
+
+    def test_correction_sweep_isolates_failures_and_only_schedules_dirty_paused(self):
+        writes = []
+        invalidations = []
+        scheduled = []
+        notified = []
+
+        def sweep_handler(query, params):
+            if "SET s.text" in query:
+                writes.append((params["id"], params["text"]))
+                return _FakeResult()
+            raise AssertionError(f"unexpected query: {query}")
+
+        class Gate:
+            recording = False
+            def is_recording(self, user_id):
+                return self.recording
+
+        gate = Gate()
+        statuses = {"tr-1": "paused", "tr-2": "paused", "tr-3": "processing"}
+
+        def invalidate(tid, uid, ids):
+            invalidations.append((tid, uid, list(ids)))
+            if tid == "tr-1":
+                raise RuntimeError("transient graph failure")
+            if tid == "tr-3":
+                return {"dirtySegmentIds": [], "removedBlockIds": [],
+                        "transcript": {}}
+            return {"dirtySegmentIds": list(ids), "removedBlockIds": [],
+                    "transcript": {}}
+
+        async def fake_notify(tid, uid):
+            notified.append((tid, uid))
+            return True
+
+        async def noop_update(*a, **k):
+            return True
+
+        namespace = _lift_manager_functions(
+            ["db_apply_corrections_to_client"],
+            _require_driver=lambda: _FakeDriver(sweep_handler),
+            _correction_target=lambda uid, cid: {"id": cid, "name": "Client"},
+            db_client_correction_rules=lambda uid, cid: [
+                {"wrong": "1dp", "right": "OneDP"}],
+            _correction_candidates=lambda uid, cid: (
+                [
+                    {"id": "s1", "text": "the 1dp", "transcriptionId": "tr-1"},
+                    {"id": "s2", "text": "again 1dp", "transcriptionId": "tr-2"},
+                    {"id": "s3", "text": "still 1dp", "transcriptionId": "tr-3"},
+                ],
+                [], [],
+            ),
+            apply_corrections=apply_corrections,
+            logger=types.SimpleNamespace(
+                info=lambda *a: None, warning=lambda *a: None),
+            db_invalidate_transcript_segments=invalidate,
+            db_get_transcription=lambda tid, uid: {
+                "id": tid, "status": statuses[tid]},
+            schedule_note_pipeline=lambda *a: scheduled.append(a),
+            notify_live_segments_stored=fake_notify,
+            LIVE_GATE=gate,
+            LIVE_BACKGROUND_SUMMARIZE=False,
+            asyncio=asyncio,
+        )
+        result = asyncio.run(namespace["db_apply_corrections_to_client"](
+            "alice", "c1", update_diary=noop_update,
+            update_memory=noop_update))
+        self.assertEqual(invalidations, [
+            ("tr-1", "alice", ["s1"]), ("tr-2", "alice", ["s2"]),
+            ("tr-3", "alice", ["s3"])])
+        self.assertEqual(scheduled, [("tr-2", "alice", "unconsumed")])
+        self.assertEqual(result["transcripts"], {
+            "scanned": 3, "invalidated": 2, "scheduled": 1, "errors": 1})
+        self.assertEqual(notified, [])
+
+        # Background recording notifies only when invalidation dirtied blocks.
+        scheduled.clear()
+        notified.clear()
+        gate.recording = True
+        namespace["LIVE_BACKGROUND_SUMMARIZE"] = True
+        asyncio.run(namespace["db_apply_corrections_to_client"](
+            "alice", "c1", update_diary=noop_update,
+            update_memory=noop_update))
+        self.assertEqual(notified, [("tr-2", "alice")])
+        self.assertEqual(scheduled, [])
+
     def test_delete_transcription_refuses_while_transcript_job_active(self):
         deleted = []
         state = {"active": True}
@@ -2512,6 +3108,8 @@ class LiveApiRouteTests(unittest.TestCase):
                 invalidations.append((tid, uid, list(ids))) or {
                     "dirtySegmentIds": list(ids), "removedBlockIds": [],
                     "transcript": {}}),
+            db_get_transcription=lambda tid, uid: {
+                "id": tid, "status": "paused"},
             schedule_note_pipeline=lambda *a: scheduled.append(a),
             notify_live_segments_stored=fake_notify,
             LIVE_GATE=gate,
@@ -2536,7 +3134,9 @@ class LiveApiRouteTests(unittest.TestCase):
         self.assertEqual(result["segments"]["changed"], 2)
         self.assertEqual(set(result), {
             "clientId", "clientName", "ruleCount",
-            "segments", "entries", "facts"})
+            "segments", "entries", "facts", "transcripts"})
+        self.assertEqual(result["transcripts"], {
+            "scanned": 2, "invalidated": 2, "scheduled": 2, "errors": 0})
 
         # Recording in background mode notifies the continuous debounce rather
         # than running the paused note pipeline.
@@ -3020,6 +3620,28 @@ class PausePipelineTests(unittest.TestCase):
         self.assertEqual(len(harness.note_starts), 1)
         self.assertEqual(harness.note_starts[0]["commits"], 1)
         self.assertEqual(harness.note_starts[0]["dirty"], 0)
+
+    def test_pause_pipeline_clears_continuous_dirty_before_starting_job(self):
+        harness = _TranscriptJobHarness(
+            [raw("s1", 0, "new speech")], background=True)
+        namespace = harness.namespace()
+        namespace["_CONTINUOUS"]["tr-1"] = {
+            "userId": "alice", "dirty": True, "timer": None,
+        }
+
+        async def scenario():
+            await self._schedule_and_await(namespace)
+
+        asyncio.run(scenario())
+        self.assertEqual(len(harness.commits), 1)
+        self.assertEqual(len(harness.note_starts), 1)
+        self.assertFalse(namespace["_CONTINUOUS"]["tr-1"]["dirty"])
+        self.assertFalse(any("continuous transcript job skipped" in message
+                             for message in harness.warnings),
+                         msg=harness.logs)
+        self.assertFalse(any("There is no speech to reconstruct" in message
+                             for _level, message in harness.logs),
+                         msg=harness.logs)
 
 
 class _NoteJobHarness:
@@ -4099,6 +4721,209 @@ class LiveTranscriptPanelTests(unittest.TestCase):
         self.assertTrue(result["pausedReconstructing"]["delete"])
         self.assertTrue(result["pausedGate"]["update"])
         self.assertTrue(result["pausedGate"]["rebuild"])
+
+    def test_sse_reconnect_resyncs_active_transcript_job(self):
+        result = self._run([("resync", """
+(async () => {
+  let instance = null;
+  const gets = [];
+  const OriginalEventSource = global.EventSource;
+  const originalLog = console.log;
+  const originalGet = api.get;
+  global.EventSource = function (url) {
+    this.url = url;
+    this.readyState = 1;
+    instance = this;
+    this.addEventListener = function () {};
+  };
+  console.log = function () {};
+  api.get = async function (url) {
+    gets.push(String(url));
+    return {
+      transcription: { id: 't1', status: 'paused', segmentCount: 1 },
+      segments: [],
+      transcript: { text: 'fresh words', revision: 1, throughSeq: 1 },
+      transcriptJob: { transcriptionId: 't1', status: 'done', phase: 'done',
+                       revision: 1, error: null },
+      note: null, job: null, backgroundSummarize: false,
+    };
+  };
+  try {
+    activeLiveTranscriptionId = 't1';
+    liveRecording = false;
+    livePaused = true;
+    liveGatePending = false;
+    liveBackgroundSummarize = false;
+    liveJob = null;
+    liveTranscriptJob = { transcriptionId: 't1', status: 'running',
+                          phase: 'reconstructing', revision: 0 };
+    liveDetail = {
+      transcription: { id: 't1', status: 'paused', segmentCount: 1 },
+      transcript: { text: '', revision: 0 },
+      transcriptJob: liveTranscriptJob,
+    };
+    initSSE();
+    instance.onopen();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    return {
+      gets: gets,
+      job: liveTranscriptJob,
+      state: document.getElementById('live-transcript-state').textContent,
+      updateDisabled: document.getElementById('live-update-btn').disabled,
+    };
+  } finally {
+    api.get = originalGet;
+    global.EventSource = OriginalEventSource;
+    console.log = originalLog;
+  }
+})()
+""")])["resync"]
+        self.assertNotIsInstance(result, str, msg=result)
+        self.assertIn("live/transcriptions/t1", result["gets"])
+        self.assertEqual(result["job"]["status"], "done")
+        self.assertEqual(result["state"], "")
+        self.assertFalse(result["updateDisabled"])
+
+    def test_stale_detail_and_job_events_do_not_override_newer_sse(self):
+        result = self._run([("stale", """
+(async () => {
+  const originalGet = api.get;
+  let resolveFetch;
+  api.get = function () {
+    return new Promise(resolve => { resolveFetch = resolve; });
+  };
+  try {
+    activeLiveTranscriptionId = 't1';
+    liveRecording = false;
+    livePaused = true;
+    liveGatePending = false;
+    liveBackgroundSummarize = false;
+    liveJob = null;
+    liveDetail = {
+      transcription: { id: 't1', status: 'paused', segmentCount: 1 },
+      transcript: { text: 'old words', revision: 3, throughSeq: 3 },
+    };
+    liveTranscriptJob = { transcriptionId: 't1', status: 'running',
+                          phase: 'reconstructing', revision: 2 };
+    renderLive();
+    const pending = openLiveTranscription('t1', {
+      force: true, silent: true, background: true,
+    });
+    onLiveTranscriptUpdated({
+      transcriptionId: 't1',
+      transcript: { text: 'newer sse', revision: 4, throughSeq: 4 },
+    });
+    onLiveTranscriptJob({
+      transcriptionId: 't1', status: 'done', phase: 'done',
+      revision: 4, error: null, finishedAt: '2026-12-18T11:00:00+00:00',
+    });
+    resolveFetch({
+      transcription: { id: 't1', status: 'paused', segmentCount: 1 },
+      segments: [],
+      transcript: { text: 'stale detail', revision: 3, throughSeq: 3 },
+      transcriptJob: { transcriptionId: 't1', status: 'running',
+                       phase: 'reconstructing', revision: 3 },
+      note: null, job: null, backgroundSummarize: false,
+    });
+    await pending;
+    const afterDetail = {
+      transcript: liveDetail.transcript,
+      job: liveTranscriptJob,
+      rendered: document.getElementById('live-reconstructed-transcript').textContent,
+    };
+    onLiveTranscriptJob({
+      transcriptionId: 't1', status: 'queued', phase: 'queued',
+      revision: 3,
+    });
+    onLiveTranscriptJob({
+      transcriptionId: 't1', status: 'running', phase: 'reconstructing',
+      revision: 3,
+    });
+    return {
+      afterDetail: afterDetail,
+      afterStaleEvents: liveTranscriptJob,
+    };
+  } finally {
+    api.get = originalGet;
+  }
+})()
+""")])["stale"]
+        self.assertNotIsInstance(result, str, msg=result)
+        self.assertEqual(result["afterDetail"]["transcript"]["revision"], 4)
+        self.assertEqual(result["afterDetail"]["transcript"]["text"],
+                         "newer sse")
+        self.assertEqual(result["afterDetail"]["rendered"], "newer sse")
+        self.assertEqual(result["afterDetail"]["job"]["status"], "done")
+        self.assertEqual(result["afterStaleEvents"]["status"], "done")
+
+    def test_non_gate_409_refreshes_instead_of_waiting_for_gate(self):
+        result = self._run([("conflict", """
+(async () => {
+  const originalPost = api.post;
+  const originalGet = api.get;
+  const originalToast = toast;
+  const originalToastApiError = toastApiError;
+  const gets = [];
+  const toasts = [];
+  api.post = async function () {
+    const err = new Error('A transcript reconstruction is running. Wait for it to finish.');
+    err.status = 409;
+    throw err;
+  };
+  api.get = async function (url) {
+    gets.push(String(url));
+    return {
+      transcription: { id: 't1', status: 'paused', segmentCount: 1 },
+      segments: [],
+      transcript: { text: '', revision: 0, throughSeq: 0 },
+      transcriptJob: { transcriptionId: 't1', status: 'running',
+                       phase: 'reconstructing', revision: 0 },
+      note: null, job: null, backgroundSummarize: false,
+    };
+  };
+  toast = function (message) { toasts.push(String(message)); };
+  toastApiError = function (err, fallback) {
+    toasts.push(String((err && err.message) || fallback));
+  };
+  try {
+    activeLiveTranscriptionId = 't1';
+    liveRecording = false;
+    livePaused = true;
+    liveGatePending = false;
+    liveBackgroundSummarize = false;
+    liveJob = null;
+    liveTranscriptJob = null;
+    liveDetail = {
+      transcription: { id: 't1', status: 'paused', segmentCount: 1 },
+      transcript: { text: '', revision: 0 },
+    };
+    await summarizeLive();
+    return {
+      pending: liveGatePending,
+      toasts: toasts,
+      gets: gets,
+      job: liveTranscriptJob,
+    };
+  } finally {
+    api.post = originalPost;
+    api.get = originalGet;
+    toast = originalToast;
+    toastApiError = originalToastApiError;
+  }
+})()
+""")])["conflict"]
+        self.assertNotIsInstance(result, str, msg=result)
+        self.assertFalse(result["pending"])
+        self.assertTrue(any("reconstruction is running" in message
+                            for message in result["toasts"]))
+        self.assertEqual(result["gets"], ["live/transcriptions/t1"])
+        self.assertEqual(result["job"]["status"], "running")
+
+    def test_notes_empty_hint_matches_pause_only_updates(self):
+        self.assertIn("Pause or stop the recording to update the note.",
+                      self.source)
+        self.assertNotIn("Pause the recording, or press", self.source)
+
 
     def test_open_raw_edit_is_not_clobbered_by_transcript_sse(self):
         result = self._run([("edit", """

@@ -3309,10 +3309,18 @@ async def api_apply_corrections(request: Request, body: CorrectionClient):
             detail="Another maintenance operation is running — wait for it to finish.",
         )
     try:
-        if mem.transcript_jobs_active_for_client(user_id, body.clientId):
+        busy = await asyncio.to_thread(
+            mem.transcript_jobs_active_for_client, user_id, body.clientId)
+        if busy:
             raise _conflict(RuntimeError(
                 "A transcript reconstruction is running for this client. "
                 "Wait for it to finish before applying corrections."))
+        note_busy = getattr(mem, "live_work_busy_for_client", None)
+        if callable(note_busy):
+            note_message = await asyncio.to_thread(
+                note_busy, user_id, body.clientId)
+            if note_message:
+                raise _conflict(RuntimeError(note_message))
         result = await mem.db_apply_corrections_to_client(user_id, body.clientId)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -3496,23 +3504,33 @@ async def api_delete_live_transcription(request: Request,
 async def api_update_live_segment(request: Request, transcription_id: str,
                                   segment_id: str, body: LiveSegmentUpdate):
     user_id = _require_user(request)
-    if mem.transcript_job_active(transcription_id, user_id):
-        raise HTTPException(
-            status_code=409,
-            detail="A transcript reconstruction is running. Wait for it to finish before editing segments.",
-        )
+
+    def _mutate():
+        busy = getattr(mem, "transcription_mutation_busy", None)
+        if callable(busy):
+            message = busy(transcription_id, user_id)
+            if message:
+                raise RuntimeError(message)
+        elif mem.transcript_job_active(transcription_id, user_id):
+            raise RuntimeError(
+                "A transcript reconstruction is running. "
+                "Wait for it to finish before editing segments.")
+        segment = mem.db_update_segment(
+            transcription_id, segment_id, user_id, body.text, body.speaker)
+        if segment is None:
+            return None, None
+        invalidation = mem.db_invalidate_transcript_segments(
+            transcription_id, user_id, [segment_id])
+        return segment, invalidation
+
     try:
-        segment = await asyncio.to_thread(
-            mem.db_update_segment, transcription_id, segment_id, user_id,
-            body.text, body.speaker,
-        )
+        segment, invalidation = await asyncio.to_thread(_mutate)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        raise _conflict(exc)
     if segment is None:
         raise HTTPException(status_code=404, detail="Segment not found.")
-    invalidation = await asyncio.to_thread(
-        mem.db_invalidate_transcript_segments, transcription_id, user_id,
-        [segment_id])
     dirty = bool(invalidation and (
         invalidation.get("dirtySegmentIds")
         or invalidation.get("removedBlockIds")))
@@ -3534,20 +3552,35 @@ async def api_update_live_segment(request: Request, transcription_id: str,
 async def api_delete_live_segment(request: Request, transcription_id: str,
                                   segment_id: str):
     user_id = _require_user(request)
-    if mem.transcript_job_active(transcription_id, user_id):
-        raise HTTPException(
-            status_code=409,
-            detail="A transcript reconstruction is running. Wait for it to finish before editing segments.",
-        )
-    deleted = await asyncio.to_thread(
-        mem.db_delete_segment, transcription_id, segment_id, user_id)
+
+    def _mutate():
+        busy = getattr(mem, "transcription_mutation_busy", None)
+        if callable(busy):
+            message = busy(transcription_id, user_id)
+            if message:
+                raise RuntimeError(message)
+        elif mem.transcript_job_active(transcription_id, user_id):
+            raise RuntimeError(
+                "A transcript reconstruction is running. "
+                "Wait for it to finish before editing segments.")
+        deleted = mem.db_delete_segment(
+            transcription_id, segment_id, user_id)
+        if not deleted:
+            return False, None
+        # Deliberately allowed even when the segment is already in a note: the
+        # note keeps its text snapshot, which the UI warns about before asking.
+        invalidation = mem.db_invalidate_transcript_segments(
+            transcription_id, user_id, [segment_id])
+        return True, invalidation
+
+    try:
+        deleted, invalidation = await asyncio.to_thread(_mutate)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except RuntimeError as exc:
+        raise _conflict(exc)
     if not deleted:
         raise HTTPException(status_code=404, detail="Segment not found.")
-    # Deliberately allowed even when the segment is already in a note: the
-    # note keeps its text snapshot, which the UI warns about before asking.
-    invalidation = await asyncio.to_thread(
-        mem.db_invalidate_transcript_segments, transcription_id, user_id,
-        [segment_id])
     dirty = bool(invalidation and (
         invalidation.get("dirtySegmentIds")
         or invalidation.get("removedBlockIds")))
