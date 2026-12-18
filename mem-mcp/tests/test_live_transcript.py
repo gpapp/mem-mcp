@@ -4645,6 +4645,57 @@ class LiveTranscriptPanelTests(unittest.TestCase):
         self.assertIn('value="de">German', result["html"])
         self.assertEqual(result["value"], "hu")
 
+    def test_dashboard_subscribes_to_raw_segment_sse_event(self):
+        body = self._body("initSSE")
+        self.assertIn("'live_segment_added'", body)
+
+    def test_raw_segment_sse_appends_dedupes_sorts_and_ignores_other_recordings(self):
+        result = self._run([("seg", """
+(() => {
+  activeLiveTranscriptionId = 't1';
+  liveRecording = true;
+  liveDetail = {
+    transcription: { id: 't1', status: 'recording', segmentCount: 0 },
+    segments: [],
+  };
+  onLiveSegmentAdded({
+    transcriptionId: 't1',
+    segment: { id: 's1', seq: 1, text: 'first raw', startSec: 1, endSec: 2 },
+  });
+  onLiveSegmentAdded({
+    transcriptionId: 't1',
+    segment: { id: 's1', seq: 1, text: 'first raw', startSec: 1, endSec: 2 },
+  });
+  onLiveSegmentAdded({
+    transcriptionId: 't1',
+    segment: { id: 's0', seq: 0, text: 'earlier raw', startSec: 0, endSec: 1 },
+  });
+  onLiveSegmentAdded({
+    transcriptionId: 'other',
+    segment: { id: 's9', seq: 9, text: 'wrong recording', startSec: 9, endSec: 10 },
+  });
+  return {
+    ids: liveDetail.segments.map(s => s.id),
+    count: liveDetail.transcription.segmentCount,
+    html: document.getElementById('live-segments').innerHTML,
+    rawCount: document.getElementById('live-raw-count').textContent,
+  };
+})()
+""")])["seg"]
+        self.assertNotIsInstance(result, str, msg=result)
+        self.assertEqual(result["ids"], ["s0", "s1"])
+        self.assertEqual(result["count"], 2)
+        self.assertEqual(result["rawCount"], "2")
+        self.assertIn("earlier raw", result["html"])
+        self.assertIn("first raw", result["html"])
+        self.assertNotIn("wrong recording", result["html"])
+
+    def test_live_ws_transcript_message_does_not_create_local_temp_segment(self):
+        body = self._body("startLiveRecording")
+        self.assertNotIn("live-tmp-", body)
+        self.assertNotIn("temp: true", body)
+        self.assertNotIn("liveDetail.segments.push", body)
+
     def test_dashboard_subscribes_to_transcript_sse_events(self):
         body = self._body("initSSE")
         self.assertIn("'live_transcript_updated'", body)

@@ -4252,7 +4252,7 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
             while True:
                 item = await queue.get()
                 try:
-                    await asyncio.to_thread(
+                    stored = await asyncio.to_thread(
                         mem.db_append_segment,
                         transcription_id, user_id, item["text"],
                         item.get("speaker") or "", item["startSec"], item["endSec"],
@@ -4263,6 +4263,18 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
                         f"{transcription_id}: {exc}"
                     )
                 else:
+                    if stored:
+                        try:
+                            await mem.publish_db_event(
+                                user_id, "live_segment_added", {
+                                    "transcriptionId": transcription_id,
+                                    "segment": stored,
+                                })
+                        except Exception as exc:  # noqa: BLE001 - store stands
+                            mem.logger.warning(
+                                f"live notes: could not publish raw segment "
+                                f"for {transcription_id}: {exc}"
+                            )
                     await mem.notify_live_segments_stored(
                         transcription_id, user_id,
                     )

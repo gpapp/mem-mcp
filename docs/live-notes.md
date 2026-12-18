@@ -703,6 +703,14 @@ What is published, and by the layer that knows the fact:
 - **`live_transcript_job`** from `_publish_transcript_job_event`, carrying the
   public transcript job snapshot
   `{transcriptionId, status, phase, revision, error, startedAt, finishedAt}`.
+- **`live_segment_added`** from the WebSocket proxy's single writer after a raw
+  ASR segment is stored, carrying `{transcriptionId, segment}` where `segment`
+  is the persisted `:TranscriptionSegment` (real id, seq, timestamps, stored
+  text). The dashboard appends/dedupes/sorts it into the raw-segments pane, so
+  every tab sees the same persisted segment instead of a browser-local
+  `live-tmp-*` placeholders. The browser WebSocket still forwards the ASR
+  transcript message for protocol compatibility, but segment rendering is
+  driven by SSE.
   Both transcript events are user-scoped on the same event bus.
 - **`live_gate_released`** from `_announce_gate_release()` in `gui.py`, after
   every `LIVE_GATE.end_recording`.

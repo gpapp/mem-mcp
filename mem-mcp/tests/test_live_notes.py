@@ -1415,6 +1415,25 @@ class AsrProxyTests(unittest.TestCase):
                          writer[except_idx:else_idx],
                          msg="a failed store must not schedule an update")
 
+    def test_writer_loop_publishes_persisted_raw_segment_over_sse(self):
+        route = self._route_source()
+        start = route.index("async def writer_loop():")
+        end = route.index("async def asr_reader(", start)
+        writer = route[start:end]
+        store = writer.index("mem.db_append_segment")
+        except_idx = writer.index("except Exception")
+        else_idx = writer.index("else:")
+        event = writer.index('"live_segment_added"')
+        self.assertGreater(event, else_idx)
+        self.assertLess(store, event)
+        self.assertNotIn("live_segment_added",
+                         writer[except_idx:else_idx],
+                         msg="a failed store must not publish a raw segment")
+        self.assertIn("stored", writer[:event],
+                      msg="the event must carry the persisted segment")
+        self.assertIn('"segment": stored', writer)
+        self.assertIn('"transcriptionId": transcription_id', writer)
+
     def test_the_gate_is_released_on_every_exit_path(self):
         route = self._route_source()
         self.assertGreaterEqual(route.count("end_recording"), 1)

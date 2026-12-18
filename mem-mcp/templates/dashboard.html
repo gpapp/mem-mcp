@@ -2670,6 +2670,10 @@
       try { onLiveTranscriptJob(JSON.parse(e.data)); }
       catch (err) { console.warn('[SSE] bad live_transcript_job payload', err); }
     });
+    eventSource.addEventListener('live_segment_added', (e) => {
+      try { onLiveSegmentAdded(JSON.parse(e.data)); }
+      catch (err) { console.warn('[SSE] bad live_segment_added payload', err); }
+    });
 
     // The audio gate is a property of an open socket, not a row, so these
     // pushes say whether the summarise buttons may work again. `live_gate_state`
@@ -4308,7 +4312,7 @@
           '<button class="btn btn-sm btn-primary" onclick="saveLiveSegment(\'' + escHtml(s.id) + '\')">Save</button>' +
           '<button class="btn btn-sm" onclick="cancelLiveSegmentEdit()">Cancel</button></div>'
         : '<div class="live-segment-text">' + escHtml(s.text || '') + '</div>';
-      const actions = editing || String(s.id).indexOf('live-tmp-') === 0 ? '' :
+      const actions = editing || liveRecording ? '' :
         '<div class="live-segment-actions">' +
         '<button class="btn" title="Edit segment" onclick="editLiveSegment(\'' + escHtml(s.id) + '\')">✏️</button>' +
         '<button class="btn" title="Delete segment" onclick="deleteLiveSegment(\'' + escHtml(s.id) + '\')">🗑</button></div>';
@@ -4452,6 +4456,25 @@
     openLiveTranscription(data.transcriptionId, {
       force: true, silent: true, background: true,
     });
+  }
+
+  function onLiveSegmentAdded(data) {
+    if (!data || !data.transcriptionId) return;
+    if (data.transcriptionId !== activeLiveTranscriptionId) return;
+    if (!liveDetail || !liveDetail.transcription) return;
+    const segment = data.segment;
+    if (!segment || !segment.id) return;
+    const segments = liveDetail.segments = liveDetail.segments || [];
+    if (segments.some(item => item.id === segment.id)) return;
+    segments.push(segment);
+    segments.sort((a, b) => {
+      const av = Number(a.startSec || 0), bv = Number(b.startSec || 0);
+      if (av !== bv) return av - bv;
+      return Number(a.seq || 0) - Number(b.seq || 0);
+    });
+    liveDetail.transcription.segmentCount = segments.length;
+    liveOffset = Math.max(liveOffset, Number(segment.endSec) || 0);
+    renderLiveSegments();
   }
 
   function onLiveTranscriptUpdated(data) {
@@ -4831,18 +4854,8 @@
       message: (payload) => {
         if (!payload || typeof payload !== 'object') return;
         if (payload.type === 'transcript') {
-          const start = Number(payload.start || 0) + liveOffset;
-          const end = Number(payload.end != null ? payload.end : start) + liveOffset;
-          liveDetail.segments = liveDetail.segments || [];
-          liveDetail.segments.push({
-            id: 'live-tmp-' + (liveDetail.segments.length + 1),
-            text: String(payload.text || ''),
-            speaker: String(payload.speaker || ''),
-            startSec: start, endSec: Math.max(start, end),
-            temp: true,
-          });
-          liveOffset = Math.max(liveOffset, end);
-          renderLiveSegments();
+          // Raw segments arrive from the persisted live_segment_added SSE
+          // event below; the socket message is kept for protocol compatibility.
         } else if (payload.type === 'paused') {
           // The server released the gate before it sent this, and its pause
           // pipeline owns the note update after reconstructing the transcript.
