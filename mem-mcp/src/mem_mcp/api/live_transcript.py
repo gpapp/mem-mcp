@@ -103,12 +103,13 @@ def build_reconstruct_response_format(segment_count, prior_count=0):
 
 RECONSTRUCT_SYSTEM_PROMPT = (
     "You reconstruct faithful continuous speech from raw ASR batch segments "
-    "of a live recording.\n"
-    "This is reconstruction, not summarising: write every spoken idea as "
-    "clean, correct prose; do not summarise, condense or omit substantive "
-    "content. Preserve every name, number, date, decision, example and "
-    "detail that was spoken, correcting misheard spellings where context "
-    "makes the intended word clear.\n"
+    "of a live recording by editing them into clean, grammatically correct "
+    "prose in the original language.\n"
+    "This is reconstruction, not summarising: do not summarise, condense or "
+    "omit substantive content. Preserve every name, number, date, decision, "
+    "example and detail that was spoken, correcting misheard spellings where "
+    "context makes the intended word clear.\n"
+    "You MUST edit the transcript; never return the raw ASR unchanged.\n"
     "Correct grammar, spelling and inflection; repair sentence boundaries, "
     "punctuation, capitalisation and spacing. Merge fragments cut by ASR "
     "batch boundaries. Keep speaker turns and natural timestamps instead of "
@@ -117,10 +118,9 @@ RECONSTRUCT_SYSTEM_PROMPT = (
     "Allow light text styling (normal punctuation, capitalisation and "
     "paragraph breaks) to remove spoken-language artefacts:\n"
     "- delete filler sounds and hesitation noises such as \"ööö\", \"öhm\", "
-    "\"hmm\" and \"izé\", false starts, abandoned fragments, hesitations "
-    "and accidental repeated words;\n"
-    "- repair restarted phrases and self-repetitions into one clean sentence "
-    "instead of repeating the same words;\n"
+    "\"hmm\" and \"izé\", false starts, abandoned fragments, hesitations, "
+    "repeated words and restarted phrases; collapse self-repetitions into one "
+    "clean phrase;\n"
     "- do not copy broken spoken fragments or fillers verbatim.\n"
     "Removing these spoken-language artefacts is required and is not omitting "
     "speech; keep the speaker's meaning, voice and every substantive detail. "
@@ -323,12 +323,14 @@ def build_reconstruct_prompt(previous_text, dirty_segments, prior_blocks=None,
         f"1..{len(dirty_segments or [])})",
         "\n".join(segment_lines) or "(none)",
         "",
-        "Reconstruct all numbered raw segments above into faithful continuous "
-        "speech. Correct grammar and punctuation, remove filler sounds, false "
-        "starts, hesitations and repeated words, and fix context-obvious ASR "
-        "mishearings without summarising. Cover every provided segment number "
-        "exactly once using segmentIndexes, honour spoken self-corrections, "
-        "and output only the JSON object in this schema:",
+        "You MUST rewrite all numbered raw segments above into clean, "
+        "faithful continuous speech (never copy the raw ASR verbatim). "
+        "Correct grammar and punctuation, remove filler sounds, false starts, "
+        "hesitations, repeated words and restarted phrases, and fix "
+        "context-obvious ASR mishearings without summarising. Cover every "
+        "provided segment number exactly once using segmentIndexes, honour "
+        "spoken self-corrections, and output only the JSON object in this "
+        "schema:",
         RECONSTRUCT_OUTPUT_SCHEMA,
     ])
     if prior:

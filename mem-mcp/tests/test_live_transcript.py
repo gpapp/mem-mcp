@@ -203,6 +203,8 @@ class ReconstructPromptTests(unittest.TestCase):
         self.assertIn("abandoned fragments", prompt)
         self.assertIn("restarted phrases", prompt)
         self.assertIn("not omitting speech", prompt)
+        self.assertIn("You MUST edit the transcript", prompt)
+        self.assertIn("never return the raw ASR unchanged", prompt)
         self.assertNotIn("E. G", prompt)
         self.assertNotIn("ország területét", prompt)
         self.assertNotIn("Ezt a, tudod", prompt)

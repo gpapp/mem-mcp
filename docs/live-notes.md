@@ -168,7 +168,8 @@ that feeds blocks to the note machinery. `live_manager.py` owns persistence and
 the serialized jobs; `live_notes.py` remains stdlib-only.
 
 - **Prompt contract.** `RECONSTRUCT_SYSTEM_PROMPT` tells the model this is
-  faithful reconstruction, not summarising: preserve every name, number, date,
+  faithful reconstruction, not summarising, and explicitly requires editing
+  rather than copying the raw ASR verbatim: preserve every name, number, date,
   decision, example and detail; merge fragments cut by ASR batch boundaries and
   repair sentence boundaries, punctuation, casing and spacing while keeping
   speaker turns and natural timestamps; never split or merge across a raw pause
