@@ -207,15 +207,15 @@ the serialized jobs; `live_notes.py` remains stdlib-only.
 - **Windows and context.** Dirty raw segments are selected by
   `reconstructedRevision` absent/0 in `seq` order, split by existing
   `segment_windows` without splitting a raw segment, with split points at raw
-  boundary or `consumedBy` state changes. Each prompt includes the recent prior
-  block tail (the last two blocks) as editable blocks for continuation, merge
-  or explicit spoken corrections numbered 1..M, plus a bounded tail of older
-  blocks (`context_tail_blocks`, `LIVE_WINDOW//2` chars) as read-only context;
-  editable prior blocks are not repeated in the read-only section (the small
-  model merged or duplicated them when shown twice, and confused prior-block
-  numbers with raw segment indexes when too many priors were listed). Calls
-  use the existing LLM reliability path (`_call_live_llm`, labelled
-  `live_transcript <id> wN/M`).
+  boundary or `consumedBy` state changes. Each prompt includes only the recent
+  prior block tail (the last two blocks) as editable blocks for continuation,
+  merge or explicit spoken corrections numbered 1..M; no long read-only
+  previous transcript is sent because the small live model copied earlier
+  sentences into new blocks as hallucinations. The parser also rejects a block
+  that repeats a long verbatim fragment from an unreferenced prior block or
+  expands far beyond its source speech, which triggers the raw-only retry
+  before a bad block can be committed. Calls use the existing LLM reliability
+  path (`_call_live_llm`, labelled `live_transcript <id> wN/M`).
 - **Strict validation.** `parse_reconstruction_json` rejects unknown, missing,
   duplicated or cross-boundary source ids, mixed consumed-state coverage, empty
   text and invalid types, anchors/clamps times to source spans, and raises

@@ -84,7 +84,6 @@ from live_transcript import (
     blocks_to_note_segments,
     build_reconstruct_response_format,
     build_reconstruct_prompt,
-    context_tail_blocks,
     parse_reconstruction_json,
     parse_reconstruction_result,
     render_reconstructed_text,
@@ -3002,22 +3001,11 @@ async def _refresh_transcript(job: dict) -> None:
                 continue
             eligible.append(existing)
         editable_prior = eligible[-2:]
-        # Editable prior blocks already carry their text in PRIOR BLOCKS;
-        # repeating them in read-only context makes the small model merge or
-        # duplicate them, so keep only older settled context there.
-        editable_ids = {
-            str(item.get("id") or "").strip()
-            for item in editable_prior
-        }
-        context = context_tail_blocks(
-            [item for item in blocks
-             if not (isinstance(item, dict)
-                     and str(item.get("id") or "").strip() in editable_ids)],
-            LIVE_WINDOW // 2,
-        )
+        # Do not send a long read-only previous transcript: the small live
+        # model copied earlier sentences into new blocks as hallucinations.
+        # The recent prior tail above is the only context it gets.
         prompt = build_reconstruct_prompt(
-            render_reconstructed_text(context), window,
-            prior_blocks=editable_prior, language=language)
+            "", window, prior_blocks=editable_prior, language=language)
         budget = live_output_budget(
             len(prompt) + len(RECONSTRUCT_SYSTEM_PROMPT), history_chars=0)
         if not budget["ok"]:

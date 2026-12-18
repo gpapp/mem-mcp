@@ -17,6 +17,7 @@ decisions must be callable from a test on a machine with no Neo4j and no
 Ollama.
 """
 
+import difflib
 import json
 import math
 import re
@@ -360,6 +361,61 @@ def _block_time(raw_value, label, index):
     return value
 
 
+def _normalise_for_copy_check(text):
+    return re.sub(r"\s+", " ", str(text or "").lower()).strip()
+
+
+def _copied_fragment(candidate, source, min_chars=32):
+    """A long verbatim fragment shared by candidate and source, if any."""
+    left = _normalise_for_copy_check(candidate)
+    right = _normalise_for_copy_check(source)
+    if len(left) < min_chars or len(right) < min_chars:
+        return ""
+    match = difflib.SequenceMatcher(
+        None, left, right, autojunk=False).find_longest_match(
+            0, len(left), 0, len(right))
+    if match.size < min_chars:
+        return ""
+    return left[match.a:match.a + match.size]
+
+
+def _check_hallucination_guards(block_index, text, source_ids, window_segments,
+                                prior_by_id, prior_sources):
+    """Reject obvious context leaks and unsupported output expansion.
+
+    The small live model has been observed to append an earlier transcript
+    sentence into a brand-new block (and even to merge a prior block without
+    naming it).  A block's text must be grounded in its source segments plus
+    any prior block it explicitly references; a long verbatim fragment from an
+    unreferenced prior block, or text far longer than its sources, is rejected
+    so the caller retries without prior context.
+    """
+    source_by_id = {}
+    for segment in window_segments or []:
+        sid = _segment_id(segment)
+        if sid:
+            source_by_id[sid] = str(_value(segment, "text", "") or "")
+    for block_id, item in prior_by_id.items():
+        prior_text = str(item.get("text") or "")
+        for sid in prior_sources.get(block_id) or []:
+            source_by_id[sid] = prior_text
+    allowed_text = " ".join(source_by_id.get(sid, "") for sid in source_ids)
+    allowed_norm = _normalise_for_copy_check(allowed_text)
+    for block_id, item in prior_by_id.items():
+        prior_ids = set(prior_sources.get(block_id) or [])
+        if prior_ids & set(source_ids):
+            continue
+        fragment = _copied_fragment(text, item.get("text") or "")
+        if fragment and fragment not in allowed_norm:
+            raise LiveNoteError(
+                f"block {block_index} repeated text from an earlier block "
+                "without referencing it")
+    if len(str(text)) > int(len(allowed_text) * 2.5) + 60:
+        raise LiveNoteError(
+            f"block {block_index} expanded beyond its source speech "
+            "(unsupported text expansion)")
+
+
 def parse_reconstruction_result(raw, window_segments, prior_blocks=None):
     """Validate a reconstruction answer, including optional prior-block edits.
 
@@ -571,6 +627,9 @@ def parse_reconstruction_result(raw, window_segments, prior_blocks=None):
         if not source_ids:
             raise LiveNoteError(
                 f"block {block_index} had no sourceSegmentIds")
+        _check_hallucination_guards(
+            block_index, text, source_ids, window_segments,
+            prior_by_id, prior_sources)
         covered.update(source_ids)
 
         states = {bool(_segment_consumed(by_id[sid])) for sid in source_ids}

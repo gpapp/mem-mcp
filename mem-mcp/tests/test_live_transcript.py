@@ -448,6 +448,39 @@ class ParseReconstructionTests(unittest.TestCase):
                 ], "droppedBlockIds": ["b1"]}),
                 window, prior_blocks=prior)
 
+    def test_parse_rejects_copying_prior_block_without_referencing_it(self):
+        prior = [{**block("b1", 1, 0, "De azóta felment a látogatottságunk is, "
+                          "meg a hallgatottságunk is kijavult.",
+                          source_ids=["s1"]),
+                  "modifiedRevision": 2, "notedRevision": 2}]
+        window = [raw("s2", 130, "Én láttam a múltkor egy műsort,", end=135)]
+        with self.assertRaisesRegex(
+                ln.LiveNoteError,
+                "earlier block|expanded|length|repeated"):
+            lt.parse_reconstruction_result(
+                json.dumps({"blocks": [{
+                    "speaker": "Ana",
+                    "text": "Én láttam a múltkor egy műsort, de azóta "
+                            "felment a látogatottságunk is, meg a "
+                            "hallgatottságunk is kijavult.",
+                    "sourceSegmentIds": ["s2"],
+                }]}),
+                window, prior_blocks=prior)
+
+    def test_parse_rejects_unsupported_text_expansion(self):
+        window = [raw("s2", 130, "Én láttam a múltkor egy műsort,", end=135)]
+        with self.assertRaisesRegex(ln.LiveNoteError, "expanded|length"):
+            lt.parse_reconstruction_result(
+                json.dumps({"blocks": [{
+                    "speaker": "Ana",
+                    "text": "Én láttam a múltkor egy műsort, és ez egy "
+                            "nagyon hosszú, teljesen kitalált történet "
+                            "amit a modell hozzáadott a semmiből, hogy "
+                            "megtöltse a helyet sok-sok felesleges szóval.",
+                    "sourceSegmentIds": ["s2"],
+                }]}),
+                window)
+
     def test_prompt_marks_prior_blocks_editable_and_drop_schema(self):
         prior = [{**block("b1", 1, 0, "Settled.", source_ids=["s1"]),
                   "modifiedRevision": 2, "notedRevision": 2}]
@@ -2123,7 +2156,7 @@ class TranscriptJobTests(unittest.TestCase):
         prompt = harness.llm_calls[0]["prompt"]
         prior_section = prompt.split("### PRIOR BLOCKS", 1)[1].split(
             "### RAW ASR SEGMENTS", 1)[0]
-        self.assertNotIn("Old one.", prior_section)
+        self.assertNotIn("Old one.", prompt)
         self.assertIn("Old two.", prior_section)
         self.assertIn("Old three.", prior_section)
         self.assertIn("1. (settled)", prior_section)
