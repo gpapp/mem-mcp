@@ -340,6 +340,16 @@ class PromptTests(unittest.TestCase):
         self.assertEqual(
             ln.note_system_prompt("EPAM", "PPC"), ln.LIVE_SYSTEM_PROMPT)
 
+    def test_general_note_prompt_headings_are_themes_not_why_what_how(self):
+        prompt = ln.GENERAL_NOTE_SYSTEM_PROMPT
+        self.assertIn("heading must name the theme itself", prompt)
+        self.assertIn("never just `Why`, `What`, or `How`", prompt)
+        self.assertIn("**Why:**", prompt)
+        self.assertIn("**What:**", prompt)
+        self.assertIn("**How:**", prompt)
+        self.assertIn("Do not merge distinct major themes into one section",
+                      prompt)
+
     def test_note_prompt_structures_each_major_theme_why_what_how(self):
         prompt = ln.LIVE_SYSTEM_PROMPT
         self.assertIn("top-down, general to specific", prompt)
