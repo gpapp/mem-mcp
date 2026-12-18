@@ -2978,11 +2978,12 @@ async def _refresh_transcript(job: dict) -> None:
             str(segment.get("id") or "").strip()
             for segment in window if str(segment.get("id") or "").strip()
         }
-        # Prior blocks that may be revised/merged: every unnoted block and a
-        # bounded tail of settled blocks.  Blocks intersecting this raw window
-        # are already being replaced, so they are not prior context.
-        editable_prior = []
-        seen_prior = set()
+        # Prior blocks that may be revised/merged: only the recent tail (two
+        # blocks).  The small live model confuses prior-block numbers with raw
+        # segment indexes when many priors are listed, so older blocks stay
+        # read-only context instead.  Blocks intersecting this raw window are
+        # already being replaced, so they are not prior context.
+        eligible = []
         for existing in blocks:
             if not isinstance(existing, dict):
                 continue
@@ -2993,31 +2994,10 @@ async def _refresh_transcript(job: dict) -> None:
             }
             if source_ids & window_ids:
                 continue
-            modified = int(existing.get("modifiedRevision") or 0)
-            noted = int(existing.get("notedRevision") or 0)
-            if noted != modified:
-                block_id = str(existing.get("id") or "").strip()
-                if block_id and block_id not in seen_prior:
-                    seen_prior.add(block_id)
-                    editable_prior.append(existing)
-        settled = [
-            existing for existing in blocks
-            if isinstance(existing, dict)
-            and int(existing.get("modifiedRevision") or 0) > 0
-            and int(existing.get("notedRevision") or 0)
-            == int(existing.get("modifiedRevision") or 0)
-        ]
-        for existing in context_tail_blocks(settled, LIVE_WINDOW // 2):
-            source_ids = {
-                str(sid).strip()
-                for sid in (existing.get("sourceSegmentIds") or [])
-                if str(sid).strip()
-            }
-            block_id = str(existing.get("id") or "").strip()
-            if source_ids & window_ids or not block_id or block_id in seen_prior:
+            if not str(existing.get("id") or "").strip():
                 continue
-            seen_prior.add(block_id)
-            editable_prior.append(existing)
+            eligible.append(existing)
+        editable_prior = eligible[-2:]
         # Editable prior blocks already carry their text in PRIOR BLOCKS;
         # repeating them in read-only context makes the small model merge or
         # duplicate them, so keep only older settled context there.

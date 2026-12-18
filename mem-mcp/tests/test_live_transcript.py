@@ -2037,6 +2037,49 @@ class TranscriptJobTests(unittest.TestCase):
         self.assertEqual(sole.segments[1]["reconstructedRevision"], 4)
         self.assertIsNone(sole.segments[1]["consumedBy"])
 
+    def test_editable_prior_blocks_are_bounded_to_recent_tail(self):
+        old_blocks = [
+            {**block("b1", 1, 0, "Old one.", source_ids=["s1"]),
+             "modifiedRevision": 2, "notedRevision": 2},
+            {**block("b2", 2, 10, "Old two.", source_ids=["s2"]),
+             "modifiedRevision": 2, "notedRevision": 2},
+            {**block("b3", 3, 20, "Old three.", source_ids=["s3"]),
+             "modifiedRevision": 3, "notedRevision": 0},
+        ]
+        transcript = transcript_snapshot(
+            old_blocks, revision=3, throughSeq=3,
+            text=lt.render_reconstructed_text(old_blocks),
+            updatedAt="2026-12-18T10:00:00+00:00",
+        )
+        harness = _TranscriptJobHarness(
+            [
+                {**raw("s1", 0, "old one", end=5),
+                 "seq": 1, "reconstructedRevision": 2},
+                {**raw("s2", 10, "old two", end=15),
+                 "seq": 2, "reconstructedRevision": 2},
+                {**raw("s3", 20, "old three", end=25),
+                 "seq": 3, "reconstructedRevision": 3},
+                {**raw("s4", 30, "new speech", end=35),
+                 "seq": 4, "reconstructedRevision": 0},
+            ],
+            transcript=transcript,
+            llm_reply=lambda call, _h: json.dumps({"blocks": [{
+                "speaker": "Ana",
+                "text": "New speech.",
+                "segmentIndexes": [1],
+            }]}),
+        )
+        namespace = harness.namespace()
+        self._run_job(namespace)
+        prompt = harness.llm_calls[0]["prompt"]
+        prior_section = prompt.split("### PRIOR BLOCKS", 1)[1].split(
+            "### RAW ASR SEGMENTS", 1)[0]
+        self.assertNotIn("Old one.", prior_section)
+        self.assertIn("Old two.", prior_section)
+        self.assertIn("Old three.", prior_section)
+        self.assertIn("1. (settled)", prior_section)
+        self.assertIn("2. (unnoted)", prior_section)
+
     def test_new_batch_merges_unnoted_prior_block_and_keeps_raw_unchanged(self):
         old_blocks = [
             {**block("b1", 1, 0, "We should meet.",
