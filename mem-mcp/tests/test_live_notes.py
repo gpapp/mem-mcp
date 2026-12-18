@@ -193,6 +193,21 @@ class PromptTests(unittest.TestCase):
         prompt = self.prompt(note=None, client="", context="")
         self.assertIn("(no note yet)", prompt)
         self.assertIn("(none identified)", prompt)
+        self.assertIn("Scope: general recording", prompt)
+
+    def test_general_recording_scope_is_not_client_filtered(self):
+        prompt = self.prompt()
+        self.assertNotIn("Scope: general recording", prompt)
+        general = ln.LIVE_SYSTEM_PROMPT
+        self.assertIn("general recording", general)
+        self.assertIn("do not filter by client or project", general)
+        self.assertIn("cover every distinct topic", general)
+        self.assertIn("from start to finish", general)
+        self.assertIn("Do not repeat the note title as a heading", general)
+        self.assertIn("never emit the same heading twice", general)
+        self.assertIn("claims, examples, explanations", general)
+        self.assertIn("or learn from", general)
+        self.assertIn("garbled ASR words", general)
 
     def test_only_the_segments_passed_are_rendered(self):
         prompt = self.prompt(segments=[self.segments[1]])
@@ -297,6 +312,16 @@ class PromptTests(unittest.TestCase):
         self.assertIn("must carry something a reader would act on", prompt)
         self.assertIn("only restates another", prompt)
         self.assertIn("hedged commentary", prompt)
+
+    def test_general_recording_prompt_requires_full_coverage_and_no_duplicate_headings(self):
+        prompt = ln.LIVE_SYSTEM_PROMPT
+        self.assertIn("when a client or project is identified", prompt)
+        self.assertIn("podcast, talk, interview or personal note", prompt)
+        self.assertIn("cover every distinct topic, claim, example and conclusion", prompt)
+        self.assertIn("Do not repeat the note title as a heading", prompt)
+        self.assertIn("never emit the same heading twice", prompt)
+        self.assertIn("extend an existing section", prompt)
+        self.assertIn("garbled ASR words", prompt)
 
     def test_timestamps_are_minutes_and_seconds(self):
         self.assertEqual(ln.format_timestamp(0), "00:00")

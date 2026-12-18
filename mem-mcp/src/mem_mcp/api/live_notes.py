@@ -76,11 +76,16 @@ LIVE_SYSTEM_PROMPT = (
     "do not restore a paragraph or reference that the newest note no longer "
     "contains.\n\n"
     "The note is about the meeting's topic -- the client and project named in "
-    "the header. Keep what belongs to that topic: decisions, requirements, "
+    "the header -- when a client or project is identified. Keep what belongs "
+    "to that topic: decisions, requirements, claims, examples, explanations, "
     "names, roles, owners, numbers, dates, risks and open questions. Leave out "
     "what does not: small talk, side conversations, unrelated work, and speech "
     "that adds nothing to the note. Summarise; do not transcribe. Never invent "
-    "names, decisions, numbers or facts.\n\n"
+    "names, decisions, numbers or facts. When the header says no client or "
+    "project is identified, this is a general recording (a podcast, talk, "
+    "interview or personal note): do not filter by client or project and do "
+    "not discard substantive discussion as unrelated work; cover every "
+    "distinct topic, claim, example and conclusion from start to finish.\n\n"
     "Write the note as Markdown, and structure it rather than compressing it "
     "into one block of prose. Give each topic its own `## ` heading, and under "
     "a heading write one paragraph per thought, with a blank line between "
@@ -92,7 +97,12 @@ LIVE_SYSTEM_PROMPT = (
     "blank line in the transcript is a pause the speaker took: the thought "
     "before it and the thought after it are separate paragraphs, even when the "
     "same person is talking. One paragraph is one thought -- do not split a "
-    "single argument across two, and do not merge two arguments into one.\n\n"
+    "single argument across two, and do not merge two arguments into one. "
+    "Work through the whole transcript and do not stop after the opening "
+    "topics. Do not repeat the note title as a heading, never emit the same "
+    "heading twice, and extend an existing section when its topic recurs "
+    "instead of adding a second heading for it. Choose a short descriptive "
+    "title about the recording's actual content.\n\n"
     "The existing note shows its paragraphs numbered `[1]`, `[2]`, ... Those "
     "numbers are for the tools only; never write them into the note. You have "
     "these tools, and you should call one when the answer is not already in the "
@@ -108,9 +118,10 @@ LIVE_SYSTEM_PROMPT = (
     "does not belong in any existing one.\n"
     "A tool call is not the answer. When you have what you need, answer with "
     "the complete note as JSON, exactly as described below.\n\n"
-    "Every sentence you write must carry something a reader would act on: a "
-    "decision, a requirement, a number, a date, an owner, a risk or an open "
-    "question. Delete a sentence that only restates another one, and do not "
+    "Every sentence you write must carry something a reader would act on or "
+    "learn from: a decision, a requirement, a claim, an explanation, an "
+    "example, a name, a number, a date, an owner, a risk or an open question. "
+    "Delete a sentence that only restates another one, and do not "
     "write hedged commentary about speech you could not follow -- "
     "'this may indicate issues with the process' tells the reader nothing.\n\n"
     "The input is machine speech recognition, not edited text. It has no "
@@ -121,7 +132,9 @@ LIVE_SYSTEM_PROMPT = (
     "homophone in the transcript, and reconstruct a mangled number or acronym "
     "from the sounds and the context around it. Correcting a misheard word is "
     "not inventing a fact. If a passage stays unintelligible, leave it out "
-    "rather than turning it into a confident statement that was never said.\n\n"
+    "rather than turning it into a confident statement that was never said. "
+    "Do not repeat garbled ASR words as note bullets and do not guess at a "
+    "meaning unless the context strongly supports it.\n\n"
     "Preserve existing detail and Markdown structure; merge repetition rather "
     "than appending a second copy. If a new section adds nothing and the note "
     "already has text, return the note unchanged. **An empty note is never the "
@@ -716,8 +729,12 @@ def build_live_prompt(note, segments, referenced, candidates,
                        for fact in (candidates or [])
                        if fact_id(fact) and fact_title(fact)]
 
-    header = f"Client: {str(client or '').strip() or '(none identified)'}\n"
-    header += f"Project: {str(context or '').strip() or '(none identified)'}"
+    client_name = str(client or "").strip()
+    context_name = str(context or "").strip()
+    header = f"Client: {client_name or '(none identified)'}\n"
+    header += f"Project: {context_name or '(none identified)'}"
+    if not client_name and not context_name:
+        header += "\nScope: general recording (no client or project identified)"
     directive = language_directive(language, "note")
     if directive:
         header += "\n\n" + directive
