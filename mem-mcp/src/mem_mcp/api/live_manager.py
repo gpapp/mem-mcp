@@ -168,6 +168,19 @@ def _transcription_dict(row) -> dict:
 
 
 def _segment_dict(node) -> dict:
+    text = node.get("text") or ""
+    reconstructed = bool(int(node.get("reconstructedRevision") or 0) > 0)
+    snapshot = node.get("reconstructedSourceText")
+    if reconstructed:
+        pending_text = ""
+    elif snapshot is None:
+        pending_text = text
+    else:
+        snapshot = str(snapshot)
+        if text.startswith(snapshot):
+            pending_text = text[len(snapshot):].lstrip()
+        else:
+            pending_text = text
     return {
         "id": node["id"],
         "transcriptionId": node.get("transcriptionId"),
@@ -175,14 +188,15 @@ def _segment_dict(node) -> dict:
         "startSec": float(node.get("startSec") or 0.0),
         "endSec": float(node.get("endSec") or 0.0),
         "speaker": node.get("speaker") or "",
-        "text": node.get("text") or "",
+        "text": text,
+        "pendingText": pending_text,
         "createdAt": _stamp(node.get("createdAt")),
         "updatedAt": _stamp(node.get("updatedAt")),
         "editedAt": _stamp(node.get("editedAt")),
         "consumedBy": node.get("consumedBy"),
         "consumedAt": _stamp(node.get("consumedAt")),
         "boundary": bool(node.get("boundary")),
-        "reconstructed": bool(int(node.get("reconstructedRevision") or 0) > 0),
+        "reconstructed": reconstructed,
     }
 
 
@@ -1167,6 +1181,7 @@ def db_update_segment(transcription_id: str, segment_id: str, user_id: str,
                 seg.speaker = coalesce($speaker, seg.speaker),
                 seg.updatedAt = datetime(), seg.editedAt = datetime(),
                 t.updatedAt = datetime()
+            REMOVE seg.reconstructedSourceText
             RETURN seg
             """,
             id=transcription_id, userId=user_id, segmentId=segment_id,
@@ -1446,7 +1461,8 @@ def db_commit_transcript_revision(
                           userId: $userId
                       })
                 WHERE seg.id IN $segmentIds
-                SET seg.reconstructedRevision = $revision
+                SET seg.reconstructedRevision = $revision,
+                    seg.reconstructedSourceText = seg.text
                 """,
                 id=transcription_id, userId=user_id,
                 segmentIds=segment_ids,
@@ -1531,7 +1547,8 @@ def db_clear_transcript_segment_consumption(
 
 
 def db_invalidate_transcript_segments(
-        transcription_id: str, user_id: str, segment_ids: list) -> dict:
+        transcription_id: str, user_id: str, segment_ids: list,
+        keep_blocks: bool = False) -> dict:
     """Reopen reconstructed blocks whose raw source segments changed.
 
     Every still-existing raw segment that fed an affected block is reset to
@@ -1539,6 +1556,10 @@ def db_invalidate_transcript_segments(
     source lists and emptied blocks are dropped. Dropped blocks commit a new
     revision immediately so deleted speech disappears from the rendered text;
     otherwise the old block text stays until reconstruction replaces it.
+
+    ``keep_blocks`` is for live ASR slices that grow an open segment: the old
+    block stays visible as processed text while only the new raw suffix is
+    shown as pending, until reconstruction replaces the block.
     """
     input_ids = []
     seen = set()
@@ -1553,6 +1574,44 @@ def db_invalidate_transcript_segments(
                 "transcript": transcript}
     input_set = set(input_ids)
     driver = _require_driver()
+    if keep_blocks:
+        transcript = db_get_transcript(transcription_id, user_id)
+        if transcript is None:
+            return {"dirtySegmentIds": [], "removedBlockIds": [],
+                    "transcript": None}
+        reset_ids = []
+        reset_seen = set()
+        for block in transcript.get("blocks") or []:
+            source_ids = [str(sid) for sid in (block.get("sourceSegmentIds") or [])
+                          if sid]
+            if not input_set.intersection(source_ids):
+                continue
+            for sid in source_ids:
+                if sid not in reset_seen:
+                    reset_seen.add(sid)
+                    reset_ids.append(sid)
+        if not reset_ids:
+            return {"dirtySegmentIds": [], "removedBlockIds": [],
+                    "transcript": transcript}
+        with driver.session() as s:
+            rows = s.run(
+                """
+                MATCH (t:Transcription {id: $id, userId: $userId})
+                      -[:HAS_SEGMENT]->(seg:TranscriptionSegment {userId: $userId})
+                WHERE seg.id IN $segmentIds
+                SET seg.reconstructedRevision = 0
+                REMOVE seg.consumedBy, seg.consumedAt
+                RETURN seg.id AS id
+                ORDER BY seg.seq ASC
+                """,
+                id=transcription_id, userId=user_id,
+                segmentIds=reset_ids,
+            ).data()
+        return {
+            "dirtySegmentIds": [row["id"] for row in rows if row.get("id")],
+            "removedBlockIds": [],
+            "transcript": transcript,
+        }
     attempts = 5
     for _ in range(attempts):
         transcript = db_get_transcript(transcription_id, user_id)
@@ -3177,6 +3236,18 @@ async def _refresh_transcript(job: dict) -> None:
             sid for sid, fingerprint in window_fingerprint.items()
             if current_segments.get(sid) != fingerprint
         }
+        changed_kept_sources = set()
+        if changed_ids:
+            for existing in blocks:
+                if not isinstance(existing, dict):
+                    continue
+                existing_sources = {
+                    str(sid).strip()
+                    for sid in (existing.get("sourceSegmentIds") or [])
+                    if str(sid).strip()
+                }
+                if existing_sources & changed_ids:
+                    changed_kept_sources.update(existing_sources)
         if changed_ids:
             parsed = [
                 content for content in parsed
@@ -3184,7 +3255,7 @@ async def _refresh_transcript(job: dict) -> None:
                     str(sid).strip()
                     for sid in (content.get("sourceSegmentIds") or [])
                     if str(sid).strip()
-                } & changed_ids)
+                } & (changed_ids | changed_kept_sources))
             ]
             active_sources = {
                 str(sid).strip()
@@ -3256,8 +3327,14 @@ async def _refresh_transcript(job: dict) -> None:
             ]
             block_id = str(existing.get("id") or "").strip()
             intersects_window = bool(set(source_ids) & window_ids)
+            intersects_changed = bool(set(source_ids) & changed_ids)
             explicit_drop = block_id in dropped_prior_ids
             edited_prior = block_id in edited_prior_ids
+            if intersects_changed:
+                # Keep the old processed text visible while its raw segment
+                # grows; the pending suffix carries only the added speech.
+                retained.append(dict(existing))
+                continue
             if intersects_window or explicit_drop or edited_prior:
                 if intersects_window or edited_prior:
                     for sid in source_ids:
@@ -3266,6 +3343,8 @@ async def _refresh_transcript(job: dict) -> None:
             else:
                 retained.append(dict(existing))
 
+        if changed_ids and not parsed and not dropped:
+            continue
         new_revision = current_revision + 1
         created = []
         for content_index, content in enumerate(parsed):

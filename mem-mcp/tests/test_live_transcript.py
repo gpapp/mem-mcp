@@ -715,6 +715,30 @@ class TranscriptStorageTests(unittest.TestCase):
         query, _params = driver.sessions[0].queries[0]
         self.assertIn("trim(coalesce(seg.text", query)
 
+    def test_segment_dict_exposes_only_pending_suffix_after_snapshot(self):
+        fn = _lift_manager_functions(
+            ("_segment_dict", "_stamp"))["_segment_dict"]
+        base = {
+            "id": "s1", "transcriptionId": "tr-1", "seq": 1,
+            "startSec": 1.0, "endSec": 5.0, "speaker": "Ana",
+            "reconstructedRevision": 0,
+            "reconstructedSourceText": "first words",
+        }
+        growing = fn({**base, "text": "first words added content"})
+        self.assertEqual(growing["pendingText"], "added content")
+        self.assertFalse(growing["reconstructed"])
+
+        clean = fn({**base, "text": "first words",
+                    "reconstructedRevision": 2})
+        self.assertEqual(clean["pendingText"], "")
+        self.assertTrue(clean["reconstructed"])
+
+        fresh = fn({**base, "text": "brand new", "reconstructedSourceText": None})
+        self.assertEqual(fresh["pendingText"], "brand new")
+
+        rewritten = fn({**base, "text": "changed prefix entirely"})
+        self.assertEqual(rewritten["pendingText"], "changed prefix entirely")
+
     def test_clear_transcript_segment_consumption_removes_note_markers(self):
         driver = _FakeDriver(
             lambda query, params: _FakeResult(single={"cleared": 2}))
@@ -810,11 +834,11 @@ class TranscriptStorageTests(unittest.TestCase):
         mark_query, mark_params = queries[1]
         self.assertIn("SET seg.reconstructedRevision = $revision", mark_query)
         self.assertIn("seg.id IN $segmentIds", mark_query)
+        self.assertIn("seg.reconstructedSourceText = seg.text", mark_query)
         self.assertEqual(mark_params, {
             "id": "tr-1", "userId": "alice",
             "segmentIds": ["s1", "s2"], "revision": 3,
         })
-        self.assertNotIn("seg.text", update_query + mark_query)
         self.assertNotIn("seg.speaker", update_query + mark_query)
 
     def test_commit_transcript_revision_rejects_stale_base_revision(self):
@@ -1348,6 +1372,30 @@ class TranscriptInvalidationTests(unittest.TestCase):
         })
         self.assertEqual(driver.queries, [])
         self.assertEqual(calls, [])
+
+    def test_slice_invalidation_keeps_processed_block_for_gray_delta(self):
+        blocks = [
+            {**block("b1", 1, 0, "Processed prefix.",
+                     source_ids=["s1"]),
+             "modifiedRevision": 2, "notedRevision": 2},
+            {**block("b2", 2, 10, "Other.", source_ids=["s2"]),
+             "modifiedRevision": 2, "notedRevision": 2},
+        ]
+        transcript = transcript_snapshot(
+            blocks, revision=2, throughSeq=2)
+        events = []
+        driver = self._driver({"s1", "s2"}, events=events)
+        invalidate, calls = self._invalidate(
+            driver, transcript, events=events)
+
+        result = invalidate("tr-1", "alice", ["s1"], keep_blocks=True)
+        self.assertEqual(result["dirtySegmentIds"], ["s1"])
+        self.assertEqual(result["removedBlockIds"], [])
+        self.assertEqual(result["transcript"], transcript)
+        self.assertEqual(calls, [], msg="processed text must stay untouched")
+        self.assertEqual([event[0] for event in events], ["reset"])
+        self.assertEqual(
+            driver.sessions[0].queries[0][1]["segmentIds"], ["s1"])
 
     def test_invalidation_retries_after_commit_conflict(self):
         blocks = [
@@ -2478,6 +2526,45 @@ class TranscriptJobTests(unittest.TestCase):
         updates = [payload for _uid, event_type, payload in harness.events
                    if event_type == "live_transcript_updated"]
         self.assertEqual(updates[-1]["reconstructedSegmentIds"], ["s1"])
+
+    def test_changed_segment_keeps_old_block_and_skips_stale_commit(self):
+        old_blocks = [
+            {**block("b1", 1, 0, "Processed prefix.",
+                     source_ids=["s1"]),
+             "modifiedRevision": 2, "notedRevision": 2},
+        ]
+        transcript = transcript_snapshot(
+            old_blocks, revision=2, throughSeq=1,
+            text=lt.render_reconstructed_text(old_blocks),
+            updatedAt="2026-12-18T10:00:00+00:00",
+        )
+
+        def reply(call, _harness):
+            seg = _harness.segments[0]
+            seg["text"] = "first words added content"
+            seg["endSec"] = 8
+            return reconstruct_reply(call["prompt"])
+
+        harness = _TranscriptJobHarness(
+            [{**raw("s1", 0, "first words", end=5), "seq": 1,
+              "reconstructedRevision": 1,
+              "reconstructedSourceText": "first words"}],
+            transcript=transcript,
+            llm_reply=reply,
+        )
+        harness.segments[0]["reconstructedRevision"] = 0
+        namespace = harness.namespace()
+        job = self._run_job(namespace)
+
+        self.assertEqual(job["status"], "done")
+        self.assertEqual(harness.errors, [])
+        self.assertEqual(harness.commits, [])
+        self.assertEqual(harness.transcript, transcript)
+        self.assertEqual(harness.segments[0]["reconstructedRevision"], 0)
+        self.assertEqual(
+            [seg["id"] for seg in harness.list_reconstructable("tr-1", "alice")],
+            ["s1"],
+        )
 
     def test_new_segment_arriving_during_llm_call_stays_unprocessed(self):
         state = {"added": False}
@@ -5066,6 +5153,32 @@ class LiveTranscriptPanelTests(unittest.TestCase):
         self.assertIn("processed earlier", result["transcriptHtml"])
         self.assertIn("first slice second slice", result["transcriptHtml"])
         self.assertIn('class="live-pending-raw"', result["transcriptHtml"])
+
+    def test_pending_raw_shows_only_added_suffix_not_whole_segment(self):
+        result = self._run([("delta", """
+(() => {
+  activeLiveTranscriptionId = 't1';
+  liveRecording = true;
+  liveDetail = {
+    transcription: { id: 't1', status: 'recording', segmentCount: 1 },
+    transcript: { text: '[00:00] You: Processed prefix.', revision: 2 },
+    segments: [
+      { id: 's1', seq: 1, text: 'first words added content',
+        pendingText: 'added content', startSec: 0, endSec: 5,
+        speaker: 'You', reconstructed: false },
+    ],
+  };
+  renderLiveTranscript();
+  const el = document.getElementById('live-reconstructed-transcript');
+  return { html: el.innerHTML };
+})()
+""")])["delta"]
+        self.assertNotIsInstance(result, str, msg=result)
+        self.assertIn("Processed prefix.", result["html"])
+        self.assertIn('<span class="live-pending-raw">', result["html"])
+        pending_html = result["html"].split('class="live-pending-raw"', 1)[1]
+        self.assertIn("added content", pending_html)
+        self.assertNotIn("first words", pending_html)
 
     def test_new_segment_arriving_during_llm_update_stays_appended_in_gray(self):
         result = self._run([("pending", """

@@ -756,16 +756,18 @@ does not start a poll.
 
 **Raw slices update the open segment and the transcript pane shows progress.**
 The writer updates the open raw segment as each ASR slice arrives and publishes
-`live_segment_updated`; an old reconstructed block that referenced that segment
-is invalidated immediately so the processed transcript pane appends the raw
-segment as pending progress. Once reconstruction commits, the block overwrites
-that raw text and `reconstructedSegmentIds` marks the raw row processed. Pending
-raw rows are appended to the primary transcript pane in light gray
-(`.live-pending-raw`), so a segment arriving or changing while the model is
-answering stays visibly unprocessed below the LLM result. The commit checks
-each window segment's raw fingerprint against the LLM snapshot and does not
-stamp changed segments as reconstructed (their stale block is dropped) or
-include them in `reconstructedSegmentIds`; the next pass absorbs them. While
+`live_segment_updated`; the old reconstructed block stays in the processed
+transcript while `db_invalidate_transcript_segments(..., keep_blocks=True)`
+reopens its raw sources and clears note consumption. A processed segment
+carries `reconstructedSourceText` (the raw snapshot the LLM saw); live ASR
+slices grow `seg.text` and the segment API exposes only the added suffix as
+`pendingText`, so the primary transcript pane appends just that suffix in
+light gray (`.live-pending-raw`) instead of graying the whole segment. Once
+reconstruction commits, the new block replaces the old text and
+`reconstructedSegmentIds` marks the raw row processed. The commit checks each
+window segment's raw fingerprint against the LLM snapshot; changed segments
+are not stamped reconstructed, their old block is kept, and a changed-only
+window issues no stale commit. The next pass absorbs them. While
 `MEM_LIVE_BACKGROUND_SUMMARIZE=1`, a per-recording ticker also marks the open
 segment dirty at least every `LIVE_LLM_MAX_INTERVAL_SEC` (10s), even if no new
 slice arrived, and calls `notify_live_segments_stored` so reconstruction runs

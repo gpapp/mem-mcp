@@ -4404,6 +4404,7 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
                             invalidation = await asyncio.to_thread(
                                 mem.db_invalidate_transcript_segments,
                                 transcription_id, user_id, [stored["id"]],
+                                keep_blocks=True,
                             )
                             if invalidation and (
                                     invalidation.get("dirtySegmentIds")

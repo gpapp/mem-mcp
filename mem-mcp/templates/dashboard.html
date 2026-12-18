@@ -4276,12 +4276,13 @@
     const transcript = (liveDetail && liveDetail.transcript) || { text: '' };
     const processedText = typeof transcript.text === 'string' ? transcript.text : '';
     const segments = (liveDetail && liveDetail.segments) || [];
-    const pending = segments.filter(s => s && s.reconstructed === false &&
-      String(s.text || '').trim());
+    const pendingField = s => s && s.reconstructed === false &&
+      String(s.pendingText != null ? s.pendingText : s.text || '').trim();
+    const pending = segments.filter(pendingField);
     const pendingRaw = pending.map(s => {
       const who = s.speaker ? String(s.speaker) + ': ' : '';
       return '[' + fmtClock(s.startSec) + '] ' + who +
-        String(s.text || '').trim();
+        String(s.pendingText != null ? s.pendingText : s.text || '').trim();
     }).join('\n\n');
     if (el) {
       if (processedText && pendingRaw) {
