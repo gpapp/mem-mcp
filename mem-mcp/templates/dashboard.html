@@ -135,6 +135,16 @@
                        padding: .55rem .75rem; border-bottom: 1px solid var(--border); }
     .live-panel-head h3 { margin: 0; font-size: .95rem; }
     .live-panel-scroll { flex: 1; overflow-y: auto; padding: .75rem; min-height: 0; }
+    .live-reconstructed-transcript { flex: 1; overflow-y: auto; padding: .75rem;
+                                      min-height: 0; white-space: pre-wrap;
+                                      overflow-wrap: anywhere; font-size: .9rem; }
+    .live-transcript-state { padding: .35rem .75rem; font-size: .78rem;
+                             color: var(--muted); }
+    .live-transcript-state:empty { display: none; }
+    #live-raw-segments { border-top: 1px solid var(--border); }
+    #live-raw-segments summary { cursor: pointer; padding: .45rem .75rem;
+                                 font-size: .82rem; color: var(--muted); }
+    #live-raw-segments .live-panel-scroll { max-height: 35vh; }
     .live-segment { display: flex; gap: .65rem; padding: .5rem 0;
                     border-bottom: 1px solid var(--border); }
     .live-segment-time { flex: 0 0 48px; font-size: .75rem; color: var(--muted);
@@ -942,6 +952,7 @@
       .live-workspace { flex: 0 0 auto; min-height: auto; }
       .live-panel { flex: 0 0 auto; min-height: auto; }
       .live-panel-scroll { flex: 0 0 auto; overflow-y: visible; min-height: auto; }
+      .live-reconstructed-transcript { flex: 0 0 auto; overflow-y: visible; min-height: auto; }
       .live-toolbar .live-name { flex-basis: 100%; }
       .live-controls { width: 100%; }
       .live-controls .btn { flex: 1 1 auto; min-height: 40px; }
@@ -1232,9 +1243,14 @@
             <h3>Transcript</h3>
             <span id="live-segment-count" style="font-size:.8rem;color:var(--muted);"></span>
           </div>
-          <div id="live-segments" class="live-panel-scroll">
-            <div class="empty">No segments yet. Start recording to capture speech.</div>
-          </div>
+          <div id="live-reconstructed-transcript" class="live-reconstructed-transcript"><div class="empty">No reconstructed speech yet.</div></div>
+          <div id="live-transcript-state" class="live-transcript-state"></div>
+          <details id="live-raw-segments">
+            <summary>Raw ASR segments (<span id="live-raw-count">0</span>)</summary>
+            <div id="live-segments" class="live-panel-scroll">
+              <div class="empty">No segments yet. Start recording to capture speech.</div>
+            </div>
+          </details>
         </div>
 
         <div id="live-pane-notes" class="live-panel">
@@ -1936,6 +1952,7 @@
   let liveSessions = [];
   let liveDetail = null;
   let liveJob = null;
+  let liveTranscriptJob = null;
   let liveLoaded = false;
   let liveLoadInFlight = null;
   let liveLoadedTranscriptionId = null;
@@ -2637,6 +2654,17 @@
     eventSource.addEventListener('live_note_updated', (e) => {
       try { onLiveNoteUpdated(JSON.parse(e.data)); }
       catch (err) { console.warn('[SSE] bad live_note_updated payload', err); }
+    });
+
+    // Reconstructed transcript updates arrive as full snapshots, alongside
+    // the reconstruction job's status changes.
+    eventSource.addEventListener('live_transcript_updated', (e) => {
+      try { onLiveTranscriptUpdated(JSON.parse(e.data)); }
+      catch (err) { console.warn('[SSE] bad live_transcript_updated payload', err); }
+    });
+    eventSource.addEventListener('live_transcript_job', (e) => {
+      try { onLiveTranscriptJob(JSON.parse(e.data)); }
+      catch (err) { console.warn('[SSE] bad live_transcript_job payload', err); }
     });
 
     // The audio gate is a property of an open socket, not a row, so these
@@ -4070,7 +4098,11 @@
       if (staleResponse()) return;
       activeLiveTranscriptionId = id;
       liveDetail = detail;
+      liveDetail.transcript = detail.transcript || {
+        text: '', revision: 0, updatedAt: null, throughSeq: 0,
+      };
       liveJob = detail.job || null;
+      liveTranscriptJob = detail.transcriptJob || null;
       liveLoadedTranscriptionId = id;
       liveEditingSegmentId = null;
       liveOffset = (detail.segments || []).reduce((m, s) => Math.max(m, Number(s.endSec) || 0), 0);
@@ -4103,6 +4135,7 @@
     const name = document.getElementById('live-name');
     if (name && document.activeElement !== name) name.value = t.name || '';
     renderLiveSelects(t);
+    renderLiveTranscript();
     renderLiveSegments();
     renderLiveNote();
     renderLiveControls(t);
@@ -4153,13 +4186,15 @@
     if (resume) resume.disabled = !liveRecording || !livePaused;
     if (stop) stop.disabled = !liveRecording;
     const busy = liveJobActive(liveJob);
+    const transcriptBusy = liveTranscriptJobActive(liveTranscriptJob);
     // `liveGatePending` is the gate the server still holds, which outlives the
     // browser's own pause/stop. Without it the buttons are enabled during the
-    // tail drain and every click there is a 409.
-    if (del) del.disabled = liveRecording || busy || liveGatePending;
-    if (update) update.disabled = busy || (liveGatePending && !liveBackgroundSummarize) ||
-      (liveRecording && !livePaused && !liveBackgroundSummarize);
-    if (rebuild) rebuild.disabled = liveRecording || busy || (liveGatePending && !liveBackgroundSummarize);
+    // tail drain and every click there is a 409. Note actions stay disabled
+    // for the whole recording in both background modes: audio wins and the
+    // server triggers the note on pause/stop.
+    if (del) del.disabled = liveRecording || busy || transcriptBusy || liveGatePending;
+    if (update) update.disabled = liveRecording || busy || transcriptBusy || (liveGatePending && !liveBackgroundSummarize);
+    if (rebuild) rebuild.disabled = liveRecording || busy || transcriptBusy || (liveGatePending && !liveBackgroundSummarize);
     if (state) {
       if (liveGatePending && !liveBackgroundSummarize) state.textContent = 'Finishing the last seconds…';
       else if (liveRecording && livePaused) state.textContent = 'Paused — the current section is being summarised.';
@@ -4168,11 +4203,44 @@
     }
   }
 
+  function renderLiveTranscript() {
+    const el = document.getElementById('live-reconstructed-transcript');
+    const state = document.getElementById('live-transcript-state');
+    const transcript = (liveDetail && liveDetail.transcript) || { text: '' };
+    const text = typeof transcript.text === 'string' ? transcript.text : '';
+    if (el) {
+      if (text) {
+        el.innerHTML = '';
+        el.textContent = text;
+      } else {
+        el.textContent = '';
+        el.innerHTML = '<div class="empty">No reconstructed speech yet.</div>';
+      }
+    }
+    if (state) {
+      const job = liveTranscriptJob;
+      let line = '';
+      if (job) {
+        if (job.status === 'error') {
+          line = '⚠️ Transcript reconstruction failed' +
+            (job.error ? ': ' + job.error : '');
+        } else if (liveTranscriptJobActive(job)) {
+          line = 'Reconstructing speech…';
+        } else if (job.status === 'deferred') {
+          line = 'Transcript reconstruction deferred.';
+        }
+      }
+      state.textContent = line;
+    }
+  }
+
   function renderLiveSegments() {
     const el = document.getElementById('live-segments');
     const count = document.getElementById('live-segment-count');
-    if (!el) return;
+    const rawCount = document.getElementById('live-raw-count');
     const segments = (liveDetail && liveDetail.segments) || [];
+    if (rawCount) rawCount.textContent = String(segments.length);
+    if (!el) return;
     if (count) count.textContent = segments.length ? segments.length + ' segment' + (segments.length === 1 ? '' : 's') : '';
     if (!segments.length) {
       el.innerHTML = '<div class="empty">No segments yet. Start recording to capture speech.</div>';
@@ -4273,6 +4341,10 @@
     return !!(job && LIVE_JOB_ACTIVE.indexOf(job.status) !== -1);
   }
 
+  function liveTranscriptJobActive(job) {
+    return !!(job && (job.status === 'queued' || job.status === 'running'));
+  }
+
   function sseOpen() {
     return !!(sseSource && sseSource.readyState === 1);
   }
@@ -4298,6 +4370,26 @@
     openLiveTranscription(data.transcriptionId, {
       force: true, silent: true, background: true,
     });
+  }
+
+  function onLiveTranscriptUpdated(data) {
+    if (!data || !data.transcriptionId) return;
+    if (data.transcriptionId !== activeLiveTranscriptionId) return;
+    if (!liveDetail || !liveDetail.transcription) return;
+    if (!data.transcript) return;
+    const current = Number((liveDetail.transcript && liveDetail.transcript.revision) || 0);
+    const incoming = Number(data.transcript.revision || 0);
+    if (!(incoming > current)) return;
+    liveDetail.transcript = data.transcript;
+    renderLiveTranscript();
+  }
+
+  function onLiveTranscriptJob(data) {
+    if (!data || !data.transcriptionId) return;
+    if (data.transcriptionId !== activeLiveTranscriptionId) return;
+    liveTranscriptJob = data;
+    renderLiveTranscript();
+    if (liveDetail && liveDetail.transcription) renderLiveControls(liveDetail.transcription);
   }
 
   function onLiveNoteUpdated(data) {
@@ -4512,8 +4604,12 @@
       toast('⏳ Still finishing the last seconds — try again in a moment');
       return;
     }
-    if (liveRecording && !livePaused && !liveBackgroundSummarize) {
+    if (liveRecording) {
       toast('⚠️ Pause the recording first — audio has priority');
+      return;
+    }
+    if (liveTranscriptJobActive(liveTranscriptJob)) {
+      toast('⏳ Reconstructing the transcript — try again in a moment');
       return;
     }
     const id = liveDetail.transcription.id;
@@ -4542,6 +4638,10 @@
     if (liveRecording) { toast('⚠️ Stop the recording before rebuilding the note'); return; }
     if (liveGatePending) {
       toast('⏳ Still finishing the last seconds — try again in a moment');
+      return;
+    }
+    if (liveTranscriptJobActive(liveTranscriptJob)) {
+      toast('⏳ Reconstructing the transcript — try again in a moment');
       return;
     }
     if (!confirm('Rebuild the note from the whole transcript? This replaces the current note text and loses any manual edits.')) return;
@@ -4639,12 +4739,11 @@
           liveOffset = Math.max(liveOffset, end);
           renderLiveSegments();
         } else if (payload.type === 'paused') {
-          // The server released the gate before it sent this, so this is the
-          // authoritative "summarising is allowed now".
+          // The server released the gate before it sent this, and its pause
+          // pipeline owns the note update after reconstructing the transcript.
           liveGatePending = false;
           livePaused = true;
           renderLiveControls(liveDetail.transcription);
-          summarizeLive();
         } else if (payload.type === 'resumed') {
           livePaused = false;
           renderLiveControls(liveDetail.transcription);

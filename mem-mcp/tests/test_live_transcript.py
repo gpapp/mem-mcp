@@ -3550,5 +3550,390 @@ class NoteFromTranscriptTests(unittest.TestCase):
         self.assertEqual(harness.consumed, {"s1"})
 
 
+class LiveTranscriptPanelTests(unittest.TestCase):
+    """The dashboard shows reconstructed speech as the primary transcript."""
+
+    @classmethod
+    def setUpClass(cls):
+        import shutil
+
+        cls.node = shutil.which("node")
+        if not cls.node:
+            raise unittest.SkipTest("node is required to execute the dashboard JS")
+        cls.source = (Path(__file__).resolve().parent.parent
+                      / "templates" / "dashboard.html").read_text(encoding="utf-8")
+        cls.blocks = re.findall(r"<script[^>]*>(.*?)</script>", cls.source, re.S)
+
+    def _body(self, name):
+        marker = f"function {name}("
+        start = self.source.find(marker)
+        self.assertTrue(start > 0, msg=f"{name} is not defined in dashboard.html")
+        index = self.source.index("{", start)
+        begin, depth = index, 0
+        while index < len(self.source):
+            if self.source[index] == "{":
+                depth += 1
+            elif self.source[index] == "}":
+                depth -= 1
+                if depth == 0:
+                    return self.source[start:index + 1]
+            index += 1
+        self.fail(f"unbalanced braces in {name}")
+
+    def _run(self, cases):
+        import os
+        import subprocess
+        import tempfile
+        import test_share_endpoints
+
+        payload = "".join(
+            f"  try {{ out[{name!r}] = ({expr}); }} "
+            f"catch (e) {{ out[{name!r}] = 'THREW: ' + e.message; }}\n"
+            for name, expr in cases
+        )
+        harness = test_share_endpoints._NODE_HARNESS.replace(
+            "__APP_JS__", "\n".join(self.blocks[2:])
+        ).replace("__CASES__", payload)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "live-transcript-panel.js")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(harness)
+            proc = subprocess.run([self.node, path], capture_output=True,
+                                  text=True, timeout=120)
+        if proc.returncode != 0:
+            self.fail("the dashboard script did not load under the fake DOM: "
+                      + proc.stderr.strip()[:400])
+        # Print the node output in the failure message if JSON was truncated
+        # by an exception.
+        return json.loads(proc.stdout)
+
+    def test_transcription_pane_renders_reconstructed_primary_and_collapsible_raw_segments(self):
+        pane = self.source.index('id="live-pane-transcription"')
+        primary = self.source.index('id="live-reconstructed-transcript"', pane)
+        state = self.source.index('id="live-transcript-state"', primary)
+        details = self.source.index('<details id="live-raw-segments"', state)
+        summary = self.source.index("<summary>", details)
+        count = self.source.index('id="live-raw-count"', summary)
+        segments = self.source.index('id="live-segments"', count)
+        close = self.source.index("</details>", segments)
+        self.assertLess(primary, details)
+        self.assertLess(state, details)
+        self.assertLess(details, count)
+        self.assertLess(count, segments)
+        self.assertLess(segments, close)
+        self.assertIn('<div class="empty">No reconstructed speech yet.</div>',
+                      self.source[primary:state])
+        css_start = self.source.index(".live-reconstructed-transcript {")
+        css_end = self.source.index("}", css_start)
+        css = self.source[css_start:css_end]
+        self.assertIn("white-space: pre-wrap", css)
+        self.assertIn("overflow-wrap: anywhere", css)
+        self.assertIn("font-size: .9rem", css)
+
+        result = self._run([("render", """
+(() => {
+  liveDetail = {
+    transcription: { id: 't1' },
+    transcript: { text: 'Hello <b>world</b> & "friends"', revision: 2 },
+    segments: [
+      { id: 's1', text: 'first raw', speaker: 'Ana', startSec: 0, endSec: 2 },
+      { id: 's2', text: 'second raw', speaker: 'Ana', startSec: 3, endSec: 5 },
+    ],
+  };
+  renderLiveTranscript();
+  renderLiveSegments();
+  const primaryEl = document.getElementById('live-reconstructed-transcript');
+  const renderedText = primaryEl.textContent;
+  const renderedHtml = primaryEl.innerHTML;
+  const rawCountBefore = document.getElementById('live-raw-count').textContent;
+  const segmentsHtml = document.getElementById('live-segments').innerHTML;
+  liveDetail.transcript = { text: '', revision: 0 };
+  renderLiveTranscript();
+  const emptyHtml = primaryEl.innerHTML;
+  const emptyText = primaryEl.textContent;
+  liveDetail.segments = [];
+  renderLiveSegments();
+  const rawCountAfter = document.getElementById('live-raw-count').textContent;
+  return {
+    renderedText: renderedText,
+    renderedHtml: renderedHtml,
+    rawCountBefore: rawCountBefore,
+    rawCountAfter: rawCountAfter,
+    segmentsHtml: segmentsHtml,
+    emptyHtml: emptyHtml,
+    emptyText: emptyText,
+  };
+})()
+""")])["render"]
+        self.assertNotIsInstance(result, str, msg=result)
+        self.assertEqual(result["renderedText"],
+                         'Hello <b>world</b> & "friends"')
+        self.assertNotIn("<b>world</b>", result["renderedHtml"])
+        self.assertEqual(result["rawCountBefore"], "2")
+        self.assertEqual(result["rawCountAfter"], "0")
+        self.assertIn("first raw", result["segmentsHtml"])
+        self.assertIn("No reconstructed speech yet.", result["emptyHtml"])
+        self.assertEqual(result["emptyText"], "")
+
+    def test_dashboard_subscribes_to_transcript_sse_events(self):
+        body = self._body("initSSE")
+        self.assertIn("'live_transcript_updated'", body)
+        self.assertIn("'live_transcript_job'", body)
+
+    def test_transcript_update_replaces_only_matching_active_detail_and_ignores_stale_revision(self):
+        result = self._run([("update", """
+(() => {
+  const gets = [];
+  const originalGet = api.get;
+  api.get = async (url) => { gets.push(String(url)); return {}; };
+  try {
+    activeLiveTranscriptionId = 't1';
+    liveDetail = {
+      transcription: { id: 't1' },
+      transcript: { text: 'old words', revision: 2, throughSeq: 1 },
+    };
+    renderLiveTranscript();
+    onLiveTranscriptUpdated({ transcriptionId: 't2', transcript: { text: 'other', revision: 9, throughSeq: 9 } });
+    const afterOther = {
+      transcript: liveDetail.transcript,
+      rendered: document.getElementById('live-reconstructed-transcript').textContent,
+    };
+    onLiveTranscriptUpdated({ transcriptionId: 't1', transcript: { text: 'stale', revision: 1, throughSeq: 1 } });
+    const afterStale = {
+      transcript: liveDetail.transcript,
+      rendered: document.getElementById('live-reconstructed-transcript').textContent,
+    };
+    onLiveTranscriptUpdated({ transcriptionId: 't1', transcript: { text: 'fresh words', revision: 3, throughSeq: 4 } });
+    return {
+      afterOther: afterOther,
+      afterStale: afterStale,
+      live: liveDetail.transcript,
+      rendered: document.getElementById('live-reconstructed-transcript').textContent,
+      gets: gets,
+    };
+  } finally {
+    api.get = originalGet;
+  }
+})()
+""")])["update"]
+        self.assertNotIsInstance(result, str, msg=result)
+        self.assertEqual(result["afterOther"]["transcript"]["text"], "old words")
+        self.assertEqual(result["afterOther"]["rendered"], "old words")
+        self.assertEqual(result["afterStale"]["transcript"]["text"], "old words")
+        self.assertEqual(result["afterStale"]["rendered"], "old words")
+        self.assertEqual(result["live"]["text"], "fresh words")
+        self.assertEqual(result["live"]["revision"], 3)
+        self.assertEqual(result["rendered"], "fresh words")
+        self.assertEqual(result["gets"], [])
+
+    def test_transcript_job_event_updates_transcript_state_and_refresh_controls(self):
+        result = self._run([("job", """
+(() => {
+  activeLiveTranscriptionId = 't1';
+  liveRecording = false;
+  livePaused = false;
+  liveGatePending = false;
+  liveBackgroundSummarize = false;
+  liveJob = null;
+  liveTranscriptJob = null;
+  liveDetail = {
+    transcription: { id: 't1', status: 'paused', segmentCount: 1 },
+    transcript: { text: '', revision: 0 },
+  };
+  const updateBtn = document.getElementById('live-update-btn');
+  const rebuildBtn = document.getElementById('live-rebuild-btn');
+  const stateEl = document.getElementById('live-transcript-state');
+  const active = {
+    queued: liveTranscriptJobActive({ status: 'queued' }),
+    running: liveTranscriptJobActive({ status: 'running' }),
+    done: liveTranscriptJobActive({ status: 'done' }),
+    error: liveTranscriptJobActive({ status: 'error' }),
+    none: liveTranscriptJobActive(null),
+  };
+  onLiveTranscriptJob({ transcriptionId: 't2', status: 'running', phase: 'reconstructing' });
+  const ignored = liveTranscriptJob;
+  onLiveTranscriptJob({ transcriptionId: 't1', status: 'running', phase: 'reconstructing', revision: 1, error: null });
+  const running = { state: stateEl.textContent, updateDisabled: updateBtn.disabled, rebuildDisabled: rebuildBtn.disabled };
+  onLiveTranscriptJob({ transcriptionId: 't1', status: 'error', phase: 'error', revision: 1, error: 'model offline' });
+  const failed = { state: stateEl.textContent, updateDisabled: updateBtn.disabled, rebuildDisabled: rebuildBtn.disabled };
+  onLiveTranscriptJob({ transcriptionId: 't1', status: 'done', phase: 'done', revision: 2, error: null });
+  const done = { state: stateEl.textContent, updateDisabled: updateBtn.disabled, rebuildDisabled: rebuildBtn.disabled, job: liveTranscriptJob };
+  return { active: active, ignored: ignored, running: running, failed: failed, done: done };
+})()
+""")])["job"]
+        self.assertNotIsInstance(result, str, msg=result)
+        self.assertEqual(result["active"], {
+            "queued": True, "running": True, "done": False,
+            "error": False, "none": False,
+        })
+        self.assertIsNone(result["ignored"])
+        self.assertIn("Reconstructing speech", result["running"]["state"])
+        self.assertTrue(result["running"]["updateDisabled"])
+        self.assertTrue(result["running"]["rebuildDisabled"])
+        self.assertIn("model offline", result["failed"]["state"])
+        self.assertFalse(result["failed"]["updateDisabled"])
+        self.assertEqual(result["done"]["state"], "")
+        self.assertFalse(result["done"]["updateDisabled"])
+        self.assertFalse(result["done"]["rebuildDisabled"])
+        self.assertEqual(result["done"]["job"]["status"], "done")
+
+    def test_paused_ws_ack_does_not_call_summarize_live(self):
+        body = self._body("startLiveRecording")
+        ack = body[body.index("else if (payload.type === 'paused')"):
+                   body.index("else if (payload.type === 'resumed')")]
+        self.assertNotIn("summarizeLive", ack,
+                         msg="the server pipeline owns the note on pause")
+        result = self._run([("ack", """
+(async () => {
+  const originalStart = LiveCapture.start;
+  const originalPost = api.post;
+  let captured = null;
+  const posts = [];
+  try {
+    LiveCapture.start = async function (id, handlers) { captured = handlers; return 777; };
+    api.post = async function (url) { posts.push(String(url)); return {}; };
+    activeLiveTranscriptionId = 't1';
+    liveDetail = {
+      transcription: { id: 't1', name: 'Kickoff', status: 'paused', segmentCount: 1,
+                       clientId: null, contextId: null, language: 'auto' },
+      segments: [],
+      transcript: { text: '', revision: 0 },
+      note: null,
+      job: null,
+    };
+    liveRecording = false;
+    livePaused = false;
+    liveGatePending = true;
+    liveTranscriptJob = null;
+    liveJob = null;
+    liveSessions = [liveDetail.transcription];
+    asrTokenSet = true;
+    await startLiveRecording();
+    if (!captured) return { fatal: 'startLiveRecording did not start capture' };
+    captured.message({ type: 'paused' });
+    return {
+      posts: posts,
+      pending: liveGatePending,
+      paused: livePaused,
+      recording: liveRecording,
+      pauseDisabled: document.getElementById('live-pause-btn').disabled,
+      resumeDisabled: document.getElementById('live-resume-btn').disabled,
+      state: document.getElementById('live-state').textContent,
+    };
+  } finally {
+    LiveCapture.start = originalStart;
+    api.post = originalPost;
+  }
+})()
+""")])["ack"]
+        self.assertNotIsInstance(result, str, msg=result)
+        self.assertEqual(result["posts"], [])
+        self.assertFalse(result["pending"])
+        self.assertTrue(result["paused"])
+        self.assertTrue(result["recording"])
+        self.assertTrue(result["pauseDisabled"])
+        self.assertFalse(result["resumeDisabled"])
+
+    def test_note_actions_disabled_while_recording_in_both_background_modes(self):
+        result = self._run([("controls", """
+(() => {
+  const updateBtn = document.getElementById('live-update-btn');
+  const rebuildBtn = document.getElementById('live-rebuild-btn');
+  const deleteBtn = document.getElementById('live-delete-btn');
+  const stateEl = document.getElementById('live-state');
+  const record = { id: 't1', status: 'recording', segmentCount: 3 };
+  const paused = { id: 't1', status: 'paused', segmentCount: 3 };
+  const snap = () => ({
+    update: updateBtn.disabled,
+    rebuild: rebuildBtn.disabled,
+    delete: deleteBtn.disabled,
+    state: stateEl.textContent,
+  });
+  liveDetail = { transcription: record };
+  liveJob = null;
+  liveTranscriptJob = null;
+  liveRecording = true;
+  livePaused = false;
+  liveGatePending = false;
+  liveBackgroundSummarize = false;
+  renderLiveControls(record);
+  const recordingDefault = snap();
+  liveBackgroundSummarize = true;
+  renderLiveControls(record);
+  const recordingBackground = snap();
+  livePaused = true;
+  renderLiveControls(record);
+  const recordingPaused = snap();
+  liveRecording = false;
+  livePaused = false;
+  liveBackgroundSummarize = false;
+  liveDetail = { transcription: paused };
+  liveTranscriptJob = { transcriptionId: 't1', status: 'done', phase: 'done' };
+  renderLiveControls(paused);
+  const pausedIdle = snap();
+  liveTranscriptJob = { transcriptionId: 't1', status: 'running', phase: 'reconstructing' };
+  renderLiveControls(paused);
+  const pausedReconstructing = snap();
+  liveTranscriptJob = { transcriptionId: 't1', status: 'done', phase: 'done' };
+  liveGatePending = true;
+  renderLiveControls(paused);
+  const pausedGate = snap();
+  return {
+    recordingDefault: recordingDefault,
+    recordingBackground: recordingBackground,
+    recordingPaused: recordingPaused,
+    pausedIdle: pausedIdle,
+    pausedReconstructing: pausedReconstructing,
+    pausedGate: pausedGate,
+  };
+})()
+""")])["controls"]
+        self.assertNotIsInstance(result, str, msg=result)
+        self.assertTrue(result["recordingDefault"]["update"])
+        self.assertTrue(result["recordingDefault"]["rebuild"])
+        self.assertTrue(result["recordingBackground"]["update"])
+        self.assertTrue(result["recordingBackground"]["rebuild"])
+        self.assertTrue(result["recordingPaused"]["update"])
+        self.assertTrue(result["recordingPaused"]["rebuild"])
+        self.assertFalse(result["pausedIdle"]["update"])
+        self.assertFalse(result["pausedIdle"]["rebuild"])
+        self.assertFalse(result["pausedIdle"]["delete"])
+        self.assertTrue(result["pausedReconstructing"]["update"])
+        self.assertTrue(result["pausedReconstructing"]["rebuild"])
+        self.assertTrue(result["pausedReconstructing"]["delete"])
+        self.assertTrue(result["pausedGate"]["update"])
+        self.assertTrue(result["pausedGate"]["rebuild"])
+
+    def test_open_raw_edit_is_not_clobbered_by_transcript_sse(self):
+        result = self._run([("edit", """
+(() => {
+  activeLiveTranscriptionId = 't1';
+  liveDetail = {
+    transcription: { id: 't1' },
+    transcript: { text: 'old', revision: 1, throughSeq: 1 },
+    segments: [{ id: 's1', text: 'raw words to edit', speaker: 'Ana', startSec: 0, endSec: 2 }],
+  };
+  liveEditingSegmentId = null;
+  editLiveSegment('s1');
+  const beforeHtml = document.getElementById('live-segments').innerHTML;
+  onLiveTranscriptUpdated({ transcriptionId: 't1', transcript: { text: 'new transcript', revision: 2, throughSeq: 2 } });
+  return {
+    editingId: liveEditingSegmentId,
+    beforeHtml: beforeHtml,
+    afterHtml: document.getElementById('live-segments').innerHTML,
+    segments: liveDetail.segments,
+    rendered: document.getElementById('live-reconstructed-transcript').textContent,
+  };
+})()
+""")])["edit"]
+        self.assertNotIsInstance(result, str, msg=result)
+        self.assertEqual(result["editingId"], "s1")
+        self.assertIn("raw words to edit", result["beforeHtml"])
+        self.assertIn("<textarea", result["beforeHtml"])
+        self.assertEqual(result["afterHtml"], result["beforeHtml"])
+        self.assertEqual(result["segments"][0]["text"], "raw words to edit")
+        self.assertEqual(result["rendered"], "new transcript")
+
+
 if __name__ == "__main__":
     unittest.main()
