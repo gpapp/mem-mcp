@@ -1968,9 +1968,12 @@
   let liveGateReleased = null;
   let liveStopRefreshTimer = null;
   let liveStopRefreshToken = 0;
-  // Incremented by every detail read so a slower, older response cannot
-  // assign its transcription over a newer selection while it was in flight.
-  let liveOpenRequestToken = 0;
+  // Only an explicit selection/open advances this generation. Automatic
+  // background refreshes (loadLive, SSE/job resync, stop refresh) read it but
+  // never advance it, so they cannot invalidate a newer pending selection.
+  let liveSelectionToken = 0;
+  let liveAutoOpenToken = 0;
+  let livePendingSelection = null;
   let liveEditingSegmentId = null;
   let liveOffset = 0;
   let selectedFactId = null;
@@ -2130,6 +2133,8 @@
     },
 
     async start(transcriptionId, handlers) {
+      const attempt = (this._startAttempt || 0) + 1;
+      this._startAttempt = attempt;
       this.handlers = handlers || {};
       if (this.active) await this.stop(true);
       this.seq = 0;
@@ -2148,9 +2153,14 @@
         this.active = true;
         this._emit('started', {});
         this._watchForSilence();
+        return attempt;
       } catch (e) {
-        await this.stop(true);
-        this._emit('error', e);
+        // A stale start must not stop the newer capture that replaced it or
+        // dispatch its error through the newer session's handlers.
+        if (attempt === this._startAttempt) {
+          await this.stop(true);
+          this._emit('error', e);
+        }
         throw e;
       }
     },
@@ -2223,6 +2233,7 @@
           settled = true;
           clearTimeout(timer);
           if (!owns()) {
+            try { ws.close(); } catch (e) { /* already closed */ }
             reject(new Error('The live transcription connection was stopped.'));
             return;
           }
@@ -2763,7 +2774,9 @@
       // A reconnect can miss the terminal `live_note_job` event. Resync the
       // active panel with one detail read instead of polling `/status`.
       if (activeLiveTranscriptionId && liveJobActive(liveJob)) {
-        openLiveTranscription(activeLiveTranscriptionId, {force: true, silent: true});
+        openLiveTranscription(activeLiveTranscriptionId, {
+          force: true, silent: true, background: true,
+        });
       }
     };
 
@@ -3957,26 +3970,42 @@
 
   async function loadLive(opts) {
     const force = !!(opts && opts.force);
+    const staleIf = opts && typeof opts.staleIf === 'function' ? opts.staleIf : null;
+    if (livePendingSelection) return;
+    const selectionAtStart = liveSelectionToken;
+    const stale = () => (
+      selectionAtStart !== liveSelectionToken ||
+      !!livePendingSelection ||
+      (staleIf ? staleIf() : false)
+    );
     if (liveLoadInFlight) return liveLoadInFlight;
     if (liveLoaded && !force && liveSessions.length) {
+      if (stale()) return;
       renderLive();
       return;
     }
     liveLoadInFlight = (async () => {
       try {
         const data = await api.get('live/transcriptions');
+        if (stale()) return;
         liveSessions = data.transcriptions || [];
         liveLoaded = true;
         renderLiveSessions();
         const known = liveSessions.some(t => t.id === activeLiveTranscriptionId);
         if (!known) activeLiveTranscriptionId = liveSessions.length ? liveSessions[0].id : null;
         if (activeLiveTranscriptionId) {
-          await openLiveTranscription(activeLiveTranscriptionId, {force: force, silent: true});
+          await openLiveTranscription(activeLiveTranscriptionId, {
+            force: force,
+            silent: true,
+            background: true,
+            staleIf: staleIf || undefined,
+          });
         } else {
           liveDetail = null;
           renderLiveWorkspace();
         }
       } catch (e) {
+        if (stale()) return;
         const el = document.getElementById('live-session-list');
         if (el) el.innerHTML = '<div class="empty">⚠️ Could not load transcriptions' +
           (e && e.status ? ' (' + e.status + ')' : '') + '</div>';
@@ -4013,20 +4042,29 @@
 
   async function openLiveTranscription(id, opts) {
     opts = opts || {};
+    const background = !!opts.background;
+    if (background && livePendingSelection) return;
     if (liveRecording && id !== activeLiveTranscriptionId) {
       toast('⚠️ Stop or pause the current recording before switching');
       return;
+    }
+    if (!background) {
+      liveSelectionToken += 1;
+      livePendingSelection = null;
     }
     if (!opts.force && id === activeLiveTranscriptionId && liveDetail &&
         liveDetail.transcription && liveDetail.transcription.id === id) {
       renderLive();
       return;
     }
-    const openToken = ++liveOpenRequestToken;
-    const staleResponse = () => (
-      openToken !== liveOpenRequestToken ||
-      (typeof opts.staleIf === 'function' && opts.staleIf())
-    );
+    const selectionToken = liveSelectionToken;
+    const autoToken = background ? ++liveAutoOpenToken : 0;
+    if (!background) livePendingSelection = { token: selectionToken, id: id };
+    const staleResponse = () => {
+      if (selectionToken !== liveSelectionToken) return true;
+      if (background && (autoToken !== liveAutoOpenToken || livePendingSelection)) return true;
+      return typeof opts.staleIf === 'function' && opts.staleIf();
+    };
     try {
       const detail = await api.get('live/transcriptions/' + encodeURIComponent(id));
       if (staleResponse()) return;
@@ -4044,6 +4082,11 @@
     } catch (e) {
       if (staleResponse()) return;
       toastApiError(e, 'Could not open that transcription');
+    } finally {
+      if (!background && livePendingSelection &&
+          livePendingSelection.token === selectionToken) {
+        livePendingSelection = null;
+      }
     }
   }
 
@@ -4252,7 +4295,9 @@
     stopLivePoll();
     // Terminal: the transcription row and the segment list changed too, and
     // one detail read is cheaper than pushing every segment.
-    openLiveTranscription(data.transcriptionId, {force: true, silent: true});
+    openLiveTranscription(data.transcriptionId, {
+      force: true, silent: true, background: true,
+    });
   }
 
   function onLiveNoteUpdated(data) {
@@ -4560,8 +4605,6 @@
       toast('⚠️ The server still shows this recording as active — wait a moment and try again');
       return;
     }
-    // A recording closes the gate: any remembered release is from before it.
-    liveGateReleased = null;
     if (!asrTokenSet) {
       await loadAsrToken({force: true});
       if (!asrTokenSet) {
@@ -4569,6 +4612,8 @@
         return;
       }
     }
+    // A recording closes the gate: any remembered release is from before it.
+    liveGateReleased = null;
     cancelLiveStopRefresh();
     stopLivePoll();
     const startToken = ++liveStartToken;
@@ -4637,8 +4682,9 @@
       },
     };
     try {
-      await LiveCapture.start(id, handlers);
-      if (startToken !== liveStartToken) {
+      const startedAttempt = await LiveCapture.start(id, handlers);
+      if (startToken !== liveStartToken &&
+          LiveCapture._startAttempt === startedAttempt) {
         // Stop was pressed while the microphone or the socket was still
         // opening. The capture that just landed is not one the user asked
         // for, and leaving it running would put the panel back into Recording
@@ -4646,9 +4692,11 @@
         await LiveCapture.stop(true);
       }
     } catch (e) {
-      liveRecording = false;
-      livePaused = false;
-      renderLiveControls(liveDetail.transcription);
+      if (startToken === liveStartToken) {
+        liveRecording = false;
+        livePaused = false;
+        renderLiveControls(liveDetail.transcription);
+      }
     }
   }
 
@@ -4672,39 +4720,46 @@
     if (!wasRecording) return;
     cancelLiveStopRefresh();
     const stopToken = liveStopRefreshToken;
+    const stopSelectionToken = liveSelectionToken;
     const stopIsStale = () => (
       stopToken !== liveStopRefreshToken ||
+      stopSelectionToken !== liveSelectionToken ||
+      !!livePendingSelection ||
       activeLiveTranscriptionId !== id
     );
     const abandonIfStale = () => {
       if (stopToken !== liveStopRefreshToken) return true;
-      if (activeLiveTranscriptionId === id) return false;
-      liveGatePending = false;
-      renderLiveControls(liveDetail && liveDetail.transcription);
-      return true;
+      if (stopSelectionToken !== liveSelectionToken ||
+          livePendingSelection ||
+          activeLiveTranscriptionId !== id) {
+        liveGatePending = false;
+        renderLiveControls(liveDetail && liveDetail.transcription);
+        return true;
+      }
+      return false;
     };
     // The server drains its segment writer and ASR tail on stop; give it a
     // beat before the first read, then wait (SSE-driven) for the gate release
     // and read again so the final segments and `paused` label land together.
-    // `staleIf` protects the assignment inside openLiveTranscription too: a
-    // response that lands after the user switched or restarted must not
-    // overwrite the newer selection while this refresh was awaiting it.
+    // `staleIf` covers both detail opens and loadLive's list/internal detail
+    // read, so a response landing after a switch or restart cannot overwrite
+    // the newer selection while this refresh was awaiting it.
     liveStopRefreshTimer = setTimeout(async () => {
       liveStopRefreshTimer = null;
       if (abandonIfStale()) return;
       await openLiveTranscription(id, {
-        force: true, silent: true, staleIf: stopIsStale,
+        force: true, silent: true, background: true, staleIf: stopIsStale,
       });
       if (abandonIfStale()) return;
-      await loadLive({force: true});
+      await loadLive({force: true, staleIf: stopIsStale});
       if (abandonIfStale()) return;
       await awaitLiveGate(id, LIVE_STOP_GATE_WAIT_MS);
       if (abandonIfStale()) return;
       await openLiveTranscription(id, {
-        force: true, silent: true, staleIf: stopIsStale,
+        force: true, silent: true, background: true, staleIf: stopIsStale,
       });
       if (abandonIfStale()) return;
-      await loadLive({force: true});
+      await loadLive({force: true, staleIf: stopIsStale});
     }, LIVE_STOP_REFRESH_DELAY_MS);
   }
 

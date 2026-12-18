@@ -263,14 +263,20 @@ Because a stopped socket can outlive its capture for that grace window,
 `_openSocket` makes each socket handler check ownership (`this.ws === ws`). A
 late open/error/message/close from a socket that no longer owns `this.ws` is
 ignored: it cannot change `active`, tear down a newer capture's audio, or
-dispatch through the newer session's handlers. The active socket's own
-`error`/`close` still emits normally, and an intentional `stop()` clears state
-and emits `stopped` once before the server's delayed close arrives (which is then
-ignored). `StopCleanupTests` drives a browser send failure — including an earlier
-success followed by failure — with a tail transcript + stats after flush (tail
-stored before `paused`, cleanup finished, warning-once, no tail-loss/drain-timeout
-warning) and pins `CancelledError` propagation; `LiveCaptureAudioOrderTests` pins
-the close grace, old-socket isolation after a new start, and normal stop.
+dispatch through the newer session's handlers. A late open of an orphaned
+CONNECTING socket also closes that orphan before rejecting its own stale start.
+`LiveCapture.start` records an attempt id, so a rejected stale start skips its
+stop/error cleanup and cannot tear down a newer capture; the dashboard only
+stops a stale start that actually landed if its attempt is still current. The
+active socket's own `error`/`close` still emits normally, and an intentional
+`stop()` clears state and emits `stopped` once before the server's delayed close
+arrives (which is then ignored). `StopCleanupTests` drives a browser send failure
+— including an earlier success followed by failure — with a tail transcript +
+stats after flush (tail stored before `paused`, cleanup finished, warning-once,
+no tail-loss/drain-timeout warning) and pins `CancelledError` propagation;
+`LiveCaptureAudioOrderTests` pins the close grace, old-socket isolation after a
+new start, late CONNECTING-socket close without touching the new capture, and
+normal stop.
 
 Cleanup also cannot be skipped by task cancellation. In Python 3.11+
 `asyncio.CancelledError` is a `BaseException`, not an `Exception`, so awaiting
@@ -549,7 +555,8 @@ exists.** The server ends the gate and publishes `live_gate_released` the moment
 the socket closes, while the browser's own `stopped` handler only asks 1.8 s
 later (`onLiveCaptureStopped` waits for the server's segment writer).
 `liveGateReleased` keeps `{id, at}`, so a waiter that arrives afterwards settles
-at once, and it is cleared when a pause, stop or start is asked for.
+at once, and it is cleared when a pause or stop is asked for or after a Start
+passes its no-key guard (a failed Start leaves it intact).
 
 **The stop refresh must wait for the release and read again after it.** The
 1.8 s first read can still catch the row as `recording` while the tail drains;
@@ -558,20 +565,30 @@ the stop path therefore awaits `live_gate_released` with
 other callers), then re-fetches both the detail and the sidebar list so the pane
 and row show `Paused` with the final segments instead of lingering on the stale
 Recording snapshot. It stays SSE-driven (zero `/status` calls). A
-`liveStopRefreshToken` plus the active transcription id invalidate stale timers
-between awaits when a recording is switched, stopped again or restarted; and
-because `openLiveTranscription` assigns after its own `api.get`, it also checks a
-request generation (`liveOpenRequestToken`) plus the stop refresh's `staleIf`
-predicate after awaiting and before mutating state, so a response that lands
-after a switch or a newer gate cycle on the same id is ignored. A failed Start
-with no ASR key also leaves the pending stop refresh timer intact
-(`cancelLiveStopRefresh` runs only after the no-start guards pass).
+`liveStopRefreshToken`, the active transcription id and the selection state
+invalidate stale timers and awaits when a recording is switched, stopped again
+or restarted. Only an explicit selection/open advances `liveSelectionToken` and
+holds `livePendingSelection`; automatic opens (`loadLive`'s internal detail read,
+SSE/job resyncs and stop refresh) carry `background: true` and
+`liveAutoOpenToken`, skip while a pending selection exists, and cannot
+invalidate a newer explicit selection. `openLiveTranscription` checks the
+selection token (and background token/pending state plus `staleIf`) after
+`api.get` before mutating state. `loadLive` accepts `staleIf`, abandons a stale
+list/sidebar update after its fetch, and forwards the guard to its internal
+background detail open. The stop refresh captures the selection token and passes
+`stopIsStale` to both its detail opens and both `loadLive` calls, so a response
+landing after a switch or a same-id new recording cycle is ignored while a
+normal stop still refreshes the sidebar and detail to `paused`. A failed Start
+with no ASR key leaves the pending stop refresh timer and remembered
+`liveGateReleased` intact: `liveGateReleased = null` and
+`cancelLiveStopRefresh()` run only after the no-start guards pass.
 `LivePanelPushTests` drives a release arriving at 3.5 s with fake timers and
 asserts the post-release detail/list reads, `Paused · 9 segments`, and the final
-tail segment; a switch/new-cycle-while-in-flight case resolves stale detail after
-the newer selection and asserts it survives; a missing-key Start case asserts the
-pending timer is not cancelled. Reverting the waiter, post-release refresh, stale
-guard or guard ordering fails those tests.
+tail segment; a user selection or same-id new recording started while the stop
+refresh's list fetch is in flight asserts the newer state wins and the sidebar
+converges; a missing-key Start case asserts the pending timer and remembered
+release survive. Reverting the waiter, post-release refresh, stale guard,
+`loadLive` propagation or guard ordering fails those tests.
 
 `onLiveJobEvent` and `onLiveGateReleased` guard their `renderLiveControls` call
 on an open transcription: an event can arrive before a pane is showing one, and
@@ -1002,7 +1019,11 @@ Two consequences worth keeping:
   browser socket that disconnects mid-stop (the tail is still queued/stored and
   the `stats` ack still drains, the forward warning logs once, a failure after an
   earlier success still stores the tail, and `CancelledError` from forwarding
-  propagates instead of being swallowed).
+  propagates instead of being swallowed). `LiveCaptureAudioOrderTests` additionally
+  covers old-socket isolation and late CONNECTING-socket close around a newer
+  capture; `LivePanelPushTests` covers user-selection and same-id new-cycle races
+  during the stop list fetch, plus failed-Start preservation of remembered gate
+  state.
 - New classes in `test_live_notes.py` pin the continuous contract:
   `LiveContinuationTests` (canonical assistant turn, history char count,
   budget incl. history, system-prompt authority sentence, exported debounce

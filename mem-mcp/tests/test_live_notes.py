@@ -2577,6 +2577,97 @@ class LiveCaptureAudioOrderTests(unittest.TestCase):
         self.assertFalse(result["activeAfterLateClose"])
         self.assertIsNone(result["wsAfterLateClose"])
 
+    def test_an_old_connecting_socket_late_open_closes_without_touching_a_new_capture(self):
+        expr = r"""(async () => {
+          __FAKES__
+          const events1 = [];
+          const events2 = [];
+          const handlers1 = {
+            open: () => events1.push('open'),
+            closed: () => events1.push('closed'),
+            message: () => events1.push('message'),
+            error: () => events1.push('error'),
+            started: () => events1.push('started'),
+            stopped: () => events1.push('stopped'),
+          };
+          const handlers2 = {
+            open: () => events2.push('open'),
+            closed: () => events2.push('closed'),
+            message: () => events2.push('message'),
+            error: (e) => events2.push(['error', e && e.message]),
+            started: () => events2.push('started'),
+            stopped: () => events2.push('stopped'),
+          };
+          const starting1 = LiveCapture.start('t1', handlers1).then(
+            () => ({ ok: true }),
+            (e) => ({ ok: false, msg: e && e.message }),
+          );
+          for (let i = 0; i < 8 && sockets.length < 1; i++) await flush();
+          const ws1 = sockets[0];
+          if (!ws1) return { fatal: 'first socket was not created' };
+          await LiveCapture.stop(false);
+          const starting2 = LiveCapture.start('t2', handlers2);
+          for (let i = 0; i < 8 && sockets.length < 2; i++) await flush();
+          const ws2 = sockets[1];
+          if (!ws2) return { fatal: 'second socket was not created' };
+          ws2.open();
+          await starting2;
+          LiveCapture._clearSilenceWatch();
+          const ctx2 = LiveCapture.ctx;
+          const stream2 = LiveCapture.stream;
+          const node2 = LiveCapture.node;
+          const source2 = LiveCapture.source;
+          events1.length = 0;
+          events2.length = 0;
+          // The old socket finished its handshake after a new capture owns the mic.
+          ws1.open();
+          const oldResult = await starting1;
+          for (let i = 0; i < 4; i++) await flush();
+          return {
+            oldResult: oldResult,
+            ws1State: ws1.readyState,
+            ws2State: ws2.readyState,
+            active: LiveCapture.active,
+            ownerIs2: LiveCapture.ws === ws2,
+            ctxSame: LiveCapture.ctx === ctx2,
+            ctxClosed: !!(ctx2 && ctx2.closed),
+            streamSame: LiveCapture.stream === stream2,
+            track2Stopped: !!(tracks[1] && tracks[1].stopped),
+            nodeSame: LiveCapture.node === node2,
+            sourceSame: LiveCapture.source === source2,
+            events1: events1.slice(),
+            events2: events2.slice(),
+            ws2Sent: ws2.sent.slice(),
+          };
+        })()""".replace("__FAKES__", self._socket_fakes())
+        result = self._run([("connecting", expr)])["connecting"]
+        self.assertNotIsInstance(result, str, msg=result)
+        self.assertNotIn("fatal", result, msg=result.get("fatal"))
+        self.assertFalse(result["oldResult"]["ok"],
+                         msg="the old connecting start should reject after losing ownership")
+        self.assertEqual(result["ws1State"], 3,
+                         msg="the orphaned connecting socket was left open")
+        self.assertEqual(result["ws2State"], 1,
+                         msg="the new capture's socket must remain open")
+        self.assertTrue(result["active"],
+                        msg="the old rejected start stopped the new capture")
+        self.assertTrue(result["ownerIs2"],
+                        msg="the old rejected start cleared the new socket")
+        self.assertTrue(result["ctxSame"])
+        self.assertFalse(result["ctxClosed"],
+                         msg="the old rejected start tore down the new audio context")
+        self.assertTrue(result["streamSame"])
+        self.assertFalse(result["track2Stopped"],
+                         msg="the old rejected start stopped the new microphone track")
+        self.assertTrue(result["nodeSame"])
+        self.assertTrue(result["sourceSame"])
+        self.assertEqual(result["events1"], [],
+                         msg="an old start must not dispatch through its stale handlers")
+        self.assertEqual(result["events2"], [],
+                         msg=f"the old start dispatched through the new handlers: {result['events2']}")
+        self.assertEqual(result["ws2Sent"], [],
+                         msg="the old rejected start sent stop on the new capture's socket")
+
 
 class PauseTailTests(unittest.TestCase):
     """A pause must end the stream, not merely hang up on it.
@@ -4508,6 +4599,265 @@ class LivePanelPushTests(unittest.TestCase):
                          msg="the stale transcript rendered over the new selection")
         self.assertIn("New selection", after["sessions"])
 
+    def test_a_user_selection_pending_during_the_stop_list_fetch_still_wins(self):
+        out = self._run([("list-selection", r"""
+(async () => {
+  const realSetTimeout = window.setTimeout;
+  const realClearTimeout = window.clearTimeout;
+  const originalGet = api.get;
+  const timers = [];
+  let now = 0;
+  window.setTimeout = (fn, ms) => {
+    const id = timers.length + 1;
+    timers.push({ id: id, fn: fn, ms: Number(ms || 0), due: now + Number(ms || 0), cancelled: false });
+    return id;
+  };
+  window.clearTimeout = (id) => {
+    const timer = timers.find(t => t.id === id);
+    if (timer) timer.cancelled = true;
+  };
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  const clone = (x) => JSON.parse(JSON.stringify(x));
+  try {
+    let resolveList = null;
+    let listCalls = 0;
+    let resolveNew = null;
+    let detail1Calls = 0;
+    const oldDetail = {
+      transcription: {
+        id: 't1', name: 'Old selection', status: 'paused', segmentCount: 9,
+        clientId: null, contextId: null, language: 'auto',
+      },
+      segments: [{ id: 's1', text: 'old tail words', speaker: 'Ana', startSec: 0, endSec: 171 }],
+      note: null, job: null,
+    };
+    const newDetail = {
+      transcription: {
+        id: 't2', name: 'New selection', status: 'paused', segmentCount: 2,
+        clientId: null, contextId: null, language: 'auto',
+      },
+      segments: [{ id: 'n1', text: 'new selection words', speaker: 'Bea', startSec: 0, endSec: 2 }],
+      note: null, job: null,
+    };
+    api.get = async (url) => {
+      const u = String(url);
+      if (u === 'live/transcriptions/t1') {
+        detail1Calls += 1;
+        return clone(oldDetail);
+      }
+      if (u === 'live/transcriptions/t2') {
+        return await new Promise(resolve => { resolveNew = resolve; });
+      }
+      if (u === 'live/transcriptions') {
+        listCalls += 1;
+        if (listCalls === 1) {
+          return await new Promise(resolve => { resolveList = resolve; });
+        }
+        return { transcriptions: [
+          clone(oldDetail).transcription,
+          clone(newDetail).transcription,
+        ] };
+      }
+      return {};
+    };
+    activeLiveTranscriptionId = 't1';
+    liveRecording = true;
+    livePaused = false;
+    liveGatePending = false;
+    liveGateReleased = null;
+    liveLoaded = true;
+    liveLoadedTranscriptionId = 't1';
+    liveJob = null;
+    liveSessions = [
+      clone(oldDetail).transcription,
+      clone(newDetail).transcription,
+    ];
+    liveDetail = clone(oldDetail);
+    liveOffset = 171;
+    liveEditingSegmentId = null;
+    asrTokenSet = true;
+    await onLiveCaptureStopped('t1');
+    const first = timers.find(t => !t.cancelled && t.ms === 1800);
+    if (!first) return { fatal: 'stop refresh timer was not scheduled' };
+    now = first.due;
+    first.cancelled = true;
+    first.fn();
+    for (let i = 0; i < 12 && !resolveList; i++) await flush();
+    if (!resolveList) return { fatal: 'stop refresh list fetch did not start' };
+    const userOpen = openLiveTranscription('t2', { force: true });
+    for (let i = 0; i < 12 && !resolveNew; i++) await flush();
+    if (!resolveNew) return { fatal: 'user detail fetch did not start' };
+    resolveList({ transcriptions: [
+      clone(oldDetail).transcription,
+      clone(newDetail).transcription,
+    ] });
+    for (let i = 0; i < 12; i++) await flush();
+    resolveNew(clone(newDetail));
+    await userOpen;
+    for (let i = 0; i < 12; i++) await flush();
+    return {
+      id: activeLiveTranscriptionId,
+      detailId: liveDetail.transcription.id,
+      detailName: liveDetail.transcription.name,
+      detailStatus: liveDetail.transcription.status,
+      loaded: liveLoadedTranscriptionId,
+      offset: liveOffset,
+      editing: liveEditingSegmentId,
+      state: document.getElementById('live-state').textContent,
+      segments: document.getElementById('live-segments').innerHTML,
+      sessions: document.getElementById('live-session-list').innerHTML,
+      listCalls: listCalls,
+      detail1Calls: detail1Calls,
+    };
+  } finally {
+    api.get = originalGet;
+    window.setTimeout = realSetTimeout;
+    window.clearTimeout = realClearTimeout;
+  }
+})()
+""")])["list-selection"]
+        self.assertNotIsInstance(out, str, msg=out)
+        self.assertNotIn("fatal", out, msg=out.get("fatal"))
+        self.assertEqual(out["id"], "t2",
+                         msg="an automatic loadLive detail open discarded the pending selection")
+        self.assertEqual(out["detailId"], "t2")
+        self.assertEqual(out["detailName"], "New selection")
+        self.assertEqual(out["detailStatus"], "paused")
+        self.assertEqual(out["loaded"], "t2")
+        self.assertEqual(out["offset"], 2)
+        self.assertIsNone(out["editing"])
+        self.assertEqual(out["state"], "Paused · 2 segments")
+        self.assertIn("new selection words", out["segments"])
+        self.assertNotIn("old tail words", out["segments"])
+        self.assertIn("New selection", out["sessions"])
+
+    def test_a_same_id_new_recording_cycle_survives_the_stop_list_fetch(self):
+        out = self._run([("list-cycle", r"""
+(async () => {
+  const realSetTimeout = window.setTimeout;
+  const realClearTimeout = window.clearTimeout;
+  const originalGet = api.get;
+  const originalStart = LiveCapture.start;
+  const timers = [];
+  let now = 0;
+  window.setTimeout = (fn, ms) => {
+    const id = timers.length + 1;
+    timers.push({ id: id, fn: fn, ms: Number(ms || 0), due: now + Number(ms || 0), cancelled: false });
+    return id;
+  };
+  window.clearTimeout = (id) => {
+    const timer = timers.find(t => t.id === id);
+    if (timer) timer.cancelled = true;
+  };
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  const clone = (x) => JSON.parse(JSON.stringify(x));
+  try {
+    let resolveList = null;
+    let listCalls = 0;
+    const oldDetail = {
+      transcription: {
+        id: 't1', name: 'Old cycle', status: 'paused', segmentCount: 9,
+        clientId: null, contextId: null, language: 'auto',
+      },
+      segments: [{ id: 's1', text: 'old tail words', speaker: 'Ana', startSec: 0, endSec: 171 }],
+      note: null, job: null,
+    };
+    const freshDetail = {
+      transcription: {
+        id: 't1', name: 'New cycle', status: 'paused', segmentCount: 1,
+        clientId: null, contextId: null, language: 'auto',
+      },
+      segments: [{ id: 'f1', text: 'fresh cycle words', speaker: 'Cid', startSec: 0, endSec: 5 }],
+      note: null, job: null,
+    };
+    api.get = async (url) => {
+      const u = String(url);
+      if (u === 'live/transcriptions/t1') return clone(oldDetail);
+      if (u === 'live/transcriptions') {
+        listCalls += 1;
+        if (listCalls === 1) {
+          return await new Promise(resolve => { resolveList = resolve; });
+        }
+        return { transcriptions: [clone(oldDetail).transcription] };
+      }
+      return {};
+    };
+    activeLiveTranscriptionId = 't1';
+    liveRecording = true;
+    livePaused = false;
+    liveGatePending = false;
+    liveGateReleased = null;
+    liveLoaded = true;
+    liveLoadedTranscriptionId = 't1';
+    liveJob = null;
+    liveSessions = [clone(oldDetail).transcription];
+    liveDetail = clone(oldDetail);
+    liveOffset = 171;
+    liveEditingSegmentId = null;
+    asrTokenSet = true;
+    await onLiveCaptureStopped('t1');
+    const first = timers.find(t => !t.cancelled && t.ms === 1800);
+    if (!first) return { fatal: 'stop refresh timer was not scheduled' };
+    now = first.due;
+    first.cancelled = true;
+    first.fn();
+    for (let i = 0; i < 12 && !resolveList; i++) await flush();
+    if (!resolveList) return { fatal: 'stop refresh list fetch did not start' };
+    // A fresh same-id recording cycle replaces the panel state while the old
+    // stop refresh is still waiting on its list response.
+    liveDetail = clone(freshDetail);
+    liveLoadedTranscriptionId = 't1';
+    liveOffset = 5;
+    liveEditingSegmentId = null;
+    liveGatePending = false;
+    liveSessions = [clone(freshDetail).transcription];
+    renderLive();
+    LiveCapture.start = async () => 1;
+    await startLiveRecording();
+    const beforeList = {
+      name: liveDetail.transcription.name,
+      offset: liveOffset,
+      state: document.getElementById('live-state').textContent,
+    };
+    resolveList({ transcriptions: [clone(oldDetail).transcription] });
+    for (let i = 0; i < 12; i++) await flush();
+    return {
+      beforeList: beforeList,
+      id: activeLiveTranscriptionId,
+      detailName: liveDetail.transcription.name,
+      detailStatus: liveDetail.transcription.status,
+      loaded: liveLoadedTranscriptionId,
+      offset: liveOffset,
+      state: document.getElementById('live-state').textContent,
+      segments: document.getElementById('live-segments').innerHTML,
+      sessions: document.getElementById('live-session-list').innerHTML,
+      recording: liveRecording,
+    };
+  } finally {
+    api.get = originalGet;
+    LiveCapture.start = originalStart;
+    window.setTimeout = realSetTimeout;
+    window.clearTimeout = realClearTimeout;
+  }
+})()
+""")])["list-cycle"]
+        self.assertNotIsInstance(out, str, msg=out)
+        self.assertNotIn("fatal", out, msg=out.get("fatal"))
+        self.assertEqual(out["beforeList"]["name"], "New cycle")
+        self.assertEqual(out["beforeList"]["offset"], 5)
+        self.assertEqual(out["id"], "t1")
+        self.assertEqual(out["detailName"], "New cycle",
+                         msg="the old stop refresh list fetch overwrote the new recording cycle")
+        self.assertEqual(out["detailStatus"], "paused")
+        self.assertEqual(out["loaded"], "t1")
+        self.assertEqual(out["offset"], 5,
+                         msg="the old stop refresh list fetch reset the new cycle's offset")
+        self.assertIn("fresh cycle words", out["segments"])
+        self.assertNotIn("old tail words", out["segments"])
+        self.assertIn("New cycle", out["sessions"])
+        self.assertNotIn("Old cycle", out["sessions"])
+        self.assertTrue(out["recording"])
+
     def test_a_stale_stop_refresh_cannot_override_a_newer_gate_cycle_on_the_same_id(self):
         out = self._run([("stale-token", r"""
 (async () => {
@@ -4678,6 +5028,7 @@ class LivePanelPushTests(unittest.TestCase):
     if (!timer) return { fatal: 'stop did not schedule its pending refresh' };
     const tokenBefore = liveStopRefreshToken;
     const timerRefBefore = liveStopRefreshTimer;
+    liveGateReleased = { id: 't1', at: 12345 };
     await startLiveRecording();
     return {
       liveRecording: liveRecording,
@@ -4688,6 +5039,7 @@ class LivePanelPushTests(unittest.TestCase):
       timerRefAfter: liveStopRefreshTimer,
       timerCancelled: timer.cancelled,
       pending: liveGatePending,
+      gateReleaseAfter: liveGateReleased,
     };
   } finally {
     api.get = originalGet;
@@ -4709,6 +5061,8 @@ class LivePanelPushTests(unittest.TestCase):
         self.assertEqual(out["timerRefAfter"], out["timerRefBefore"])
         self.assertTrue(out["pending"],
                         msg="the pending stop gate state was lost by a failed Start")
+        self.assertEqual(out["gateReleaseAfter"], {"id": "t1", "at": 12345},
+                         msg="a failed Start discarded the remembered gate release")
 
     def test_settle_live_gate_never_calls_the_status_endpoint(self):
         out = self._run([("gate", """
