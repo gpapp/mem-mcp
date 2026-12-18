@@ -1219,6 +1219,37 @@ class SegmentStorageTests(unittest.TestCase):
         self.assertNotIn("REFERENCES", joined)
         self.assertNotIn("consumedBy", joined)
 
+    def test_open_segment_update_extends_text_without_an_edit_marker(self):
+        node = self._node()
+        driver = _FakeDriver(
+            lambda query, params: _FakeResult(single={"seg": node}))
+        update = _lift_manager_function(
+            "db_update_open_segment",
+            _require_driver=lambda: driver,
+            _segment_dict=lambda value: value,
+            Optional=object,
+        )
+        result = update("tr-1", "alice", "seg-1",
+                        "We should migrate PPC first. New words.", 5.5, "You")
+        self.assertEqual(result["id"], "seg-1")
+        joined = "\n".join(driver.queries)
+        self.assertIn("seg.text = $text", joined)
+        self.assertIn("seg.endSec", joined)
+        self.assertIn("seg.reconstructedRevision = 0", joined)
+        self.assertNotIn("seg.editedAt", joined)
+        self.assertNotIn(":Fact", joined)
+
+    def test_marking_a_segment_dirty_touches_only_its_reconstruction_revision(self):
+        driver = _FakeDriver(
+            lambda query, params: _FakeResult(single={"n": 1}))
+        dirty = _lift_manager_function(
+            "db_mark_segment_dirty",
+            _require_driver=lambda: driver,
+        )
+        self.assertTrue(dirty("tr-1", "alice", "seg-1"))
+        self.assertIn("SET seg.reconstructedRevision = 0",
+                      "\n".join(driver.queries))
+
     def test_deleting_a_segment_cannot_delete_the_note(self):
         driver = _FakeDriver(
             lambda query, params: _FakeResult(single={"n": 1})
@@ -1432,38 +1463,52 @@ class AsrProxyTests(unittest.TestCase):
         start = route.index("async def writer_loop():")
         end = route.index("async def asr_reader(", start)
         writer = route[start:end]
-        store = writer.index("mem.db_append_segment")
-        except_idx = writer.index("except Exception")
-        else_idx = writer.index("else:")
+        store = max(writer.index("mem.db_update_open_segment"),
+                    writer.index("mem.db_append_segment"))
         notify = re.search(
             r"await\s+mem\.notify_live_segments_stored\s*\(", writer,
         )
         self.assertIsNotNone(notify, msg="notify must be awaited in writer_loop")
         self.assertLess(store, notify.start())
-        self.assertGreater(notify.start(), else_idx,
-                           msg="notification belongs in the success else branch")
+        failure = writer.index("except Exception as exc:  # noqa: BLE001 - keep the socket alive")
+        success = writer.index("else:", failure)
+        self.assertGreater(notify.start(), success,
+                           msg="notification belongs in the success branch")
         self.assertNotIn("notify_live_segments_stored",
-                         writer[except_idx:else_idx],
+                         writer[failure:success],
                          msg="a failed store must not schedule an update")
 
-    def test_writer_loop_publishes_persisted_raw_segment_over_sse(self):
+    def test_writer_loop_upserts_slices_and_publishes_raw_segment_sse(self):
         route = self._route_source()
         start = route.index("async def writer_loop():")
         end = route.index("async def asr_reader(", start)
         writer = route[start:end]
-        store = writer.index("mem.db_append_segment")
-        except_idx = writer.index("except Exception")
-        else_idx = writer.index("else:")
-        event = writer.index('"live_segment_added"')
-        self.assertGreater(event, else_idx)
-        self.assertLess(store, event)
-        self.assertNotIn("live_segment_added",
-                         writer[except_idx:else_idx],
-                         msg="a failed store must not publish a raw segment")
-        self.assertIn("stored", writer[:event],
-                      msg="the event must carry the persisted segment")
+        self.assertIn("segment_slice_continuation", writer)
+        self.assertIn("mem.db_update_open_segment", writer)
+        self.assertIn("live_segment_updated", writer)
+        self.assertIn("live_segment_added", writer)
+        self.assertIn("mem.db_invalidate_transcript_segments", writer)
+        self.assertIn("live_transcript_updated", writer)
+        store_update = writer.index("mem.db_update_open_segment")
+        upsert_event = writer.index("live_segment_updated")
+        self.assertLess(store_update, upsert_event)
+        store_append = writer.index("mem.db_append_segment")
+        add_event = writer.index('"live_segment_added"')
+        self.assertLess(store_append, add_event)
         self.assertIn('"segment": stored', writer)
         self.assertIn('"transcriptionId": transcription_id', writer)
+        self.assertIn("open_segment[\"value\"] = None", route,
+                      msg="pause must close the open raw segment")
+
+    def test_recording_rearms_the_open_segment_for_llm_at_least_every_10s(self):
+        route = self._route_source()
+        self.assertIn("async def segment_llm_ticker()", route)
+        self.assertIn("LIVE_LLM_MAX_INTERVAL_SEC", route)
+        self.assertIn("mem.db_mark_segment_dirty", route)
+        self.assertIn("await mem.notify_live_segments_stored(", route)
+        self.assertIn("llm_ticker_task = asyncio.create_task(segment_llm_ticker())",
+                      route)
+        self.assertIn("llm_ticker_task.cancel()", route)
 
     def test_the_gate_is_released_on_every_exit_path(self):
         route = self._route_source()
@@ -1925,6 +1970,36 @@ class AsrSegmentTests(unittest.TestCase):
             "type": "transcript", "text": "Boundary", "start": 10.0, "end": 9.0,
         })
         self.assertEqual((item["startSec"], item["endSec"]), (10.0, 10.0))
+
+
+    def test_slice_continuation_uses_one_second_separation(self):
+        open_seg = {"id": "s1", "startSec": 0.0, "endSec": 10.0,
+                    "text": "first slice", "speaker": "You"}
+        self.assertTrue(ln.segment_slice_continuation(
+            open_seg, {"startSec": 10.99, "endSec": 12.0, "text": "next"}))
+        self.assertFalse(ln.segment_slice_continuation(
+            open_seg, {"startSec": 11.0, "endSec": 12.0, "text": "next"}))
+        self.assertFalse(ln.segment_slice_continuation(
+            None, {"startSec": 10.0, "endSec": 11.0, "text": "next"}))
+        self.assertEqual(ln.LIVE_SEGMENT_SEPARATION_SEC, 1.0)
+
+    def test_merge_segment_slice_appends_text_and_extends_the_span(self):
+        merged = ln.merge_segment_slice(
+            {"id": "s1", "startSec": 1.0, "endSec": 3.0,
+             "text": "first slice", "speaker": "You"},
+            {"startSec": 3.4, "endSec": 5.5,
+             "text": "second slice", "speaker": "Other"})
+        self.assertEqual(merged, {
+            "text": "first slice second slice",
+            "startSec": 1.0,
+            "endSec": 5.5,
+            "speaker": "You",
+        })
+        self.assertEqual(
+            ln.merge_segment_slice(
+                {"startSec": 0.0, "endSec": 1.0, "text": "", "speaker": ""},
+                {"startSec": 1.1, "endSec": 2.0, "text": "words",
+                 "speaker": "You "})["speaker"], "You")
 
 
 class NoteStorageTests(unittest.TestCase):
@@ -3243,6 +3318,9 @@ class StopCleanupTests(unittest.TestCase):
             "_asr_url_with_language": lambda base, language: base,
             "_unload_live_model": no_op,
             "asr_segment": ln.asr_segment,
+            "segment_slice_continuation": ln.segment_slice_continuation,
+            "merge_segment_slice": ln.merge_segment_slice,
+            "LIVE_SEGMENT_SEPARATION_SEC": ln.LIVE_SEGMENT_SEPARATION_SEC,
             "apply_corrections": lambda text, rules: (text, []),
             "_LIVE_AUDIO_WARN_SECONDS": 60,
             "_LIVE_TAIL_DRAIN_SECONDS": drain_timeout,

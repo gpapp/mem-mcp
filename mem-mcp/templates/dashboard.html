@@ -2674,6 +2674,10 @@
       try { onLiveSegmentAdded(JSON.parse(e.data)); }
       catch (err) { console.warn('[SSE] bad live_segment_added payload', err); }
     });
+    eventSource.addEventListener('live_segment_updated', (e) => {
+      try { onLiveSegmentUpdated(JSON.parse(e.data)); }
+      catch (err) { console.warn('[SSE] bad live_segment_updated payload', err); }
+    });
     eventSource.addEventListener('live_transcriptions_changed', (e) => {
       try { onLiveTranscriptionsChanged(JSON.parse(e.data)); }
       catch (err) { console.warn('[SSE] bad live_transcriptions_changed payload', err); }
@@ -4269,7 +4273,19 @@
     const el = document.getElementById('live-reconstructed-transcript');
     const state = document.getElementById('live-transcript-state');
     const transcript = (liveDetail && liveDetail.transcript) || { text: '' };
-    const text = typeof transcript.text === 'string' ? transcript.text : '';
+    const processedText = typeof transcript.text === 'string' ? transcript.text : '';
+    const segments = (liveDetail && liveDetail.segments) || [];
+    const pending = segments.filter(s => s && s.reconstructed === false &&
+      String(s.text || '').trim());
+    let text = processedText;
+    if (pending.length) {
+      const raw = pending.map(s => {
+        const who = s.speaker ? String(s.speaker) + ': ' : '';
+        return '[' + fmtClock(s.startSec) + '] ' + who +
+          String(s.text || '').trim();
+      }).join('\n\n');
+      text = text ? text.replace(/\s+$/, '') + '\n\n' + raw : raw;
+    }
     if (el) {
       if (text) {
         el.innerHTML = '';
@@ -4478,15 +4494,13 @@
     loadLive({ force: true });
   }
 
-  function onLiveSegmentAdded(data) {
-    if (!data || !data.transcriptionId) return;
-    if (data.transcriptionId !== activeLiveTranscriptionId) return;
-    if (!liveDetail || !liveDetail.transcription) return;
-    const segment = data.segment;
+  function upsertLiveSegment(segment) {
     if (!segment || !segment.id) return;
+    if (!liveDetail || !liveDetail.transcription) return;
     const segments = liveDetail.segments = liveDetail.segments || [];
-    if (segments.some(item => item.id === segment.id)) return;
-    segments.push(segment);
+    const idx = segments.findIndex(item => item.id === segment.id);
+    if (idx >= 0) segments[idx] = Object.assign({}, segments[idx], segment);
+    else segments.push(segment);
     segments.sort((a, b) => {
       const av = Number(a.startSec || 0), bv = Number(b.startSec || 0);
       if (av !== bv) return av - bv;
@@ -4495,6 +4509,19 @@
     liveDetail.transcription.segmentCount = segments.length;
     liveOffset = Math.max(liveOffset, Number(segment.endSec) || 0);
     renderLiveSegments();
+    renderLiveTranscript();
+  }
+
+  function onLiveSegmentAdded(data) {
+    if (!data || !data.transcriptionId) return;
+    if (data.transcriptionId !== activeLiveTranscriptionId) return;
+    upsertLiveSegment(data.segment);
+  }
+
+  function onLiveSegmentUpdated(data) {
+    if (!data || !data.transcriptionId) return;
+    if (data.transcriptionId !== activeLiveTranscriptionId) return;
+    upsertLiveSegment(data.segment);
   }
 
   function onLiveTranscriptUpdated(data) {
@@ -4506,6 +4533,12 @@
     const incoming = Number(data.transcript.revision || 0);
     if (!(incoming > current)) return;
     liveDetail.transcript = data.transcript;
+    if (Array.isArray(data.reconstructedSegmentIds)) {
+      const done = new Set(data.reconstructedSegmentIds.map(String));
+      (liveDetail.segments || []).forEach(s => {
+        if (s && done.has(String(s.id))) s.reconstructed = true;
+      });
+    }
     renderLiveTranscript();
   }
 

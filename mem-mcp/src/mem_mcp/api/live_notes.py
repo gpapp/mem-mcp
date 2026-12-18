@@ -1127,6 +1127,47 @@ def asr_segment(payload, offset=0.0):
     }
 
 
+# Raw ASR slices separated by less than this gap belong to the same raw
+# segment. One second is enough now the audio-clock coalescer behaves.
+LIVE_SEGMENT_SEPARATION_SEC = 1.0
+
+
+def segment_slice_continuation(open_segment: Optional[dict],
+                               item: Optional[dict],
+                               separation_sec: float = LIVE_SEGMENT_SEPARATION_SEC) -> bool:
+    """True when the incoming ASR slice continues the open raw segment."""
+    if not isinstance(open_segment, dict) or not isinstance(item, dict):
+        return False
+    try:
+        gap = float(item.get("startSec") or 0.0) - float(
+            open_segment.get("endSec") or 0.0)
+    except (TypeError, ValueError):
+        return False
+    return gap < float(separation_sec)
+
+
+def merge_segment_slice(open_segment: dict, item: dict) -> dict:
+    """Append one ASR slice to an open raw segment's text and span."""
+    left = str(open_segment.get("text") or "").strip()
+    right = str(item.get("text") or "").strip()
+    if left and right:
+        text = left + " " + right
+    else:
+        text = left or right
+    try:
+        start = min(float(open_segment.get("startSec") or 0.0),
+                    float(item.get("startSec") or 0.0))
+        end = max(float(open_segment.get("endSec") or 0.0),
+                  float(item.get("endSec") or 0.0))
+    except (TypeError, ValueError):
+        start = float(open_segment.get("startSec") or 0.0)
+        end = float(open_segment.get("endSec") or 0.0)
+    speaker = str(open_segment.get("speaker") or "").strip()
+    if not speaker:
+        speaker = str(item.get("speaker") or "").strip()
+    return {"text": text, "startSec": start, "endSec": end, "speaker": speaker}
+
+
 def _origin_of(url) -> str:
     """scheme://host[:port] for an absolute URL, else ''."""
     value = str(url or "").strip()

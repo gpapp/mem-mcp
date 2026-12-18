@@ -95,6 +95,9 @@ NOTE_CATEGORY = "Notes"
 # layer registers its LLM-phase cancel hook on it. A per-request instance would
 # let a second tab record while a job from the first was still committing.
 LIVE_GATE = LivePriorityGate(background_summarize=LIVE_BACKGROUND_SUMMARIZE)
+# Background transcript reconstruction must process an open/running segment at
+# least this often, even when no new ASR slice has arrived since the last pass.
+LIVE_LLM_MAX_INTERVAL_SEC = 10.0
 
 TRANSCRIPTION_STATUSES = (
     "idle", "recording", "paused", "processing", "deferred", "error",
@@ -169,6 +172,7 @@ def _segment_dict(node) -> dict:
         "consumedBy": node.get("consumedBy"),
         "consumedAt": _stamp(node.get("consumedAt")),
         "boundary": bool(node.get("boundary")),
+        "reconstructed": bool(int(node.get("reconstructedRevision") or 0) > 0),
     }
 
 
@@ -974,6 +978,65 @@ def db_append_segment(transcription_id: str, user_id: str, text: str,
             speaker=(speaker or ""), text=body,
         ).single()
     return _segment_dict(row["seg"]) if row else None
+
+
+def db_update_open_segment(transcription_id: str, user_id: str,
+                           segment_id: str, text: str, end_sec: float,
+                           speaker: str = "") -> Optional[dict]:
+    """Append ASR slices into an already-open raw segment.
+
+    Unlike a manual edit, this is a system update: no ``editedAt`` marker, the
+    segment is reopened for transcript reconstruction (``reconstructedRevision
+    = 0``), and only the tail end moves. The caller publishes the updated row
+    and invalidates old reconstructed blocks that referenced it.
+    """
+    body = (text or "").strip()
+    if not body:
+        raise ValueError("A segment needs text.")
+    end = max(0.0, float(end_sec or 0.0))
+    driver = _require_driver()
+    with driver.session() as s:
+        row = s.run(
+            """
+            MATCH (t:Transcription {id: $id, userId: $userId})
+                  -[:HAS_SEGMENT]->(seg:TranscriptionSegment {
+                      id: $segmentId, userId: $userId
+                  })
+            SET seg.text = $text,
+                seg.endSec = CASE
+                    WHEN $endSec > coalesce(seg.endSec, 0.0) THEN $endSec
+                    ELSE coalesce(seg.endSec, 0.0) END,
+                seg.speaker = CASE
+                    WHEN trim(coalesce($speaker, '')) = '' THEN seg.speaker
+                    ELSE $speaker END,
+                seg.reconstructedRevision = 0,
+                seg.updatedAt = datetime(),
+                t.updatedAt = datetime()
+            RETURN seg
+            """,
+            id=transcription_id, userId=user_id, segmentId=segment_id,
+            text=body, endSec=end, speaker=(speaker or ""),
+        ).single()
+    return _segment_dict(row["seg"]) if row else None
+
+
+def db_mark_segment_dirty(transcription_id: str, user_id: str,
+                          segment_id: str) -> bool:
+    """Reopen one raw segment for reconstruction without editing its text."""
+    driver = _require_driver()
+    with driver.session() as s:
+        row = s.run(
+            """
+            MATCH (t:Transcription {id: $id, userId: $userId})
+                  -[:HAS_SEGMENT]->(seg:TranscriptionSegment {
+                      id: $segmentId, userId: $userId
+                  })
+            SET seg.reconstructedRevision = 0
+            RETURN count(seg) AS n
+            """,
+            id=transcription_id, userId=user_id, segmentId=segment_id,
+        ).single()
+    return bool(row and int(row["n"] or 0))
 
 
 def db_list_segments(transcription_id: str, user_id: str,
@@ -3261,6 +3324,7 @@ async def _refresh_transcript(job: dict) -> None:
                 "updatedAt": committed.get("updatedAt"),
                 "throughSeq": int(committed.get("throughSeq") or 0),
             },
+            "reconstructedSegmentIds": list(included_ids),
         }
         try:
             await publish_db_event(

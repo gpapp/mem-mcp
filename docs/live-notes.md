@@ -697,20 +697,26 @@ What is published, and by the layer that knows the fact:
   manual note job commits. The publish is guarded (`try/except` logs a WARNING)
   because the commit has already succeeded; a browser that disconnected must not
   turn a written note into a failed job.
-- **`live_transcript_updated`** from the transcript commit, carrying
-  `{transcriptionId, transcript:{text, revision, updatedAt, throughSeq}}`.
-  Block metadata stays internal. The publish is guarded like the note snapshot.
+- **`live_transcript_updated`** from the transcript commit (or a segment
+  invalidation), carrying `{transcriptionId, transcript:{text, revision,
+  updatedAt, throughSeq}, reconstructedSegmentIds}`. Block metadata stays
+  internal; the ids tell the dashboard which raw rows are now processed. The
+  publish is guarded like the note snapshot.
 - **`live_transcript_job`** from `_publish_transcript_job_event`, carrying the
   public transcript job snapshot
   `{transcriptionId, status, phase, revision, error, startedAt, finishedAt}`.
-- **`live_segment_added`** from the WebSocket proxy's single writer after a raw
-  ASR segment is stored, carrying `{transcriptionId, segment}` where `segment`
-  is the persisted `:TranscriptionSegment` (real id, seq, timestamps, stored
-  text). The dashboard appends/dedupes/sorts it into the raw-segments pane, so
-  every tab sees the same persisted segment instead of a browser-local
-  `live-tmp-*` placeholders. The browser WebSocket still forwards the ASR
-  transcript message for protocol compatibility, but segment rendering is
-  driven by SSE.
+- **`live_segment_added`** and **`live_segment_updated`** from the WebSocket
+  proxy's single writer. ASR slices arriving within
+  `LIVE_SEGMENT_SEPARATION_SEC` (1s) of the open segment's `endSec` are
+  appended into the same persisted `:TranscriptionSegment` (same id/seq,
+  extended text and `endSec`, `reconstructedRevision = 0`) and announced as
+  `live_segment_updated`; a gap >=1s starts a new row announced as
+  `live_segment_added`. Both carry `{transcriptionId, segment}` where `segment`
+  includes `reconstructed` (`reconstructedRevision > 0`). The dashboard
+  upserts/dedupes/sorts raw segments, so every tab sees the same persisted row
+  updated as slices arrive instead of browser-local `live-tmp-*` placeholders.
+  The browser WebSocket still forwards the ASR transcript message for protocol
+  compatibility, but segment rendering is driven by SSE.
   Both transcript events are user-scoped on the same event bus.
 - **`live_transcriptions_changed`** from transcription creation, status
   transitions and REST update/delete, carrying
@@ -747,6 +753,17 @@ still has a job marked running, the client refreshes the transcription detail
 once (the normal detail read, not `/status`) so a terminal event missed during
 disconnect is recovered. `onerror` only leaves EventSource to reconnect; it
 does not start a poll.
+
+**Raw slices update the open segment and the transcript pane shows progress.**
+The writer updates the open raw segment as each ASR slice arrives and publishes
+`live_segment_updated`; an old reconstructed block that referenced that segment
+is invalidated immediately so the processed transcript pane appends the raw
+segment as pending progress. Once reconstruction commits, the block overwrites
+that raw text and `reconstructedSegmentIds` marks the raw row processed. While
+`MEM_LIVE_BACKGROUND_SUMMARIZE=1`, a per-recording ticker also marks the open
+segment dirty at least every `LIVE_LLM_MAX_INTERVAL_SEC` (10s), even if no new
+slice arrived, and calls `notify_live_segments_stored` so reconstruction runs
+at least that often while the segment is still open.
 
 **Live-stream ownership is per browser session.** The server session id (the
 HttpOnly cookie) is the opaque owner token, so two browsers signed in to the

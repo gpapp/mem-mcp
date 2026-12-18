@@ -68,7 +68,13 @@ import sharing
 import skill_catalogue
 from matching_utils import (MergeDraftTooLarge, execute_merge,
                              format_people_merge_text, merge_draft_output_budget)
-from live_notes import LIVE_LANGUAGE_FALLBACK, asr_segment
+from live_notes import (
+    LIVE_LANGUAGE_FALLBACK,
+    LIVE_SEGMENT_SEPARATION_SEC,
+    asr_segment,
+    merge_segment_slice,
+    segment_slice_continuation,
+)
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 from sse_starlette.sse import EventSourceResponse
 
@@ -4314,6 +4320,8 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
     queue = None
     writer_task = None
     audio_task = None
+    llm_ticker_task = None
+    open_segment = {"value": None}
     audio_blocks = {"value": 0}
 
     async def close_upstream(wait_tail: bool = True):
@@ -4381,11 +4389,53 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
             while True:
                 item = await queue.get()
                 try:
-                    stored = await asyncio.to_thread(
-                        mem.db_append_segment,
-                        transcription_id, user_id, item["text"],
-                        item.get("speaker") or "", item["startSec"], item["endSec"],
-                    )
+                    active = open_segment["value"]
+                    if segment_slice_continuation(
+                            active, item, LIVE_SEGMENT_SEPARATION_SEC):
+                        merged = merge_segment_slice(active, item)
+                        stored = await asyncio.to_thread(
+                            mem.db_update_open_segment,
+                            transcription_id, user_id, active["id"],
+                            merged["text"], merged["endSec"],
+                            merged.get("speaker") or "",
+                        )
+                        event_type = "live_segment_updated"
+                        if stored:
+                            invalidation = await asyncio.to_thread(
+                                mem.db_invalidate_transcript_segments,
+                                transcription_id, user_id, [stored["id"]],
+                            )
+                            if invalidation and (
+                                    invalidation.get("dirtySegmentIds")
+                                    or invalidation.get("removedBlockIds")):
+                                tr = invalidation.get("transcript") or {}
+                                try:
+                                    await mem.publish_db_event(
+                                        user_id, "live_transcript_updated", {
+                                            "transcriptionId": transcription_id,
+                                            "transcript": {
+                                                "text": tr.get("text") or "",
+                                                "revision": int(
+                                                    tr.get("revision") or 0),
+                                                "updatedAt": tr.get("updatedAt"),
+                                                "throughSeq": int(
+                                                    tr.get("throughSeq") or 0),
+                                            },
+                                            "reconstructedSegmentIds": [],
+                                        })
+                                except Exception as exc:  # noqa: BLE001
+                                    mem.logger.warning(
+                                        f"live notes: could not publish "
+                                        f"transcript invalidation for "
+                                        f"{transcription_id}: {exc}")
+                    else:
+                        stored = await asyncio.to_thread(
+                            mem.db_append_segment,
+                            transcription_id, user_id, item["text"],
+                            item.get("speaker") or "",
+                            item["startSec"], item["endSec"],
+                        )
+                        event_type = "live_segment_added"
                 except Exception as exc:  # noqa: BLE001 - keep the socket alive
                     mem.logger.error(
                         f"live notes: could not store segment for "
@@ -4393,22 +4443,52 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
                     )
                 else:
                     if stored:
+                        open_segment["value"] = stored
                         try:
                             await mem.publish_db_event(
-                                user_id, "live_segment_added", {
+                                user_id, event_type, {
                                     "transcriptionId": transcription_id,
                                     "segment": stored,
                                 })
                         except Exception as exc:  # noqa: BLE001 - store stands
                             mem.logger.warning(
                                 f"live notes: could not publish raw segment "
-                                f"for {transcription_id}: {exc}"
+                                f"({event_type}) for {transcription_id}: "
+                                f"{exc}"
                             )
+                    elif open_segment["value"] is not None:
+                        open_segment["value"] = None
                     await mem.notify_live_segments_stored(
                         transcription_id, user_id,
                     )
                 finally:
                     queue.task_done()
+
+        async def segment_llm_ticker():
+            """Reprocess the open raw segment at least every 10 seconds."""
+            while not stopping:
+                await asyncio.sleep(float(getattr(
+                    mem, "LIVE_LLM_MAX_INTERVAL_SEC", 10.0)))
+                if stopping or not getattr(
+                        mem, "LIVE_BACKGROUND_SUMMARIZE", False):
+                    continue
+                active = open_segment["value"]
+                if not active or not str(active.get("text") or "").strip():
+                    continue
+                try:
+                    marked = await asyncio.to_thread(
+                        mem.db_mark_segment_dirty,
+                        transcription_id, user_id, active["id"],
+                    )
+                    if marked:
+                        await mem.notify_live_segments_stored(
+                            transcription_id, user_id)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:  # noqa: BLE001 - keep recording alive
+                    mem.logger.warning(
+                        f"live notes: could not re-arm open segment for LLM "
+                        f"processing on {transcription_id}: {exc}")
 
         async def asr_reader(connection, offset: float, quiet: dict, drained):
             browser_closed = False
@@ -4578,6 +4658,8 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
                         pass
 
         writer_task = asyncio.create_task(writer_loop())
+        if getattr(mem, "LIVE_BACKGROUND_SUMMARIZE", False):
+            llm_ticker_task = asyncio.create_task(segment_llm_ticker())
         upstream, offset = await open_upstream()
         asr_quiet = {"value": False}
         asr_drained["event"] = asyncio.Event()
@@ -4631,6 +4713,7 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
                 # on the way past. So this join is what lets the UI summarise
                 # with the end of the sentence already stored.
                 await queue.join()
+                open_segment["value"] = None
                 # The pause is the note's thought boundary: `segment_windows`
                 # cuts a window here and `segment_paragraphs` starts a new
                 # paragraph here, even if the same person keeps talking after
@@ -4716,6 +4799,7 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
             await asyncio.wait_for(queue.join(), timeout=5)
         except (asyncio.CancelledError, Exception):
             pass
+        open_segment["value"] = None
         # Stopping ends the last thought too: the segments written by the tail
         # flush are already stored, and without this the final sentence joins
         # whatever came before it into one paragraph.
@@ -4738,6 +4822,12 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
             audio_task.cancel()
             try:
                 await audio_task
+            except (asyncio.CancelledError, Exception):
+                pass
+        if llm_ticker_task is not None:
+            llm_ticker_task.cancel()
+            try:
+                await llm_ticker_task
             except (asyncio.CancelledError, Exception):
                 pass
         try:

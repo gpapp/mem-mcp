@@ -1931,7 +1931,8 @@ class TranscriptJobTests(unittest.TestCase):
         self.assertEqual(len(updates), 2)
         self.assertEqual(updates[0][0], "alice")
         self.assertEqual(
-            set(updates[0][1]), {"transcriptionId", "transcript"})
+            set(updates[0][1]),
+            {"transcriptionId", "transcript", "reconstructedSegmentIds"})
         self.assertEqual(updates[0][1]["transcriptionId"], "tr-1")
         first_transcript = updates[0][1]["transcript"]
         self.assertEqual(
@@ -3337,8 +3338,10 @@ class LiveApiRouteTests(unittest.TestCase):
                    if event_type == "live_transcript_updated"]
         self.assertEqual(len(updates), 1)
         update = updates[0]
-        self.assertEqual(set(update), {"transcriptionId", "transcript"})
+        self.assertEqual(set(update), {
+            "transcriptionId", "transcript", "reconstructedSegmentIds"})
         self.assertEqual(update["transcriptionId"], "tr-1")
+        self.assertEqual(update["reconstructedSegmentIds"], ["s1"])
         transcript = update["transcript"]
         self.assertEqual(
             set(transcript), {"text", "revision", "updatedAt", "throughSeq"})
@@ -4912,6 +4915,75 @@ class LiveTranscriptPanelTests(unittest.TestCase):
         self.assertIn("earlier raw", result["html"])
         self.assertIn("first raw", result["html"])
         self.assertNotIn("wrong recording", result["html"])
+
+    def test_dashboard_subscribes_to_raw_segment_update_sse_event(self):
+        body = self._body("initSSE")
+        self.assertIn("'live_segment_updated'", body)
+
+    def test_raw_segment_sse_update_replaces_text_in_place_and_rerenders_progress(self):
+        result = self._run([("seg", """
+(() => {
+  activeLiveTranscriptionId = 't1';
+  liveRecording = true;
+  liveDetail = {
+    transcription: { id: 't1', status: 'recording', segmentCount: 1 },
+    transcript: { text: '[00:00] You: processed earlier', revision: 1 },
+    segments: [{ id: 's1', seq: 1, text: 'first slice', startSec: 1,
+                 endSec: 2, speaker: 'You', reconstructed: true }],
+  };
+  onLiveSegmentUpdated({
+    transcriptionId: 't1',
+    segment: { id: 's1', seq: 1, text: 'first slice second slice',
+               startSec: 1, endSec: 5, speaker: 'You',
+               reconstructed: false },
+  });
+  return {
+    ids: liveDetail.segments.map(s => s.id),
+    text: liveDetail.segments[0].text,
+    count: liveDetail.transcription.segmentCount,
+    raw: document.getElementById('live-segments').innerHTML,
+    transcript: document.getElementById('live-reconstructed-transcript').textContent,
+  };
+})()
+""")])["seg"]
+        self.assertNotIsInstance(result, str, msg=result)
+        self.assertEqual(result["ids"], ["s1"])
+        self.assertEqual(result["text"], "first slice second slice")
+        self.assertEqual(result["count"], 1)
+        self.assertIn("first slice second slice", result["raw"])
+        self.assertIn("processed earlier", result["transcript"])
+        self.assertIn("first slice second slice", result["transcript"])
+
+    def test_pending_raw_segment_is_appended_then_overwritten_by_llm_update(self):
+        result = self._run([("overwrite", """
+(() => {
+  activeLiveTranscriptionId = 't1';
+  liveRecording = true;
+  liveDetail = {
+    transcription: { id: 't1', status: 'recording', segmentCount: 1 },
+    transcript: { text: '[00:00] You: processed earlier', revision: 2 },
+    segments: [{ id: 's1', seq: 1, text: 'pending raw words', startSec: 1,
+                 endSec: 2, speaker: 'You', reconstructed: false }],
+  };
+  renderLiveTranscript();
+  const before = document.getElementById('live-reconstructed-transcript').textContent;
+  onLiveTranscriptUpdated({
+    transcriptionId: 't1',
+    transcript: { text: '[00:01] You: LLM overwrite', revision: 3,
+                  updatedAt: null, throughSeq: 1 },
+    reconstructedSegmentIds: ['s1'],
+  });
+  const after = document.getElementById('live-reconstructed-transcript').textContent;
+  return { before: before, after: after,
+           reconstructed: liveDetail.segments[0].reconstructed };
+})()
+""")])["overwrite"]
+        self.assertNotIsInstance(result, str, msg=result)
+        self.assertIn("processed earlier", result["before"])
+        self.assertIn("pending raw words", result["before"])
+        self.assertEqual(result["after"], "[00:01] You: LLM overwrite")
+        self.assertNotIn("pending raw words", result["after"])
+        self.assertTrue(result["reconstructed"])
 
     def test_live_ws_transcript_message_does_not_create_local_temp_segment(self):
         body = self._body("startLiveRecording")
