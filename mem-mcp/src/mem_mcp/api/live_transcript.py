@@ -113,6 +113,16 @@ RECONSTRUCT_SYSTEM_PROMPT = (
     "and natural timestamps instead of artificial batch cuts; do not split "
     "or merge across a raw pause boundary or a consumed/unconsumed note-state "
     "change.\n"
+    "Correct grammar and allow light text styling (normal punctuation, "
+    "capitalisation and paragraph breaks) to remove spoken-language artefacts "
+    "such as filler sounds, false starts, hesitations and repeated words, "
+    "while preserving the speaker's meaning, voice and every substantive "
+    "detail; do not summarise or add markdown decorations.\n"
+    "Correct likely ASR mishearings when the surrounding context makes the "
+    "intended word clear, especially names, numbers, technical terms and "
+    "foreign words; fix the spelling or word only when context supports it "
+    "and never invent facts or change what was said. Raw ASR segments remain "
+    "unchanged.\n"
     "Preserve all content: do not add facts, commentary or invented content, "
     "and do not omit speech.\n"
     "Translate nothing; keep the original language.\n"
@@ -308,9 +318,11 @@ def build_reconstruct_prompt(previous_text, dirty_segments, prior_blocks=None,
         "\n".join(segment_lines) or "(none)",
         "",
         "Reconstruct all numbered raw segments above into faithful continuous "
-        "speech. Cover every provided segment number exactly once using "
-        "segmentIndexes, honour spoken self-corrections, and output only the "
-        "JSON object in this schema:",
+        "speech, correcting grammar, lightly styling away spoken-language "
+        "artefacts and fixing context-obvious ASR mishearings without "
+        "summarising. Cover every provided segment number "
+        "exactly once using segmentIndexes, honour spoken self-corrections, "
+        "and output only the JSON object in this schema:",
         RECONSTRUCT_OUTPUT_SCHEMA,
     ])
     if prior:

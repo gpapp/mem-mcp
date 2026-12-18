@@ -172,11 +172,17 @@ the serialized jobs; `live_notes.py` remains stdlib-only.
   decision, example and detail; merge fragments cut by ASR batch boundaries and
   repair sentence boundaries, punctuation, casing and spacing while keeping
   speaker turns and natural timestamps; never split or merge across a raw pause
-  boundary or a consumed/unconsumed note-state change; do not invent content or
-  omit speech; keep the original language; and apply spoken self-corrections /
-  editing instructions (`actually`, `sorry, I meant…`, `scratch that`, `remove
-  the last sentence`) by rewriting the reconstructed speech to the corrected
-  final wording while raw segments stay verbatim. The model returns JSON only
+  boundary or a consumed/unconsumed note-state change; correct grammar and
+  allow light text styling (punctuation, capitalisation, paragraph breaks) to
+  remove spoken-language artefacts such as filler sounds, false starts,
+  hesitations and repeated words without summarising or adding markdown;
+  correct likely ASR mishearings when surrounding context makes the intended
+  name, number, technical term or foreign word clear (without inventing facts
+  or changing what was said); do not invent content or omit speech; keep the
+  original language; and apply spoken self-corrections / editing instructions
+  (`actually`, `sorry, I meant…`, `scratch that`, `remove the last sentence`)
+  by rewriting the reconstructed speech to the corrected final wording while
+  raw segments stay verbatim. The model returns JSON only
   in the schema `{"blocks":[{"speaker","startSec","endSec","text",
   "segmentIndexes":[1]}]}` plus optional `priorBlockIndexes` /
   `droppedPriorBlockIndexes` for editable prior blocks; the prompt numbers raw

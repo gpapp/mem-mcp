@@ -179,6 +179,24 @@ class ReconstructPromptTests(unittest.TestCase):
                     '"text"', '"segmentIndexes"'):
             self.assertIn(key, prompt)
 
+    def test_reconstruct_prompt_requests_grammar_and_light_styling_cleanup(self):
+        prompt = lt.RECONSTRUCT_SYSTEM_PROMPT
+        self.assertIn("Correct grammar", prompt)
+        self.assertIn("light text styling", prompt)
+        self.assertIn("spoken-language artefacts", prompt)
+        self.assertIn("filler sounds", prompt)
+        self.assertIn("false starts", prompt)
+        self.assertIn("do not summarise", prompt)
+
+    def test_reconstruct_prompt_requests_context_aware_mishearing_correction(self):
+        prompt = lt.RECONSTRUCT_SYSTEM_PROMPT
+        self.assertIn("Correct likely ASR mishearings", prompt)
+        self.assertIn("surrounding context", prompt)
+        self.assertIn("names", prompt)
+        self.assertIn("numbers", prompt)
+        self.assertIn("technical terms", prompt)
+        self.assertIn("Raw ASR segments remain unchanged", prompt)
+
     def test_build_prompt_includes_previous_context_and_raw_segment_lines(self):
         segments = [
             raw("seg-1", 5, "we meet Tuesday", speaker="Ana", end=12),
