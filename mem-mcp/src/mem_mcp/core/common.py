@@ -634,6 +634,11 @@ async def fetch_ollama_status() -> dict:
             error="; ".join(errors),
             gpu_expected=GPU_EXPECTED,
         )
+    # Show configured non-Ollama providers (e.g. Strata/OpenAI) in status.
+    for model, url in _model_url_pairs():
+        if _provider_for_url(url) != "ollama" and model and model not in seen_tag:
+            seen_tag.add(model)
+            merged_tags.append({"name": model, "model": model, "details": {"provider": _provider_for_url(url), "remote": True}})
     warnings.extend(errors)
     return status_monitor.build_status(
         roles=roles, url=OLLAMA_URL, version=version,
