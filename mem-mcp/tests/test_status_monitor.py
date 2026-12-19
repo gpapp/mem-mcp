@@ -833,9 +833,13 @@ class StatusProbeTests(unittest.TestCase):
         with open(os.path.join(HERE, "src/mem_mcp/core/common.py"), encoding="utf-8") as handle:
             source = handle.read()
         tree = ast.parse(source)
-        wanted = {"fetch_ollama_status", "unload_ollama_model", "_fetch_ollama_status_one"}
+        wanted = {
+            "fetch_ollama_status", "unload_ollama_model",
+            "_fetch_ollama_status_one", "_provider_for_url", "_model_url_pairs",
+        }
         funcs = [n for n in ast.walk(tree)
-                 if isinstance(n, ast.AsyncFunctionDef) and n.name in wanted]
+                 if isinstance(n, (ast.AsyncFunctionDef, ast.FunctionDef))
+                 and n.name in wanted]
         self.assertEqual({f.name for f in funcs}, wanted, msg="a helper moved or was renamed")
         posted = []
         _Response = self._Response
@@ -871,7 +875,16 @@ class StatusProbeTests(unittest.TestCase):
             "httpx": type("H", (), {"AsyncClient": _Client}),
             "status_monitor": sm,
             "OLLAMA_URL": "http://ollama:11434",
+            "TINY_LLM_URL": "http://ollama:11434",
+            "SMALL_LLM_URL": "http://ollama:11434",
             "LARGE_LLM_URL": "http://ollama:11434",
+            "TINY_PROVIDER": "ollama",
+            "SMALL_PROVIDER": "ollama",
+            "LARGE_PROVIDER": "ollama",
+            "EMBED_MODEL": "nomic-embed-text",
+            "TINY_MODEL": "tiny-model",
+            "SMALL_MODEL": "nemotron-3-nano:4b",
+            "LARGE_MODEL": "large-model",
             "STATUS_HTTP_TIMEOUT": 8.0,
             "logger": type("L", (), {"warning": staticmethod(lambda *a: logs.append(a))})(),
             "active_maintenance": lambda: {"test-user": "reclassify"},

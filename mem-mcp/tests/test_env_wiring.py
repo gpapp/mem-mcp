@@ -158,7 +158,9 @@ class ModelRoleRoutingTests(unittest.TestCase):
     """Which chat model tier each role actually calls.
 
     Tiers (docs/critical-config.md): tiny=extraction, small=classification/
-    formatting, large=merge+live note synthesis/reconstruction.
+    formatting, large=merge. The live pipeline resolves its tier through
+    ``_call_live_llm``, which defaults to SMALL_MODEL; reconstruction names it
+    explicitly.
     """
 
     def _call_sites(self, filename):
@@ -182,14 +184,22 @@ class ModelRoleRoutingTests(unittest.TestCase):
         self.assertTrue(any("model=SMALL_MODEL" in c for c in calls),
                         msg="scope classification must use SMALL_MODEL")
 
-    def test_merge_and_live_note_use_large_model(self):
+    def test_merge_uses_large_and_live_uses_small_model(self):
         gui = self._call_sites("src/mem_mcp/api/gui.py")
         live = self._call_sites("src/mem_mcp/api/live_manager.py")
         mcp = self._call_sites("src/mem_mcp/api/mcp_tools.py")
         self.assertTrue(any("model=mem.LARGE_MODEL" in c or "model=LARGE_MODEL" in c for c in gui),
                         msg="merge draft must use LARGE_MODEL")
-        self.assertTrue(any("model=LARGE_MODEL" in c for c in live),
-                        msg="live note/reconstruction must use LARGE_MODEL")
+        # Live calls go through _call_live_llm, so the get_llm_response call
+        # site only ever names the resolved tier. Pin the resolution chain
+        # instead of looking for a literal the code cannot contain.
+        self.assertTrue(any("model=resolved_model" in c for c in live),
+                        msg="the live LLM call must pass the resolved tier model")
+        live_source = _read(os.path.join(_HERE, "src/mem_mcp/api/live_manager.py"))
+        self.assertIn("resolved_model = model or SMALL_MODEL", live_source,
+                      msg="live calls must default to SMALL_MODEL")
+        self.assertIn("model=SMALL_MODEL, base_url=SMALL_LLM_URL", live_source,
+                      msg="transcript reconstruction must name SMALL_MODEL explicitly")
         self.assertTrue(any("model=mem.LARGE_MODEL" in c for c in mcp),
                         msg="merge review must use LARGE_MODEL")
 

@@ -32,8 +32,15 @@ COMMON_PY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file_
 GUI_PY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/mem_mcp/api/gui.py")
 
 _FUNCTION = "get_llm_response"
-_HELPERS = ("_llm_excerpt", "_ollama_timing", "_ollama_failure_hint", "log_llm_stats")
-_ASSIGNMENTS = ("LLM_TIMEOUT", "LLM_CONNECT_TIMEOUT", "SEARCH_LLM_TIMEOUT", "LLM_LOG_CHARS")
+_HELPERS = ("_llm_excerpt", "_ollama_timing", "_ollama_failure_hint", "log_llm_stats",
+            "_opt_float", "_opt_int")
+_ASSIGNMENTS = (
+    "LLM_TIMEOUT", "LLM_CONNECT_TIMEOUT", "SEARCH_LLM_TIMEOUT", "LLM_LOG_CHARS",
+    "TINY_LLM_URL", "SMALL_LLM_URL", "LARGE_LLM_URL",
+    "TINY_PROVIDER", "SMALL_PROVIDER", "LARGE_PROVIDER",
+    "TINY_API_KEY", "SMALL_API_KEY", "LARGE_API_KEY",
+    "LARGE_TEMPERATURE", "LARGE_TOP_P", "LARGE_MAX_TOKENS",
+)
 
 
 # ---------------------------------------------------------------------------
@@ -168,7 +175,7 @@ def _load(recorder, responder, extra=(), **overrides):
         async def __aexit__(self, *exc):
             return False
 
-        async def post(self, url, json=None):
+        async def post(self, url, json=None, headers=None):
             recorder.posts.append((url, dict(json) if json else json))
             result = responder(url, json, len(recorder.posts))
             if isinstance(result, Exception):
