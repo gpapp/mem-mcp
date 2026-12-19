@@ -4347,6 +4347,7 @@ class NoteCallRetryTests(unittest.TestCase):
                 clear_llm_cancel=lambda user, cb=None: None,
             ),
             "logger": types.SimpleNamespace(
+                info=lambda *a, **k: None,
                 warning=lambda *a, **k: (warnings if warnings is not None else []).append(a[0]),
                 error=lambda *a, **k: None,
             ),
@@ -4552,6 +4553,7 @@ class NoteCallRetryTests(unittest.TestCase):
                 clear_llm_cancel=lambda user, cb=None: None,
             ),
             "logger": types.SimpleNamespace(
+                info=lambda *a, **k: None,
                 warning=lambda *a, **k: None, error=lambda *a, **k: None),
         }
         exec(compile(module, self.PATH, "exec"), namespace)

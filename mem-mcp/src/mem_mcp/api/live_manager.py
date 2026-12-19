@@ -3839,6 +3839,22 @@ async def _call_live_llm(job: dict, prompt: str, system: str,
     if not LIVE_GATE.register_llm_cancel(job["userId"], _cancel):
         raise NoteJobDeferred("recording started before the model call")
 
+    def _log_tool(name, args, result):
+        """One line per tool round: the tool, its arguments, its response."""
+        try:
+            shown_args = json.dumps(args, ensure_ascii=False, default=str)
+        except (TypeError, ValueError):
+            shown_args = str(args)
+        if len(shown_args) > 200:
+            shown_args = shown_args[:200] + "..."
+        shown = result
+        # Tool responses can be whole fact bodies; the line keeps the head and
+        # always states the true size, so a long response stays identifiable.
+        if len(shown) > 500:
+            shown = shown[:500] + "..."
+        logger.info("live notes: tool %s args=%s response=%d chars: %s",
+                    name, shown_args, len(result), shown)
+
     async def _run_tool_call(call) -> str:
         """Execute one tool call and render its result for the model.
 
@@ -3853,7 +3869,9 @@ async def _call_live_llm(job: dict, prompt: str, system: str,
             try:
                 args = json.loads(raw) if raw.strip() else {}
             except (ValueError, TypeError):
-                return f"{name}: the arguments were not valid JSON"
+                result = f"{name}: the arguments were not valid JSON"
+                _log_tool(name, raw, result)
+                return result
         elif isinstance(raw, dict):
             args = raw
         else:
@@ -3861,12 +3879,14 @@ async def _call_live_llm(job: dict, prompt: str, system: str,
         if not isinstance(args, dict):
             args = {}
         try:
-            return await run_tool(name, args)
+            result = await run_tool(name, args)
         except (NoteJobDeferred, LiveNoteError):
             raise
         except Exception as exc:  # noqa: BLE001 -- the model is told, not crashed
             logger.warning(f"live notes: tool {name} failed: {exc}")
-            return f"{name} failed: {exc}"
+            result = f"{name} failed: {exc}"
+        _log_tool(name, args, result)
+        return result
 
     async def _turns(history, sampling, budget_tokens):
         """Run the model until it answers instead of calling a tool.

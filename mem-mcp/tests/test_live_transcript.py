@@ -2987,6 +2987,83 @@ class LiveCallContextTests(unittest.TestCase):
                          ln.LIVE_CONTEXT_TOKENS)
 
 
+class LiveToolLoggingTests(unittest.TestCase):
+    """A tool round leaves a log line naming the tool and its response.
+
+    The llm_stats line only counts tool calls; when a note job misbehaves the
+    next question is always *which* tool it asked and what came back, and the
+    response body is not visible anywhere else.
+    """
+
+    def _namespace(self, harness, replies):
+        async def fake_llm(*args, **kwargs):
+            harness.llm_calls.append({"history": copy.deepcopy(
+                kwargs.get("history"))})
+            return replies.pop(0)
+
+        return harness.namespace(extra={
+            "get_llm_response": fake_llm,
+            "LIVE_TOOL_ROUNDS": 1,
+        })
+
+    def test_tool_call_and_response_are_logged(self):
+        harness = _TranscriptJobHarness([raw("s1", 0, "hello")])
+        replies = [
+            {"role": "assistant", "content": "", "tool_calls": [{
+                "function": {"name": "lookup_fact",
+                             "arguments": '{"id": "f1"}'}}]},
+            {"role": "assistant", "content": "done", "tool_calls": []},
+        ]
+
+        async def run_tool(name, args):
+            self.assertEqual((name, args), ("lookup_fact", {"id": "f1"}))
+            return "R" * 700
+
+        namespace = self._namespace(harness, replies)
+        answer = asyncio.run(namespace["_call_live_llm"](
+            {"userId": "alice"}, "prompt", "system", 100,
+            tools=[{"type": "function",
+                    "function": {"name": "lookup_fact"}}],
+            run_tool=run_tool))
+
+        self.assertEqual(answer, "done")
+        tool_lines = [message for level, message in harness.logs
+                      if level == "info" and "tool lookup_fact" in message]
+        self.assertEqual(len(tool_lines), 1)
+        self.assertIn('args={"id": "f1"}', tool_lines[0])
+        self.assertIn("response=700 chars", tool_lines[0])
+        self.assertIn("R" * 100, tool_lines[0])
+        self.assertNotIn("R" * 700, tool_lines[0])
+        # Only the log is trimmed: the model still gets the whole answer.
+        tool_messages = [item for item in harness.llm_calls[1]["history"]
+                         if item.get("role") == "tool"]
+        self.assertEqual(tool_messages[0]["content"], "R" * 700)
+
+    def test_failed_tool_logs_its_error_response(self):
+        harness = _TranscriptJobHarness([raw("s1", 0, "hello")])
+        replies = [
+            {"role": "assistant", "content": "", "tool_calls": [{
+                "function": {"name": "lookup_fact", "arguments": "{}"}}]},
+            {"role": "assistant", "content": "done", "tool_calls": []},
+        ]
+
+        async def run_tool(name, args):
+            raise ValueError("boom")
+
+        namespace = self._namespace(harness, replies)
+        asyncio.run(namespace["_call_live_llm"](
+            {"userId": "alice"}, "prompt", "system", 100,
+            tools=[{"type": "function",
+                    "function": {"name": "lookup_fact"}}],
+            run_tool=run_tool))
+
+        tool_lines = [message for level, message in harness.logs
+                      if level == "info" and "tool lookup_fact" in message]
+        self.assertEqual(len(tool_lines), 1)
+        self.assertIn("lookup_fact failed: boom", tool_lines[0])
+        self.assertIn("response=", tool_lines[0])
+
+
 class _HttpError(Exception):
     def __init__(self, status_code=500, detail=None):
         super().__init__(detail)
