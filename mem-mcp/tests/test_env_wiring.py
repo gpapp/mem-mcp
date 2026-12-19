@@ -211,6 +211,49 @@ class ModelRoleRoutingTests(unittest.TestCase):
             self.assertIn(f'os.getenv("{name}")', common, msg=f"{name} is not read from environment")
 
 
+class FacadeExportTests(unittest.TestCase):
+    """A knob read as ``mem.NAME`` must actually be exported by memory.py.
+
+    ``gui.py`` never imports ``common``; it reads configuration through the
+    ``memory`` facade, which re-exports an explicit list of names. A knob added
+    to ``common`` and read as ``mem.X`` but missing from that list is only
+    discovered when the running app raises AttributeError -- which is exactly
+    how MEM_LIVE_SAVE_AUDIO broke a recording mid-stream.
+    """
+
+    def test_every_uppercase_attribute_gui_reads_through_mem_is_exported(self):
+        import ast
+
+        def exported_names(path):
+            names = set()
+            for node in ast.walk(ast.parse(_read(path))):
+                if isinstance(node, ast.ImportFrom):
+                    names.update(alias.asname or alias.name for alias in node.names)
+                elif isinstance(node, ast.Import):
+                    names.update(alias.asname or alias.name.split(".")[0]
+                                 for alias in node.names)
+                elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                       ast.ClassDef)):
+                    names.add(node.name)
+                elif isinstance(node, ast.Assign):
+                    names.update(t.id for t in node.targets
+                                 if isinstance(t, ast.Name))
+            return names
+
+        gui = ast.parse(_read(os.path.join(_HERE, "src/mem_mcp/api/gui.py")))
+        exported = exported_names(os.path.join(_HERE, "src/mem_mcp/domain/memory.py"))
+        used = {node.attr for node in ast.walk(gui)
+                if isinstance(node, ast.Attribute)
+                and isinstance(node.value, ast.Name)
+                and node.value.id == "mem"
+                and node.attr.isupper()}
+        self.assertTrue(used, msg="no mem.<UPPER> reads found: the scan is broken")
+        self.assertEqual(
+            used - exported, set(),
+            msg="gui.py reads these as mem.X but memory.py does not export them: "
+                + ", ".join(sorted(used - exported)))
+
+
 class EnvWiringTests(unittest.TestCase):
     def setUp(self):
         self.declared = _declared()
