@@ -5,6 +5,28 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Live note sections reconcile with transcript edits and deletions
+
+**Why.** Editing or deleting a live transcript segment removed or changed the
+reconstructed speech, but an incremental note update only received unnoted
+blocks. A deletion with no remaining speech skipped the note job, so the old
+note section stayed.
+
+**What shipped.** `db_invalidate_transcript_segments` and `_refresh_transcript`
+snapshot noted blocks they drop or rewrite into `:Transcription.reconstructedNoteChanges`
+(`action` edited/removed); `db_get_transcript_note_changes`,
+`db_append_transcript_note_changes` and `db_clear_transcript_note_changes` manage
+it (also cleared when a note is deleted). Incremental note jobs include those
+snapshots in the new `REMOVED OR EDITED SPEECH` prompt block, run even when no
+unnoted blocks remain, and clear the snapshots only after a full successful
+commit. System prompts direct the model to remove deleted sections and rewrite
+edited ones; dashboard delete confirmation and `docs/live-notes.md` updated.
+Tests cover prompt rendering, invalidation snapshots, correction-only jobs,
+failed-commit retention, pause pipeline chaining and note-delete cleanup.
+Shipped in `543e933` (focused `test_live_notes` + `test_live_transcript`: 471 OK).
+
+---
+
 # Live panel status moved fully off /status polling to SSE push
 
 **Why.** The access log showed repeated `GET /api/live/transcriptions/{id}/status`
