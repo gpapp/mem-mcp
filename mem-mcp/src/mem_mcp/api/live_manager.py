@@ -1444,6 +1444,27 @@ def db_list_reconstructable_segments(
     return segments
 
 
+def db_mark_all_segments_dirty(transcription_id: str, user_id: str) -> int:
+    """Reset every text-bearing raw segment to the dirty marker; return the count.
+
+    This is the force step behind **Update now**: reconstruction skips clean
+    segments, so a full redo means clearing their marker first.
+    """
+    driver = _require_driver()
+    with driver.session() as s:
+        rows = s.run(
+            """
+            MATCH (t:Transcription {id: $id, userId: $userId})
+                  -[:HAS_SEGMENT]->(seg:TranscriptionSegment {userId: $userId})
+            WHERE trim(coalesce(seg.text, '')) <> ''
+            SET seg.reconstructedRevision = 0
+            RETURN count(seg) AS marked
+            """,
+            id=transcription_id, userId=user_id,
+        ).data()
+    return int(rows[0]["marked"]) if rows else 0
+
+
 def db_commit_transcript_revision(
         transcription_id: str, user_id: str, blocks: list,
         included_segment_ids: list, through_seq: int,
@@ -3010,6 +3031,40 @@ def schedule_note_pipeline(transcription_id: str, user_id: str,
 def schedule_pause_pipeline(transcription_id: str, user_id: str) -> None:
     """Schedule reconstruction-then-incremental-note after a pause/stop."""
     schedule_note_pipeline(transcription_id, user_id, "unconsumed")
+
+
+def regenerate_transcript(transcription_id: str, user_id: str) -> Optional[dict]:
+    """Redo the transcript from every raw segment, then update the note.
+
+    What **Update now** means: the reconstructed text is regenerated from raw
+    evidence and the note is refreshed from the new blocks by the same
+    reconstruct-then-note pipeline a pause runs. Returns a queued
+    note-job-shaped payload, or None when the transcription is unknown.
+    """
+    transcription = db_get_transcription(transcription_id, user_id)
+    if not transcription:
+        return None
+    if LIVE_GATE.is_recording(user_id):
+        raise RecordingActiveError(
+            "Transcript regeneration runs when the recording is paused.")
+    marked = db_mark_all_segments_dirty(transcription_id, user_id)
+    logger.info("live transcript: regenerating %s from %s raw segment(s)",
+                transcription_id, marked)
+    schedule_note_pipeline(transcription_id, user_id, "unconsumed")
+    return {
+        "transcriptionId": transcription_id,
+        "mode": "unconsumed",
+        "status": "queued",
+        "phase": "queued",
+        "consumedSegments": 0,
+        "changed": False,
+        "error": None,
+        "noteId": transcription.get("noteId"),
+        "startedAt": None,
+        "finishedAt": None,
+        "recording": False,
+        "markedSegments": marked,
+    }
 
 
 def note_job_status(transcription_id: str, user_id: str) -> Optional[dict]:

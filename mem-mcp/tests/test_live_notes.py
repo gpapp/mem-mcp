@@ -8,6 +8,7 @@ actually preempts a job are all invisible in the shape of the code.
 """
 
 import types
+import typing
 import unittest
 
 import live_notes as ln
@@ -1359,6 +1360,105 @@ class SegmentStorageTests(unittest.TestCase):
         )
         self.assertFalse(delete("tr-1", "missing", "alice"))
         self.assertFalse(any("DETACH DELETE" in query for query in driver.queries))
+
+
+class TranscriptRegenerationTests(unittest.TestCase):
+    """Update now is a redo of the transcript, not a note-only pass."""
+
+    def test_mark_all_segments_dirty_resets_only_speech_segments(self):
+        driver = _FakeDriver(lambda query, params: _FakeResult(rows=[{"marked": 3}]))
+        mark = _lift_manager_function(
+            "db_mark_all_segments_dirty", _require_driver=lambda: driver)
+        self.assertEqual(mark("tr-1", "alice"), 3)
+        query, params = driver.sessions[0].queries[0]
+        self.assertIn("SET seg.reconstructedRevision = 0", query)
+        self.assertIn("trim(coalesce(seg.text, '')) <> ''", query)
+        self.assertIn("TranscriptionSegment {userId: $userId}", query)
+        self.assertEqual(params, {"id": "tr-1", "userId": "alice"})
+
+    def test_regenerate_marks_every_segment_then_runs_the_pipeline(self):
+        calls = []
+        regenerate = _lift_manager_function(
+            "regenerate_transcript",
+            Optional=typing.Optional,
+            db_get_transcription=lambda tid, uid: {"id": tid, "noteId": "note-1"},
+            LIVE_GATE=types.SimpleNamespace(is_recording=lambda user: False),
+            RecordingActiveError=ln.RecordingActiveError,
+            db_mark_all_segments_dirty=(
+                lambda tid, uid: calls.append(("mark", tid, uid)) or 7),
+            schedule_note_pipeline=(
+                lambda tid, uid, mode: calls.append(("schedule", tid, uid, mode))),
+            logger=types.SimpleNamespace(info=lambda *a, **k: None),
+        )
+        job = regenerate("tr-1", "alice")
+        # Order matters: a pipeline scheduled before the marks could read the
+        # old blocks in the same pass.
+        self.assertEqual(calls, [("mark", "tr-1", "alice"),
+                                 ("schedule", "tr-1", "alice", "unconsumed")])
+        self.assertEqual(job["transcriptionId"], "tr-1")
+        self.assertEqual(job["mode"], "unconsumed")
+        self.assertEqual(job["status"], "queued")
+        self.assertEqual(job["noteId"], "note-1")
+        self.assertEqual(job["markedSegments"], 7)
+        self.assertFalse(job["recording"])
+
+    def test_regenerate_with_no_speech_still_queues(self):
+        regenerate = _lift_manager_function(
+            "regenerate_transcript",
+            Optional=typing.Optional,
+            db_get_transcription=lambda tid, uid: {"id": tid},
+            LIVE_GATE=types.SimpleNamespace(is_recording=lambda user: False),
+            RecordingActiveError=ln.RecordingActiveError,
+            db_mark_all_segments_dirty=lambda tid, uid: 0,
+            schedule_note_pipeline=lambda *a: None,
+            logger=types.SimpleNamespace(info=lambda *a, **k: None),
+        )
+        job = regenerate("tr-1", "alice")
+        self.assertIsNotNone(job)
+        self.assertEqual(job["markedSegments"], 0)
+
+    def test_regenerate_refuses_while_recording(self):
+        regenerate = _lift_manager_function(
+            "regenerate_transcript",
+            Optional=typing.Optional,
+            db_get_transcription=lambda tid, uid: {"id": tid},
+            LIVE_GATE=types.SimpleNamespace(is_recording=lambda user: True),
+            RecordingActiveError=ln.RecordingActiveError,
+            db_mark_all_segments_dirty=lambda *a: self.fail("marked while recording"),
+            schedule_note_pipeline=lambda *a: self.fail("scheduled while recording"),
+            logger=types.SimpleNamespace(info=lambda *a, **k: None),
+        )
+        with self.assertRaises(ln.RecordingActiveError):
+            regenerate("tr-1", "alice")
+
+    def test_regenerate_answers_none_for_an_unknown_transcription(self):
+        regenerate = _lift_manager_function(
+            "regenerate_transcript",
+            Optional=typing.Optional,
+            db_get_transcription=lambda tid, uid: None,
+            LIVE_GATE=types.SimpleNamespace(is_recording=lambda user: False),
+            RecordingActiveError=ln.RecordingActiveError,
+            db_mark_all_segments_dirty=lambda *a: self.fail("marked an unknown transcription"),
+            schedule_note_pipeline=lambda *a: self.fail("scheduled an unknown transcription"),
+            logger=types.SimpleNamespace(info=lambda *a, **k: None),
+        )
+        self.assertIsNone(regenerate("tr-1", "alice"))
+
+    def test_the_regenerate_route_hands_failures_to_the_shared_helpers(self):
+        import ast
+        import test_share_endpoints
+        source = test_share_endpoints._read("mem-mcp/src/mem_mcp/api/gui.py")
+        tree = ast.parse(source)
+        node = next(n for n in tree.body
+                    if isinstance(n, ast.AsyncFunctionDef)
+                    and n.name == "api_regenerate_live_transcription")
+        body = ast.get_source_segment(source, node)
+        self.assertIn("mem.regenerate_transcript(transcription_id, user_id)", body)
+        self.assertIn("raise _conflict(exc)", body)
+        self.assertIn("raise _service_unavailable(exc)", body)
+        self.assertIn("status_code=404", body)
+        self.assertNotIn("status_code=409", body,
+                         msg="the conflict must go through _conflict so it is logged")
 
 
 class StaleRecordingRepairTests(unittest.TestCase):
@@ -3927,6 +4027,20 @@ class LiveGateRaceTests(unittest.TestCase):
         toast = body.index("toast(", guard)
         self.assertLess(toast, body.index("LiveCapture.start"),
                         msg="the refusal must say why, not die silently")
+
+    def test_update_now_regenerates_and_the_pause_fallback_only_summarises(self):
+        regenerate = self._js("templates/dashboard.html", "regenerateLiveTranscript")
+        self.assertIn("/regenerate", regenerate)
+        for guard in ("liveGatePending", "liveRecording",
+                      "liveTranscriptJobActive", "awaitLiveGate"):
+            self.assertIn(guard, regenerate)
+        self.assertIn("status === 409", regenerate)
+        pause = self._js("templates/dashboard.html", "pauseLiveRecording")
+        self.assertIn("await summarizeLive()", pause,
+                      msg="the pause fallback means 'summarise the note', not 'redo the transcript'")
+        import test_share_endpoints
+        html = test_share_endpoints._read("mem-mcp/templates/dashboard.html")
+        self.assertIn('onclick="regenerateLiveTranscript()"', html)
 
 
 class RepeatAbortTests(unittest.TestCase):

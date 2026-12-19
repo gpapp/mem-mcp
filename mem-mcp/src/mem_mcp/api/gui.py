@@ -3756,6 +3756,24 @@ async def api_summarize_live_transcription(request: Request,
     return JSONResponse(status_code=202, content={"job": job})
 
 
+@web_app.post("/api/live/transcriptions/{transcription_id}/regenerate",
+              response_class=JSONResponse)
+async def api_regenerate_live_transcription(request: Request,
+                                            transcription_id: str):
+    user_id = _require_user(request)
+    try:
+        # Marks and schedules on this thread: the pipeline task must be
+        # created on the event loop, and the marks are a small graph write.
+        job = mem.regenerate_transcript(transcription_id, user_id)
+    except mem.RecordingActiveError as exc:
+        raise _conflict(exc)
+    except RuntimeError as exc:
+        raise _service_unavailable(exc)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Transcription not found.")
+    return JSONResponse(status_code=202, content={"job": job})
+
+
 @web_app.post("/api/live/transcriptions/{transcription_id}/reprocess",
               response_class=JSONResponse)
 async def api_reprocess_live_transcription(request: Request,

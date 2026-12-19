@@ -1269,7 +1269,7 @@
             <h3>Running note</h3>
             <span id="live-note-title" style="font-size:.82rem;color:var(--muted);"></span>
             <button id="live-open-note-btn" class="btn btn-sm" onclick="openLiveNoteInMemories()" disabled>Open note</button>
-            <button id="live-update-btn" class="btn btn-sm" onclick="summarizeLive()">Update now</button>
+            <button id="live-update-btn" class="btn btn-sm" onclick="regenerateLiveTranscript()">Update now</button>
             <button id="live-rebuild-btn" class="btn btn-sm" onclick="rebuildLiveNote()">↻ Rebuild note</button>
             <span id="live-note-saved" style="font-size:.78rem;color:var(--muted);"></span>
           </div>
@@ -4829,6 +4829,49 @@
         return;
       }
       toastApiError(e, 'Could not summarise the transcript');
+    }
+  }
+
+  async function regenerateLiveTranscript() {
+    if (!liveDetail || !liveDetail.transcription) return;
+    if (liveGatePending && !liveBackgroundSummarize) {
+      toast('⏳ Still finishing the last seconds — try again in a moment');
+      return;
+    }
+    if (liveRecording) {
+      toast('⚠️ Stop the recording first — audio has priority');
+      return;
+    }
+    if (liveTranscriptJobActive(liveTranscriptJob)) {
+      toast('⏳ Reconstructing the transcript — try again in a moment');
+      return;
+    }
+    if (!confirm('Regenerate the transcript from the raw segments? Manual transcript edits are replaced.')) return;
+    const id = liveDetail.transcription.id;
+    try {
+      const data = await api.post('live/transcriptions/' + encodeURIComponent(id) + '/regenerate', {});
+      liveJob = data.job || liveJob;
+      renderLiveJob();
+      renderLiveControls(liveDetail.transcription);
+      scheduleLivePoll();
+    } catch (e) {
+      if (e && e.status === 409 && liveConflictIsGatePriority(e)) {
+        liveGatePending = true;
+        renderLiveControls(liveDetail.transcription);
+        await awaitLiveGate(id);
+        toast('⏳ Audio had priority — press Update now again');
+        return;
+      }
+      if (e && e.status === 409) {
+        toastApiError(e, 'Could not regenerate the transcript');
+        try {
+          await openLiveTranscription(id, {
+            force: true, silent: true, background: true,
+          });
+        } catch (_) {}
+        return;
+      }
+      toastApiError(e, 'Could not regenerate the transcript');
     }
   }
 

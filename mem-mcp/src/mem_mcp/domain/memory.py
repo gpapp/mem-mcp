@@ -71,7 +71,7 @@ from live_manager import (
     db_get_note_references, db_set_note_references,
     db_note_fact_candidates, release_note_segments,
     start_note_job, note_job_status, notify_live_segments_stored,
-    schedule_pause_pipeline, schedule_note_pipeline,
+    schedule_pause_pipeline, schedule_note_pipeline, regenerate_transcript,
     transcript_job_status, transcript_job_active,
     transcript_jobs_active_for_client,
     NoteJobDeferred, NoteJobBusy,
