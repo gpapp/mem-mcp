@@ -4608,12 +4608,14 @@ class _NoteJobHarness:
 
     async def call_live_llm(self, job, prompt, system, num_predict, parse=None,
                             tools=None, run_tool=None, refresh_prompt=None,
-                            history_seed=None, label="", subject="note"):
+                            history_seed=None, label="", subject="note",
+                            response_format=None, model=None, base_url=None):
         index = len(self.llm_calls) + 1
         self.prompts.append(prompt)
         self.llm_calls.append({
             "prompt": prompt, "system": system, "num_predict": num_predict,
             "label": label, "subject": subject, "tools": tools,
+            "model": model, "base_url": base_url,
         })
         # Simulate a model that selects a template via tool before answering.
         if (self.simulate_template_selection and run_tool and tools
@@ -4663,6 +4665,8 @@ class _NoteJobHarness:
             threading=threading,
             LIVE_GATE=self.gate,
             LIVE_BACKGROUND_SUMMARIZE=self.background,
+            LARGE_MODEL="test-model",
+            LARGE_LLM_URL="http://ollama:11434",
             LIVE_SYSTEM_PROMPT=ln.LIVE_SYSTEM_PROMPT,
             GENERAL_NOTE_SYSTEM_PROMPT=ln.GENERAL_NOTE_SYSTEM_PROMPT,
             note_system_prompt=ln.note_system_prompt,
