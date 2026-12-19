@@ -81,6 +81,7 @@ from live_notes import (
     note_structure_problem,
     parse_note_json,
     rank_fact_candidates,
+    rebuild_window_chars,
     replace_note_block,
     strip_block_markers,
     segment_windows,
@@ -4266,15 +4267,25 @@ async def _refresh_note(job: dict) -> None:
         }
     job["blocks"] = block_map
     segments = blocks_to_note_segments(blocks)
+
+    def _note_windows(items):
+        # A rebuild packs by size and ignores block boundaries: every block
+        # ends on one, so honouring them means one call per block. An
+        # incremental note keeps the pause-based windows it has always had.
+        if rebuilding:
+            return segment_windows(items, window=rebuild_window_chars(),
+                                   close_on_boundary=False)
+        return segment_windows(items)
+
     if general_note and segments:
         total_chars = sum(
             len(str(seg.get("text") or "")) for seg in segments)
         if total_chars <= max(int(LIVE_WINDOW) * 2, 12000):
             windows = [segments]
         else:
-            windows = segment_windows(segments)
+            windows = _note_windows(segments)
     else:
-        windows = segment_windows(segments)
+        windows = _note_windows(segments)
     if not windows and superseded:
         # A deletion can reopen the note without leaving any unnoted speech;
         # the correction pass still needs one model turn to remove the section.

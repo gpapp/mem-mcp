@@ -62,6 +62,12 @@ LIVE_REFERENCE_LIMIT = int(os.getenv("MEM_LIVE_REFERENCE_LIMIT") or 12)
 # check into a truncated JSON answer reported as a model failure.
 LIVE_PROMPT_CHARS_PER_TOKEN = 3.0
 
+# Headroom kept back from a rebuild window's transcript budget for the note
+# prompt's fixed parts (system prompt, template, note-as-it-stands) and the
+# model's answer. A rebuild is one pass over the whole transcript, so the
+# window is what decides whether it is one call or several.
+REBUILD_RESERVE_TOKENS = 8192
+
 NOTE_TITLE_MAX_CHARS = 200
 
 LIVE_SYSTEM_PROMPT = (
@@ -1258,6 +1264,12 @@ def estimate_prompt_tokens(prompt_chars) -> int:
     return int(math.ceil(chars / LIVE_PROMPT_CHARS_PER_TOKEN))
 
 
+def rebuild_window_chars():
+    """Chars of transcript a rebuild window may carry, from the note budget."""
+    room = LIVE_CONTEXT_TOKENS - LIVE_MIN_NUM_PREDICT - REBUILD_RESERVE_TOKENS
+    return max(LIVE_WINDOW, int(room * LIVE_PROMPT_CHARS_PER_TOKEN))
+
+
 def live_output_budget(prompt_chars, context_tokens=None, min_predict=None,
                        history_chars=0) -> dict:
     """How many output tokens are left after the prompt and history.
@@ -1302,7 +1314,7 @@ def live_output_budget(prompt_chars, context_tokens=None, min_predict=None,
     }
 
 
-def segment_windows(segments, window=None):
+def segment_windows(segments, window=None, close_on_boundary=True):
     """Batch segments into windows without ever splitting one segment.
 
     A single segment longer than the window is returned as its own batch: half
@@ -1311,12 +1323,19 @@ def segment_windows(segments, window=None):
     unlike free text, a segment is a complete unit, so repeating one would make
     the model write the same paragraph into the note twice.
 
-    **A window also closes on a pause.** The character budget is a transport
-    limit -- it exists because the model has a context -- but the boundary the
-    note is *written* on is the point where the speaker stopped talking, and
-    `segment_boundary` is the only thing that knows where that was. Windows cut
-    purely on characters produced notes that merged two unrelated thoughts and
-    split one in half, which is what "a wall of short text" was describing.
+    **A window also closes on a pause** when `close_on_boundary` is true (the
+    default). The character budget is a transport limit -- it exists because
+    the model has a context -- but the boundary the note is *written* on is the
+    point where the speaker stopped talking, and `segment_boundary` is the only
+    thing that knows where that was. Windows cut purely on characters produced
+    notes that merged two unrelated thoughts and split one in half, which is
+    what "a wall of short text" was describing.
+
+    A rebuild passes `close_on_boundary=False`: every reconstructed block ends
+    on a boundary, so honouring them would put one block in every window and
+    turn a whole-transcript rebuild into one model call per block. For a
+    rebuild the pause has no meaning across the whole transcript, so the size
+    budget alone decides how few calls it takes.
     """
     size = LIVE_WINDOW if window is None else max(1, int(window))
     batches = []
@@ -1334,7 +1353,7 @@ def segment_windows(segments, window=None):
             used = 0
         current.append(segment)
         used += line_length
-        pending_close = segment_boundary(segment)
+        pending_close = close_on_boundary and segment_boundary(segment)
     if current:
         batches.append(current)
     return batches

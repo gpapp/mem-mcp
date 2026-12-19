@@ -4696,6 +4696,7 @@ class _NoteJobHarness:
             note_blocks=ln.note_blocks,
             blocks_to_note_segments=lt.blocks_to_note_segments,
             segment_windows=ln.segment_windows,
+            rebuild_window_chars=ln.rebuild_window_chars,
             logger=self.logger(),
             publish_db_event=self.publish,
             db_get_transcription=self.get_transcription,
@@ -4903,10 +4904,12 @@ class NoteFromTranscriptTests(unittest.TestCase):
         joined = "\n".join(harness.prompts)
         self.assertIn("Settled one.", joined)
         self.assertIn("Pending two.", joined)
-        self.assertEqual(len(harness.prompts), 2)
+        self.assertEqual(len(harness.prompts), 1,
+                         msg="a rebuild packs every block into one window when "
+                             "the transcript fits, ignoring block boundaries")
         self.assertEqual(
             harness.mark_block_calls,
-            [{"b1": 2}, {"b2": 3}],
+            [{"b1": 2, "b2": 3}],
         )
         self.assertEqual(
             {(item["id"], item["notedRevision"]) for item in harness.blocks},

@@ -10,6 +10,7 @@ actually preempts a job are all invisible in the shape of the code.
 import types
 import typing
 import unittest
+from unittest import mock
 
 import live_notes as ln
 
@@ -633,6 +634,46 @@ class PauseBoundaryTests(unittest.TestCase):
     def test_a_window_without_a_pause_stays_one_window(self):
         segments = [seg(0, "one"), seg(10, "two"), seg(20, "three")]
         self.assertEqual(ln.segment_windows(segments, window=10000), [segments])
+
+
+class SegmentWindowPackingTests(unittest.TestCase):
+    """A rebuild packs windows by size; block boundaries stop closing them."""
+
+    def _segment(self, i, text, boundary=True):
+        return {"id": f"s{i}", "text": text, "speaker": "S1",
+                "startSec": i, "endSec": i + 1, "boundary": boundary}
+
+    def test_boundary_still_closes_by_default(self):
+        segments = [self._segment(i, "x" * 100) for i in range(3)]
+        self.assertEqual(len(ln.segment_windows(segments, window=1000)), 3)
+
+    def test_rebuild_packs_boundary_segments_into_one_window(self):
+        segments = [self._segment(i, "x" * 100) for i in range(3)]
+        windows = ln.segment_windows(segments, window=1000, close_on_boundary=False)
+        self.assertEqual(len(windows), 1)
+        self.assertEqual([s["id"] for s in windows[0]], ["s0", "s1", "s2"])
+
+    def test_packing_opens_a_second_window_at_the_cap(self):
+        segments = [self._segment(i, "x" * 400) for i in range(3)]
+        windows = ln.segment_windows(segments, window=1000, close_on_boundary=False)
+        self.assertEqual([[s["id"] for s in w] for w in windows],
+                         [["s0", "s1"], ["s2"]])
+
+    def test_packing_never_splits_a_segment(self):
+        segments = [self._segment(0, "x" * 900), self._segment(1, "x" * 900)]
+        windows = ln.segment_windows(segments, window=1000, close_on_boundary=False)
+        self.assertEqual([[len(w), sum(len(s["text"]) for s in w)] for w in windows],
+                         [[1, 900], [1, 900]])
+
+    def test_rebuild_window_chars_floors_at_live_window(self):
+        with mock.patch.object(ln, "LIVE_CONTEXT_TOKENS", 1000):
+            self.assertEqual(ln.rebuild_window_chars(), ln.LIVE_WINDOW)
+
+    def test_rebuild_window_chars_reserves_min_predict(self):
+        chars = ln.rebuild_window_chars()
+        self.assertLessEqual(
+            ln.estimate_prompt_tokens(chars) + ln.LIVE_MIN_NUM_PREDICT,
+            ln.LIVE_CONTEXT_TOKENS)
 
 
 class NoteBlockTests(unittest.TestCase):
