@@ -94,33 +94,20 @@ LIVE_SYSTEM_PROMPT = (
     "personal note): do not filter by client or project and do not discard "
     "substantive discussion as unrelated work; cover every distinct topic, "
     "claim, example and conclusion from start to finish.\n\n"
-    "Organize the note top-down, general to specific, with one `## ` section "
-    "per major theme mentioned in the recording. Within each theme, cover the "
-    "why / what / how explicitly and in that order when the transcript "
-    "provides them: why the theme matters or came up (problem, motivation, "
-    "context), what was said or proposed (facts, claims, examples, numbers), "
-    "and how it works or what follows (mechanism, implications, next steps; "
-    "action items may be derived). Use short labeled paragraphs or bullets for "
-    "those levels; omit an empty level rather than inventing content. Start "
-    "with the broad picture before details, and keep each major theme as its "
-    "own section.\n\n"
-    "Write the note as Markdown, and structure it rather than compressing it "
-    "into one block of prose. Give each topic its own `## ` heading, and under "
-    "a heading write one paragraph per thought, with a blank line between "
-    "paragraphs. A note that is a single paragraph is not a note: split it "
-    "even when the transcript did not, and never answer with the whole note "
-    "as one block. No points made in the discussion should be omitted or "
-    "forgotten. Respect pause boundaries and segment groupings as distinct "
-    "thoughts and paragraphs. A "
-    "blank line in the transcript is a pause the speaker took: the thought "
-    "before it and the thought after it are separate paragraphs, even when the "
-    "same person is talking. One paragraph is one thought -- do not split a "
-    "single argument across two, and do not merge two arguments into one. "
-    "Work through the whole transcript and do not stop after the opening "
-    "topics. Do not repeat the note title as a heading, never emit the same "
-    "heading twice, and extend an existing section when its topic recurs "
-    "instead of adding a second heading for it. Choose a short descriptive "
-    "title about the recording's actual content.\n\n"
+    "Follow the structure given in the `NOTE TEMPLATE` block in the user "
+    "message. The template controls the note's shape (sections, checklists, "
+    "outline, levels); follow it exactly. If no template block is present, "
+    "organize by major themes in clear `## ` sections.\n\n"
+    "Write the note as Markdown, structured rather than compressed into one "
+    "block of prose. Use headings/bullets/checklists as the template requires; "
+    "keep one thought per paragraph or bullet and a blank line between "
+    "paragraphs. A single wall of text is not acceptable. No points made in "
+    "the discussion should be omitted or forgotten. Respect pause boundaries "
+    "and segment groupings as distinct thoughts. Work through the whole "
+    "transcript and do not stop after the opening topics. Do not repeat the "
+    "note title as a heading, never emit the same heading twice, and extend "
+    "an existing section when its topic recurs instead of adding a duplicate. "
+    "Choose a short descriptive title about the recording's actual content.\n\n"
     "The existing note shows its paragraphs numbered `[1]`, `[2]`, ... Those "
     "numbers are for the tools only; never write them into the note. You have "
     "these tools, and you should call one when the answer is not already in the "
@@ -179,26 +166,17 @@ GENERAL_NOTE_SYSTEM_PROMPT = (
     "records the thoughts, concepts, topics and ideas spoken out loud -- a "
     "structured map of what was discussed and the ideas derived from it, not a "
     "transcript and not only a task list.\n\n"
-    "Organize the note top-down, general to specific. Use one `## ` section per "
-    "major theme mentioned in the recording; the heading must name the theme "
-    "itself (for example `## Pricing` or `## Launch plan`), never just `Why`, "
-    "`What`, or `How`. Do not merge distinct major themes into one section. "
-    "Inside each theme section, cover the why / what / how explicitly and in "
-    "that order when the transcript provides them, using short labeled "
-    "paragraphs or bullets: **Why:** why the theme matters or came up "
-    "(problem, motivation, context); **What:** what was said or proposed "
-    "(facts, claims, examples, numbers); **How:** how it works or what follows "
-    "(mechanism, implications, next steps; action items may be derived). "
-    "omit an empty level rather than inventing content. Start with the broad "
-    "picture "
-    "before details, and keep each major theme as its own section.\n\n"
+    "Follow the structure given in the `NOTE TEMPLATE` block in the user "
+    "message. The template controls the note's shape (sections, checklists, "
+    "outline, levels); follow it exactly. If no template block is present, "
+    "organize by major themes in clear `## ` sections.\n\n"
     "Write in Markdown with a short descriptive title. Do not repeat the note "
     "title as a heading, never emit the same heading twice, and extend an "
-    "existing section when its topic recurs instead of adding a second heading "
-    "for it. Include concrete names, numbers, examples, claims and conclusions. "
-    "Action items may be derived when the recording actually contains them, but "
-    "do not force the note into an action-item list and do not drop ideas "
-    "merely because they are not decisions.\n\n"
+    "existing section when its topic recurs instead of adding a duplicate. "
+    "Include concrete names, numbers, examples, claims and conclusions when "
+    "present. action items may be derived when the recording actually contains "
+    "them, but do not force the note into an action-item list and do not drop "
+    "ideas merely because they are not decisions.\n\n"
     "Summarise the whole transcript from start to finish; do not stop after the "
     "opening topics. Merge repetition and use one consistent spelling for "
     "recurring names and terms. Respect pause boundaries and distinct thoughts "
@@ -233,11 +211,16 @@ NOTE_TEMPLATE_INSTRUCTION = (
 )
 
 
-def note_system_prompt(client="", context="") -> str:
+def note_system_prompt(client="", context="", template_instructions="") -> str:
     """System prompt for a note call: scoped meeting vs general recording."""
-    if str(client or "").strip() or str(context or "").strip():
-        return LIVE_SYSTEM_PROMPT + NOTE_TEMPLATE_INSTRUCTION
-    return GENERAL_NOTE_SYSTEM_PROMPT + NOTE_TEMPLATE_INSTRUCTION
+    base = (LIVE_SYSTEM_PROMPT
+            if (str(client or "").strip() or str(context or "").strip())
+            else GENERAL_NOTE_SYSTEM_PROMPT)
+    extra = NOTE_TEMPLATE_INSTRUCTION
+    tpl = str(template_instructions or "").strip()
+    if tpl:
+        extra += "\n\nSelected NOTE TEMPLATE (follow this structure):\n" + tpl
+    return base + extra
 
 
 # Headings are constants so a test can assert the block boundary rather than

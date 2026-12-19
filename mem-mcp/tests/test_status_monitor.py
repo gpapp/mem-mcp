@@ -428,11 +428,13 @@ class PublishTests(unittest.TestCase):
     def tearDown(self):
         sm.reset()
 
-    def _snapshot(self, resident=True):
+    def _snapshot(self, resident=True, expires_at="2026-01-01T00:05:00Z"):
+        ps = _ps("nemotron-3-nano:4b", 100, 100)
+        ps["expires_at"] = expires_at
         return sm.build_status(
             roles=sm.model_roles(small="nemotron-3-nano:4b"),
             version={"version": "0.34.4"},
-            ps={"models": [_ps("nemotron-3-nano:4b", 100, 100)]} if resident else {"models": []},
+            ps={"models": [ps]} if resident else {"models": []},
         )
 
     def test_the_first_snapshot_is_published_and_the_same_one_is_not(self):
@@ -440,6 +442,40 @@ class PublishTests(unittest.TestCase):
         self.assertTrue(asyncio.run(sm.publish(self._snapshot())))
         self.assertFalse(asyncio.run(sm.publish(self._snapshot())),
                          msg="an unchanged snapshot must not wake every browser")
+        self.assertEqual(queue.qsize(), 1)
+
+    def test_expiry_change_refreshes_snapshot_and_pushes(self):
+        queue = sm.subscribe()
+        ps1 = _ps("nemotron-3-nano:4b", 100, 100)
+        ps1["expires_at"] = "2026-01-01T00:05:00Z"
+        ps2 = _ps("nemotron-3-nano:4b", 100, 100)
+        ps2["expires_at"] = "2026-01-01T00:10:00Z"
+        first = sm.build_status(
+            roles=sm.model_roles(small="nemotron-3-nano:4b"),
+            version={"version": "0.34.4"},
+            ps={"models": [ps1]},
+        )
+        second = sm.build_status(
+            roles=sm.model_roles(small="nemotron-3-nano:4b"),
+            version={"version": "0.34.4"},
+            ps={"models": [ps2]},
+        )
+        self.assertTrue(asyncio.run(sm.publish(first)))
+        self.assertTrue(asyncio.run(sm.publish(second)),
+                        msg="expiry change should reach open dashboards")
+        self.assertEqual(queue.qsize(), 1)
+        pushed = queue.get_nowait()
+        self.assertEqual(pushed["models"][0]["expiresAt"], "2026-01-01T00:10:00Z")
+        self.assertEqual(sm.last_snapshot()["models"][0]["expiresAt"], "2026-01-01T00:10:00Z")
+
+    def test_checked_only_change_does_not_push(self):
+        queue = sm.subscribe()
+        first = self._snapshot()
+        second = self._snapshot()
+        second["checked"] = "2099-01-01T00:00:00Z"
+        self.assertTrue(asyncio.run(sm.publish(first)))
+        self.assertFalse(asyncio.run(sm.publish(second)),
+                         msg="checked-only change must not spam subscribers")
         self.assertEqual(queue.qsize(), 1)
 
     def test_a_change_reaches_every_subscriber(self):

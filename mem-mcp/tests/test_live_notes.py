@@ -220,15 +220,14 @@ class PromptTests(unittest.TestCase):
         self.assertNotIn("[00:00] Ana:  \n", prompt)
 
     def test_the_prompt_demands_markdown_sections_and_paragraphs(self):
-        # The old sentence said "structure the note into multiple paragraphs",
-        # and production returned a 1023-character text with no newline in it:
-        # an adjective the model could satisfy in its own way. The contract is
-        # now a format -- a heading per topic, one paragraph per thought.
+        # The structure is template-driven, but the base prompt must still
+        # require structured Markdown (not a wall of text) and defer to the
+        # template for the shape.
         prompt = ln.LIVE_SYSTEM_PROMPT
         self.assertIn("Write the note as Markdown", prompt)
-        self.assertIn("`## ` heading", prompt)
-        self.assertIn("one paragraph per thought", prompt)
-        self.assertIn("single paragraph is not a note", prompt)
+        self.assertIn("NOTE TEMPLATE", prompt)
+        self.assertIn("one thought per paragraph", prompt)
+        self.assertIn("wall of text", prompt.lower())
         self.assertIn("distinct thoughts", prompt)
 
     def test_the_answer_shape_is_two_strings_and_a_list(self):
@@ -317,10 +316,7 @@ class PromptTests(unittest.TestCase):
         prompt = ln.GENERAL_NOTE_SYSTEM_PROMPT
         self.assertIn("thoughts, concepts, topics and ideas spoken out loud",
                       prompt)
-        self.assertIn("top-down, general to specific", prompt)
-        self.assertIn("one `## ` section per major theme", prompt)
-        self.assertIn("why / what / how", prompt)
-        self.assertIn("omit an empty level", prompt)
+        self.assertIn("NOTE TEMPLATE", prompt)
         self.assertIn("Do not repeat the note title as a heading", prompt)
         self.assertIn("never emit the same heading twice", prompt)
         self.assertIn("not only a task list", prompt)
@@ -344,24 +340,25 @@ class PromptTests(unittest.TestCase):
             ln.LIVE_SYSTEM_PROMPT + ln.NOTE_TEMPLATE_INSTRUCTION)
 
     def test_general_note_prompt_headings_are_themes_not_why_what_how(self):
-        prompt = ln.GENERAL_NOTE_SYSTEM_PROMPT
-        self.assertIn("heading must name the theme itself", prompt)
-        self.assertIn("never just `Why`, `What`, or `How`", prompt)
-        self.assertIn("**Why:**", prompt)
-        self.assertIn("**What:**", prompt)
-        self.assertIn("**How:**", prompt)
-        self.assertIn("Do not merge distinct major themes into one section",
-                      prompt)
+        prompt = ln.NOTE_TEMPLATES["general"]["instructions"]
+        self.assertIn("major theme", prompt.lower())
+        self.assertIn("why / what / how", prompt.lower())
+        self.assertIn("why", prompt.lower())
+        self.assertIn("what", prompt.lower())
+        self.assertIn("how", prompt.lower())
+        self.assertIn("do not invent", prompt.lower())
 
     def test_note_prompt_structures_each_major_theme_why_what_how(self):
-        prompt = ln.LIVE_SYSTEM_PROMPT
-        self.assertIn("top-down, general to specific", prompt)
+        # Structure now lives in the selected template; base prompt defers to it.
+        prompt = ln.NOTE_TEMPLATES["general"]["instructions"]
+        base = ln.LIVE_SYSTEM_PROMPT
         self.assertIn("one `## ` section per major theme", prompt)
         self.assertIn("why / what / how", prompt)
         self.assertIn("why the theme matters", prompt)
         self.assertIn("what was said or proposed", prompt)
         self.assertIn("how it works or what follows", prompt)
         self.assertIn("omit an empty level", prompt)
+        self.assertIn("NOTE TEMPLATE", base)
 
     def test_note_prompt_records_thoughts_topics_ideas_and_optional_actions(self):
         prompt = ln.LIVE_SYSTEM_PROMPT

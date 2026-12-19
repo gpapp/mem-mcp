@@ -322,15 +322,32 @@ def last_snapshot() -> Optional[Dict[str, Any]]:
     return _snapshot
 
 
-def _store(snapshot: Dict[str, Any]) -> bool:
-    """Remember a snapshot. True if it differs from the one already held."""
+def _expires_map(snapshot: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    if not snapshot:
+        return {}
+    return {
+        m.get("name"): m.get("expiresAt")
+        for m in (snapshot.get("models") or [])
+        if m.get("name")
+    }
+
+
+def _store(snapshot: Dict[str, Any]) -> tuple[bool, bool]:
+    """Remember a snapshot. Returns (fingerprint_changed, expires_changed).
+
+    Always store the latest snapshot so volatile fields (``expiresAt``,
+    ``checked``) stay fresh for /api/status and new SSE subscribers, but
+    report changes separately: fingerprint changes mean real state changed;
+    expiry changes mean a model call extended/changed keep-alive and open
+    dashboards need the new countdown.
+    """
     global _snapshot, _snapshot_signature
     fingerprint = signature(snapshot)
-    if _snapshot is not None and fingerprint == _snapshot_signature:
-        return False
+    fingerprint_changed = _snapshot is None or fingerprint != _snapshot_signature
+    expires_changed = _expires_map(_snapshot) != _expires_map(snapshot)
     _snapshot = snapshot
     _snapshot_signature = fingerprint
-    return True
+    return fingerprint_changed, expires_changed
 
 
 async def publish(snapshot: Dict[str, Any]) -> bool:
@@ -342,7 +359,8 @@ async def publish(snapshot: Dict[str, Any]) -> bool:
     wedged on a browser that stopped reading.
     """
     async with _publish_lock:
-        if not _store(snapshot):
+        fingerprint_changed, expires_changed = _store(snapshot)
+        if not fingerprint_changed and not expires_changed:
             return False
         for queue in list(_subscribers):
             try:

@@ -3920,12 +3920,12 @@ async def _refresh_note(job: dict) -> None:
     client_name = transcription.get("clientName") or ""
     context_name = transcription.get("contextName") or ""
     general_note = not (str(client_name).strip() or str(context_name).strip())
-    system_prompt = note_system_prompt(client_name, context_name)
     template_id = str(transcription.get("noteTemplate") or "").strip() or None
     template_text = note_template_instructions(template_id) if template_id else ""
     if template_id and not template_text:
         template_id = None  # unknown stored value -> fall back to model selection
     template_state = {"id": template_id, "text": template_text}
+    system_prompt = note_system_prompt(client_name, context_name, template_state["text"])
     existing = db_get_note_for_transcription(transcription_id, user_id)
     rebuilding = job["mode"] == "all"
     note_id = existing["id"] if existing else None
@@ -4024,6 +4024,7 @@ async def _refresh_note(job: dict) -> None:
             except Exception:
                 pass
             logger.warning("live notes: model did not select a template for %s; defaulted to %s", transcription_id, DEFAULT_NOTE_TEMPLATE)
+        system_prompt = note_system_prompt(client_name, context_name, template_state["text"])
 
     window_index = 0
     for window in windows:
