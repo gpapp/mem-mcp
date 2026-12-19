@@ -394,7 +394,8 @@ still calls the recording clear. Measured on a real USB-mic sample: 93.5% of the
 energy under 200 Hz scored Silero 0.18 (the gate needs 0.30), while the same
 audio high-passed at 200 Hz scored 0.46. Values of 150-200 Hz are the useful
 range; Whisper loses nothing from the removed band because telephone speech is
-300-3400 Hz. `HighPassFilter` keeps its biquad state across blocks, so a stream
+300-3400 Hz - checked on that same sample, whose Whisper transcript stays
+correct after the 200 Hz filter. `HighPassFilter` keeps its biquad state across blocks, so a stream
 is filtered exactly as if it were one array, and the saved WAV above holds the
 conditioned audio the recogniser actually heard.
 
