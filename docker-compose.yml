@@ -69,8 +69,8 @@ services:
       - MEM_SMALL_LLM_URL=${MEM_SMALL_LLM_URL:-}
       - MEM_LARGE_LLM_URL=${MEM_LARGE_LLM_URL:-}
       - MEM_TINY_MODEL=${MEM_TINY_MODEL:-granite3.3:2b}
-      - MEM_SMALL_MODEL=${MEM_SMALL_MODEL:-granite3.3:2b}
-      - MEM_LARGE_MODEL=${MEM_LARGE_MODEL:-hf.co/google/gemma-4-E2B-it-qat-q4_0-gguf:latest}
+      - MEM_SMALL_MODEL=${MEM_SMALL_MODEL:-hf.co/google/gemma-4-E2B-it-qat-q4_0-gguf:latest}
+      - MEM_LARGE_MODEL=${MEM_LARGE_MODEL:-gemma4:26b-a4b-it-q4_K_M}
       - MEM_BRIEF_TIMEOUT=${MEM_BRIEF_TIMEOUT:-120}
       - MEM_BRIEF_MEETINGS=${MEM_BRIEF_MEETINGS:-8}
       - MEM_ROSTER_STALE_DAYS=${MEM_ROSTER_STALE_DAYS:-60}
