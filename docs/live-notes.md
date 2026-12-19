@@ -74,7 +74,7 @@ while recording — never continuous note updates.
   transcription write. The shielded note write is the one place where
   processing briefly outlives the arrival of audio, and it is bounded by the
   commit rather than the model call.
-- `MEM_LIVE_UNLOAD_ON_RECORD=1` evicts `MEM_LIVE_MODEL` when recording starts.
+- `MEM_LIVE_UNLOAD_ON_RECORD=1` evicts `MEM_LARGE_MODEL` when recording starts.
   asr-mcp and Ollama share a 4 GB card; the task is never awaited, so the
   microphone never waits on an HTTP round trip to Ollama.
 - Segment storage never starts LLM work while recording:
@@ -682,11 +682,11 @@ Three parts, and none of them replaces the others:
   the reason the merge-draft `MergeDraftTooLarge` order is.
   That word-salad answer is also the evidence that `granite3.3:2b` is the wrong
   model for this one call: it is excellent at extraction from short prompts and
-  loses the thread on a 2.4k-token Markdown rewrite, so `MEM_LIVE_MODEL` (which
-  defaults to `MEM_EXTRACT_MODEL`) is the knob to move — `nemotron-3-nano:4b` is
+  loses the thread on a 2.4k-token Markdown rewrite, so `MEM_LARGE_MODEL` (which
+  defaults to `MEM_TINY_MODEL`) is the knob to move — `nemotron-3-nano:4b` is
   already the judgement model here and is a drop-in.
 
-After the second failure the job raises `LiveNoteError` naming `MEM_LIVE_MODEL`
+After the second failure the job raises `LiveNoteError` naming `MEM_LARGE_MODEL`
 and telling the operator to look at the timing lines above: a prompt rate in the
 tens of tok/s is CPU inference (`docker exec ollama ollama ps` must say
 `100% GPU`), and "Ollama returned HTTP 500" tells the reader none of that.

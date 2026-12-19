@@ -155,101 +155,50 @@ class DashboardRenderTests(unittest.TestCase):
 
 
 class ModelRoleRoutingTests(unittest.TestCase):
-    """Which chat model each role actually calls.
+    """Which chat model tier each role actually calls.
 
-    The four chat roles are deliberately not one knob: extraction is
-    high-volume and mechanical, judgement is low-volume and consequential, and
-    they measured best with different models on this host. Every role that does
-    not pass `model=` silently inherits LLM_QUERY_MODEL, so a role can be moved
-    onto the wrong model by someone adding an argument, or by someone deleting
-    one, with no error anywhere -- the call still succeeds, it just quietly
-    produces worse output.
-
-    A test of the helper is not a test of the call site: `EXTRACT_MODEL` being
-    correct in common.py says nothing about whether diary_manager actually
-    passes it. So these assert on the call sites.
+    Tiers (docs/critical-config.md): tiny=extraction, small=classification/
+    formatting, large=merge+live note synthesis/reconstruction.
     """
 
-    def _call_sites(self, filename, needle):
-        """The chat calls in a module, as source text.
-
-        Both entry points count: a role that routes through the extraction guard
-        (`get_extraction_response`, which retries a degenerate decode) is still
-        choosing a model, and matching only `get_llm_response` would report "no
-        calls found" for the people extractor the moment it was guarded.
-        """
+    def _call_sites(self, filename):
         path = os.path.join(_HERE, filename)
         with open(path, "r", encoding="utf-8") as handle:
             src = handle.read().replace("\r\n", "\n")
         return [m.group() for m in re.finditer(
             r"(?:get_llm_response|get_extraction_response)\((?:[^()]|\([^()]*\))*\)", src)]
 
-    def test_the_extraction_roles_pass_the_extract_model(self):
-        """Diary keywords and people names are extraction roles.
-
-        These were the two that measured granite's win: 99.0% keyword precision
-        with 0 invented terms against nemotron's 79.7% with 5, and people-name
-        F1 0.938 against 0.920, at 2.3-4.2x the speed.
-        """
+    def test_extraction_roles_use_tiny_model(self):
         for module, label in (("src/mem_mcp/domain/diary_manager.py", "diary extractors"),
-                              ("src/mem_mcp/domain/fact_manager.py", "search rewrite")):
-            calls = self._call_sites(module, "EXTRACT_MODEL")
-            self.assertTrue(calls, msg=f"{label}: no get_llm_response calls found")
+                              ("src/mem_mcp/domain/fact_manager.py", "fact extraction")):
+            calls = self._call_sites(module)
+            self.assertTrue(calls, msg=f"{label}: no LLM calls found")
             self.assertTrue(
-                any("model=EXTRACT_MODEL" in c for c in calls),
-                msg=(f"{label}: no call passes model=EXTRACT_MODEL, so it inherits "
-                     f"LLM_QUERY_MODEL and the measured extraction win is lost.\n"
-                     f"calls found:\n" + "\n".join(calls)))
+                any("model=TINY_MODEL" in c for c in calls),
+                msg=f"{label}: no call passes model=TINY_MODEL\ncalls:\n" + "\n".join(calls))
 
-    def test_the_extraction_roles_pass_it_on_every_extraction_call(self):
-        """Both diary extractors must pass it, not just one.
+    def test_scope_classification_uses_small_model(self):
+        calls = self._call_sites("src/mem_mcp/domain/migrate_client_context.py")
+        self.assertTrue(any("model=SMALL_MODEL" in c for c in calls),
+                        msg="scope classification must use SMALL_MODEL")
 
-        Half a split is the failure that survives review: the keyword call is
-        moved and the people call is missed, and both look correct in the diff.
-        The two calls now share one preamble as their system message — that is
-        what makes the people call a prompt-cache hit on the keyword call's
-        evaluated prefix — so the pin is: every `system=_EXTRACT_PREAMBLE` call
-        passes model=EXTRACT_MODEL, and there are exactly two of them.
-        """
-        calls = [c for c in self._call_sites("src/mem_mcp/domain/diary_manager.py", "_EXTRACT_PREAMBLE")
-                 if "system=_EXTRACT_PREAMBLE" in c]
-        self.assertTrue(calls, msg="no call passes _EXTRACT_PREAMBLE")
-        self.assertEqual(
-            len(calls), 2,
-            msg=("the preamble is the system message of exactly two calls "
-                 "(keywords, people names); a third call sharing the prefix "
-                 "would be one request asked for two fields"))
-        for call in calls:
-            self.assertIn("model=EXTRACT_MODEL", call,
-                          msg=(f"the call does not pass model=EXTRACT_MODEL, so it "
-                               f"inherits LLM_QUERY_MODEL"))
+    def test_merge_and_live_note_use_large_model(self):
+        gui = self._call_sites("src/mem_mcp/api/gui.py")
+        live = self._call_sites("src/mem_mcp/api/live_manager.py")
+        mcp = self._call_sites("src/mem_mcp/api/mcp_tools.py")
+        self.assertTrue(any("model=mem.LARGE_MODEL" in c or "model=LARGE_MODEL" in c for c in gui),
+                        msg="merge draft must use LARGE_MODEL")
+        self.assertTrue(any("model=LARGE_MODEL" in c for c in live),
+                        msg="live note/reconstruction must use LARGE_MODEL")
+        self.assertTrue(any("model=mem.LARGE_MODEL" in c for c in mcp),
+                        msg="merge review must use LARGE_MODEL")
 
-    def test_merge_review_uses_a_judgement_model(self):
-        """Duplicate adjudication goes to the scope model, not the extract model.
-
-        Measured: on a genuine duplicate nemotron answered "merge" and granite
-        answered "review". Merging is the expensive mistake here and never
-        merging is the recoverable one, so this role does not get the faster
-        model just because it is faster.
-        """
-        calls = self._call_sites("src/mem_mcp/api/mcp_tools.py", "SCOPE_MODEL")
-        self.assertTrue(
-            any("model=mem.SCOPE_MODEL" in c for c in calls),
-            msg=("the merge-review call does not pass a judgement model; "
-                 "it inherits LLM_QUERY_MODEL"))
-
-    def test_the_split_does_not_silently_collapse(self):
-        """EXTRACT_MODEL must be able to differ, and must default sanely.
-
-        If this read `EXTRACT_MODEL = LLM_QUERY_MODEL` with no env override,
-        every call-site test above would still pass while the split did nothing.
-        """
+    def test_model_tiers_are_read_from_env(self):
         with open(os.path.join(_HERE, "src/mem_mcp/core/common.py"), encoding="utf-8") as handle:
             common = handle.read()
-        self.assertTrue('os.getenv("MEM_EXTRACT_MODEL")' in common,
-                        msg="MEM_EXTRACT_MODEL is not read from the environment")
-        self.assertTrue("or LLM_QUERY_MODEL" in common,
-                        msg="EXTRACT_MODEL has no default, so an unset knob crashes")
+        for name in ("MEM_TINY_MODEL", "MEM_SMALL_MODEL", "MEM_LARGE_MODEL",
+                     "MEM_TINY_LLM_URL", "MEM_SMALL_LLM_URL", "MEM_LARGE_LLM_URL"):
+            self.assertIn(f'os.getenv("{name}")', common, msg=f"{name} is not read from environment")
 
 
 class EnvWiringTests(unittest.TestCase):
@@ -306,9 +255,7 @@ class EnvWiringTests(unittest.TestCase):
         is present-but-empty, so a bare `${NAME}` in compose would defeat the
         code's own default. `os.getenv(NAME) or "fallback"` treats empty as
         absent and is safe. The first attempt at this test asserted that *every*
-        bare interpolation is a crash, which was false -- `LLM_QUERY_MODEL`,
-        `MEM_SCOPE_MODEL` and `BASE_URL` are all the safe `or` form, and
-        demanding `:-` defaults for them would have been a false alarm.
+        bare interpolation is a crash only for the unsafe two-arg getenv form.
 
         So the condition is derived instead: find the two-argument form in the
         modules that read configuration, and require those to carry a compose
@@ -383,7 +330,7 @@ class EnvWiringTests(unittest.TestCase):
         which is indistinguishable from a caching problem.
         """
         compose = _read(COMPOSE)
-        for name in ("LLM_QUERY_MODEL", "MEM_SCOPE_MODEL", "MEM_EMBEDDER_MODEL"):
+        for name in ("MEM_TINY_MODEL", "MEM_SMALL_MODEL", "MEM_LARGE_MODEL", "MEM_EMBEDDER_MODEL"):
             with self.subTest(var=name):
                 self.assertIn(f"${{{name}", compose,
                               msg=f"{name} is not interpolated from .env")

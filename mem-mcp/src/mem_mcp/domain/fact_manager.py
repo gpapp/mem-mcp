@@ -17,7 +17,7 @@ from asr_corrections import apply_corrections
 from common import (
     get_qdrant, get_neo4j, logger, get_embedding, get_llm_response, publish_db_event,
     log_search_stats, COLLECTION_NAME, DIARY_COLLECTION, SEARCH_LLM_TIMEOUT,
-    EXTRACT_MODEL,
+    TINY_MODEL, TINY_LLM_URL,
 )
 from client_manager import (
     db_create_client, db_create_context, db_list_clients,
@@ -1266,7 +1266,8 @@ async def rewrite_search_query(query: str, category: Optional[str] = None,
     prompt = f"QUERY: {q}\nFILTERS: {filters}"
     try:
         import json as _json
-        raw = await get_llm_response(prompt, system=system, model=EXTRACT_MODEL,
+        raw = await get_llm_response(prompt, system=system, model=TINY_MODEL,
+                                   base_url=TINY_LLM_URL,
                                    timeout=min(SEARCH_LLM_TIMEOUT,
                                                REWRITE_LLM_TIMEOUT_CAP_S))
         # Strip optional markdown code fences

@@ -2064,7 +2064,7 @@ def _history_messages_for_job(transcription_id: str, user_id: str,
         valid = (
             not rebuilding
             and entry.get("userId") == user_id
-            and entry.get("model") == LIVE_MODEL
+            and entry.get("model") == LARGE_MODEL
             and entry.get("noteId") == (note or {}).get("id")
             and entry.get("scope") == scope
             and entry.get("fingerprint")
@@ -2083,7 +2083,7 @@ def _remember_note_history(transcription_id: str, user_id: str,
     data = transcription if isinstance(transcription, dict) else {}
     entry = {
         "userId": user_id,
-        "model": LIVE_MODEL,
+        "model": LARGE_MODEL,
         "noteId": (note or {}).get("id"),
         "scope": [
             data.get("clientId"), data.get("contextId"),
@@ -3566,7 +3566,8 @@ async def _call_live_llm(job: dict, prompt: str, system: str,
         for round_index in range(rounds + 1):
             message = await get_llm_response(
                 prompt,
-                model=LIVE_MODEL,
+                model=LARGE_MODEL,
+                base_url=LARGE_LLM_URL,
                 num_predict=budget_tokens,
                 options=sampling,
                 tools=tools or None,
@@ -3630,7 +3631,7 @@ async def _call_live_llm(job: dict, prompt: str, system: str,
                 if attempt or not is_repeat_abort(exc):
                     raise
                 logger.warning(
-                    f"live notes: {LIVE_MODEL} repeated itself and Ollama "
+                    f"live notes: {LARGE_MODEL} repeated itself and Ollama "
                     f"aborted the {subject} answer (attempt 1); retrying with a "
                     f"stronger repeat penalty -- {exc}"
                 )
@@ -3638,7 +3639,7 @@ async def _call_live_llm(job: dict, prompt: str, system: str,
             if not answer or not answer.strip():
                 last_error = LiveNoteError("the model returned an empty answer")
                 logger.warning(
-                    f"live notes: {LIVE_MODEL} answered with nothing (attempt "
+                    f"live notes: {LARGE_MODEL} answered with nothing (attempt "
                     f"{attempt + 1}, prompt_chars={len(prompt)})"
                 )
                 if attempt:
@@ -3655,18 +3656,18 @@ async def _call_live_llm(job: dict, prompt: str, system: str,
                 if attempt:
                     break
                 logger.warning(
-                    f"live notes: {LIVE_MODEL} answered but the answer was not "
+                    f"live notes: {LARGE_MODEL} answered but the answer was not "
                     f"usable ({exc}) on attempt 1; retrying with temperature "
                     f"{LIVE_SAMPLING_RETRY['temperature']}"
                 )
         raise LiveNoteError(
-            f"{LIVE_MODEL} did not produce a usable answer twice. The last "
+            f"{LARGE_MODEL} did not produce a usable answer twice. The last "
             f"reason: {last_error or 'no answer'}. The {subject} was not changed. "
             "Retry the update; the timing lines above say whether the model was "
             "slow (a prompt rate in the tens of tok/s is CPU inference: "
             "`docker exec ollama ollama ps` must say 100% GPU) or answering "
             "rubbish, which is what a model too small for this prompt looks "
-            "like -- MEM_LIVE_MODEL selects a different one."
+            "like -- MEM_LARGE_MODEL selects a different one."
         )
     finally:
         LIVE_GATE.clear_llm_cancel(job["userId"], _cancel)

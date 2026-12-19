@@ -185,7 +185,7 @@ class CpuFallbackWarningTests(unittest.TestCase):
 
     def test_the_warning_reaches_the_snapshot_alongside_the_callers_own(self):
         snap = sm.build_status(
-            roles=sm.model_roles(query="nemotron-3-nano:4b"),
+            roles=sm.model_roles(small="nemotron-3-nano:4b"),
             version={"version": "0.34.4"},
             ps={"models": [_ps("nemotron-3-nano:4b", 100, 0)]},
             warnings=["/api/tags returned HTTP 500: boom"],
@@ -209,9 +209,8 @@ class SnapshotTests(unittest.TestCase):
 
     def _snapshot(self, **kwargs):
         base = dict(
-            roles=sm.model_roles(embedder="nomic-embed-text", query="nemotron-3-nano:4b",
-                                 scope="nemotron-3-nano:4b", merge="gemma4:e2b",
-                                 extract="granite3.3:2b"),
+            roles=sm.model_roles(embedder="nomic-embed-text", small="nemotron-3-nano:4b", large="gemma4:e2b",
+                                 tiny="granite3.3:2b"),
             url="http://ollama:11434",
             version={"version": "0.34.4"},
             tags={"models": [
@@ -256,15 +255,11 @@ class SnapshotTests(unittest.TestCase):
         self.assertTrue(resident["family"] and resident["quantization"])
 
     def test_shared_models_keep_every_role(self):
-        """Two roles on one model is the documented default, not a duplicate.
-
-        Collapsing them per model would drop `scope` from the row an operator
-        is reading when deciding what to evict.
-        """
+        """Two tiers on one model keep both roles."""
         snap = self._snapshot()
         nemotron = next(m for m in snap["models"] if m["name"] == "nemotron-3-nano:4b")
-        self.assertEqual(sorted(nemotron["roles"]), ["query", "scope"])
-        self.assertEqual(len(sm.model_roles("e", "q", "x", "q2", "m")), 5)
+        self.assertIn("small", nemotron["roles"])
+        self.assertEqual(len(sm.model_roles(embedder="e", tiny="q", small="q", large="m")), 4)
 
     def test_resident_models_sort_first(self):
         """A widget listing a cold model above a resident one reads as broken."""
@@ -276,7 +271,7 @@ class SnapshotTests(unittest.TestCase):
         """A missing model is the state an operator most needs to see."""
         snap = self._snapshot(
             tags={"models": []}, ps={"models": []},
-            roles=sm.model_roles(embedder="nomic-embed-text", merge="gemma4:e2b"),
+            roles=sm.model_roles(embedder="nomic-embed-text", large="gemma4:e2b"),
         )
         by_name = {m["name"]: m for m in snap["models"]}
         self.assertFalse(by_name["gemma4:e2b"]["installed"])
@@ -329,7 +324,7 @@ class SignatureTests(unittest.TestCase):
 
     def _snapshot(self, **kwargs):
         base = dict(
-            roles=sm.model_roles(query="nemotron-3-nano:4b"),
+            roles=sm.model_roles(small="nemotron-3-nano:4b"),
             url="http://ollama:11434",
             version={"version": "0.34.4"},
             ps={"models": [_ps("nemotron-3-nano:4b", 2_630_000_000, 2_630_000_000)]},
@@ -412,7 +407,7 @@ class SignatureTests(unittest.TestCase):
 
     def test_the_key_order_of_the_payload_does_not_matter(self):
         """Two observations of the same state fingerprint the same, however built."""
-        roles = sm.model_roles(query="nemotron-3-nano:4b")
+        roles = sm.model_roles(small="nemotron-3-nano:4b")
         forward = sm.build_status(
             roles=roles, url="u", version={"version": "0.34.4"},
             ps={"models": [_ps("nemotron-3-nano:4b", 100, 100)]},
@@ -435,7 +430,7 @@ class PublishTests(unittest.TestCase):
 
     def _snapshot(self, resident=True):
         return sm.build_status(
-            roles=sm.model_roles(query="nemotron-3-nano:4b"),
+            roles=sm.model_roles(small="nemotron-3-nano:4b"),
             version={"version": "0.34.4"},
             ps={"models": [_ps("nemotron-3-nano:4b", 100, 100)]} if resident else {"models": []},
         )
@@ -641,7 +636,7 @@ class UnloadEndpointTests(unittest.TestCase):
     @staticmethod
     def _warm(**kwargs):
         base = dict(
-            roles=sm.model_roles(query="nemotron-3-nano:4b"),
+            roles=sm.model_roles(small="nemotron-3-nano:4b"),
             version={"version": "0.34.4"},
             ps={"models": [_ps("nemotron-3-nano:4b", 100, 100)]},
         )
@@ -802,7 +797,7 @@ class StatusProbeTests(unittest.TestCase):
         with open(os.path.join(HERE, "src/mem_mcp/core/common.py"), encoding="utf-8") as handle:
             source = handle.read()
         tree = ast.parse(source)
-        wanted = {"fetch_ollama_status", "unload_ollama_model"}
+        wanted = {"fetch_ollama_status", "unload_ollama_model", "_fetch_ollama_status_one"}
         funcs = [n for n in ast.walk(tree)
                  if isinstance(n, ast.AsyncFunctionDef) and n.name in wanted]
         self.assertEqual({f.name for f in funcs}, wanted, msg="a helper moved or was renamed")
@@ -840,10 +835,11 @@ class StatusProbeTests(unittest.TestCase):
             "httpx": type("H", (), {"AsyncClient": _Client}),
             "status_monitor": sm,
             "OLLAMA_URL": "http://ollama:11434",
+            "LARGE_LLM_URL": "http://ollama:11434",
             "STATUS_HTTP_TIMEOUT": 8.0,
             "logger": type("L", (), {"warning": staticmethod(lambda *a: logs.append(a))})(),
             "active_maintenance": lambda: {"test-user": "reclassify"},
-            "configured_model_roles": lambda: sm.model_roles(query="nemotron-3-nano:4b"),
+            "configured_model_roles": lambda: sm.model_roles(small="nemotron-3-nano:4b"),
             # The lifted function reads this at module level. A missing name
             # here is a NameError on every call, which is the "unbound global"
             # class this suite exists to catch one layer up.

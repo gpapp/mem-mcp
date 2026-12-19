@@ -216,9 +216,9 @@ worst-case 0.70 — but the post-guard context gap over nemotron is 1 case
 in 16, which does not justify a swap on bench evidence alone. A
 challenger therefore needs real-traffic evidence (the offline replay
 below); the 50+-case scope expansion considered instead was dropped.
-An in-prod log-only shadow (`MEM_SHADOW_SCOPE_MODEL`, wired in 46ca497)
+An in-prod log-only shadow (`MEM_SHADOW_SMALL_MODEL`, wired in 46ca497)
 was removed the same day at the operator's choice: production scope
-classification must not load a second model. `MEM_SHADOW_SCOPE_MODEL`
+classification must not load a second model. `MEM_SHADOW_SMALL_MODEL`
 no longer exists in code, `.env.example` or compose, and
 `test_matching_regressions.ScopeFormatWiringTests` pins its absence.
 

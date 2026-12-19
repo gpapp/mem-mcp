@@ -469,7 +469,7 @@ class ThinkBudgetTests(unittest.TestCase):
 
 
 class PeopleBindScoringTests(unittest.TestCase):
-    """The binding hop is the only role that runs on LLM_QUERY_MODEL."""
+    """The binding hop is the only role that runs on MEM_SMALL_MODEL."""
 
     def _case(self):
         prompts = mb.shipping_prompts()

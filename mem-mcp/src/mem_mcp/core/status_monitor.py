@@ -35,11 +35,8 @@ from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger("memory-vault.status")
 
-# Display and sort order for the configured roles. It is deliberately *not*
-# alphabetical: the embedder is first because it is resident on nearly every
-# write, and the merge model is last because it is the one an operator is most
-# likely to want to evict.
-ROLE_ORDER = ("embedder", "extract", "query", "scope", "merge")
+# Display and sort order for the configured roles.
+ROLE_ORDER = ("embedder", "tiny", "small", "large")
 
 # Snapshot keys deliberately left out of the fingerprint. Both move on their
 # own between two identical observations, so including either would make every
@@ -88,25 +85,20 @@ def _as_int(value: Any) -> int:
 
 def model_roles(
     embedder: str = "",
-    query: str = "",
-    extract: str = "",
-    scope: str = "",
-    merge: str = "",
+    tiny: str = "",
+    small: str = "",
+    large: str = "",
 ) -> List[Dict[str, str]]:
     """Pair each configured role with the model it resolves to, in ROLE_ORDER.
 
-    One entry per *role*, not per model: two roles sharing a model is the
-    documented default (``MEM_EXTRACT_MODEL`` falls back to
-    ``LLM_QUERY_MODEL``), and collapsing them here would drop the second role
-    from the UI — the very thing the operator is looking at when deciding
-    whether to evict a model.
+    One entry per *role*, not per model: roles may share a model, and
+    collapsing them would hide which role is using it.
     """
     wanted = {
         "embedder": embedder,
-        "extract": extract,
-        "query": query,
-        "scope": scope,
-        "merge": merge,
+        "tiny": tiny,
+        "small": small,
+        "large": large,
     }
     roles: List[Dict[str, str]] = []
     for role in ROLE_ORDER:

@@ -774,7 +774,7 @@ imports and *calls* `group_facts_by_category`, `summarise`, `gaps`, `render`,
   nothing recorded is exactly when the gap list is worth reading, so the `📋 Brief`
   button is rendered before the "Open items" block rather than inside it.
 
-`MEM_BRIEF_MODEL` (empty = `LLM_QUERY_MODEL`), `MEM_BRIEF_TIMEOUT` (120 s — the
+`MEM_SMALL_MODEL` (empty = `MEM_SMALL_MODEL`), `MEM_BRIEF_TIMEOUT` (120 s — the
 first LLM surface in this app sized for someone standing in a corridor rather
 than for a background pass) and `MEM_BRIEF_MEETINGS` (8) tune it. All three are
 in `.env.example` *and* the compose `environment:` block, because a documented

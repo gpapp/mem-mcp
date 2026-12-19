@@ -3,6 +3,7 @@
 ## Workflow
 
 - **Delegate to agents when possible.** Use subagents for independent, parallelizable, or well-scoped exploration/implementation tasks to keep the main context focused.
+- **Prefer built-in tools over shell scripts.** Use `read`/`edit`/`write`/`glob`/`grep` for file inspection and changes; reserve `shell` for commands that actually require execution (tests, git, build, docker, runtime checks). Avoid ad-hoc Python/sed scripts when a built-in tool can do the job.
 
 ## Dev Commands
 

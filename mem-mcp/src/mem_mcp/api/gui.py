@@ -1115,7 +1115,7 @@ async def api_generate_duplicate_draft(request: Request, body: MemoryMergeDraft)
             chars_per_token=MERGE_PROMPT_CHARS_PER_TOKEN,
         )
         raw = await mem.get_llm_response(
-            prompt, system=system, model=mem.MERGE_MODEL,
+            prompt, system=system, model=mem.LARGE_MODEL, base_url=mem.LARGE_LLM_URL,
             num_predict=num_predict,
         )
         match = re.search(r"\{.*\}", raw or "", re.DOTALL)
@@ -4169,7 +4169,7 @@ async def _unload_live_model() -> None:
         snapshot = await mem.fetch_ollama_status()
         names = [m.get("name") for m in (snapshot.get("models") or [])
                  if m.get("resident") and m.get("name")]
-        wanted = mem.LIVE_MODEL
+        wanted = mem.LARGE_MODEL
         base = wanted.split(":", 1)[0]
         matches = [name for name in names
                    if name == wanted or name == f"{wanted}:latest"
@@ -4179,10 +4179,10 @@ async def _unload_live_model() -> None:
                 f"live notes: {wanted} is not resident; nothing to unload"
             )
             return
-        await mem.unload_ollama_model(wanted)
+        await mem.unload_ollama_model(wanted, base_url=mem.LARGE_LLM_URL)
         mem.logger.info(f"live notes: unloaded {wanted} for recording")
     except Exception as exc:  # noqa: BLE001 - never delay the microphone
-        mem.logger.warning(f"live notes: could not unload {mem.LIVE_MODEL}: {exc}")
+        mem.logger.warning(f"live notes: could not unload {mem.LARGE_MODEL}: {exc}")
 
 
 @web_app.get("/api/live/stream/{transcription_id}", response_class=JSONResponse)

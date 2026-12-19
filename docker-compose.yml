@@ -65,11 +65,12 @@ services:
     environment:
       - MEM_PROVIDER=ollama
       - MEM_LLM_URL=${MEM_LLM_URL:-http://ollama:11434}
-      - LLM_QUERY_MODEL=${LLM_QUERY_MODEL}
-      - MEM_SCOPE_MODEL=${MEM_SCOPE_MODEL}
-      - MEM_EXTRACT_MODEL=${MEM_EXTRACT_MODEL:-${LLM_QUERY_MODEL}}
-      - MEM_MERGE_MODEL=${MEM_MERGE_MODEL:-gemma4:e2b}
-      - MEM_BRIEF_MODEL=${MEM_BRIEF_MODEL:-}
+      - MEM_TINY_LLM_URL=${MEM_TINY_LLM_URL:-}
+      - MEM_SMALL_LLM_URL=${MEM_SMALL_LLM_URL:-}
+      - MEM_LARGE_LLM_URL=${MEM_LARGE_LLM_URL:-}
+      - MEM_TINY_MODEL=${MEM_TINY_MODEL:-granite3.3:2b}
+      - MEM_SMALL_MODEL=${MEM_SMALL_MODEL:-granite3.3:2b}
+      - MEM_LARGE_MODEL=${MEM_LARGE_MODEL:-hf.co/google/gemma-4-E2B-it-qat-q4_0-gguf:latest}
       - MEM_BRIEF_TIMEOUT=${MEM_BRIEF_TIMEOUT:-120}
       - MEM_BRIEF_MEETINGS=${MEM_BRIEF_MEETINGS:-8}
       - MEM_ROSTER_STALE_DAYS=${MEM_ROSTER_STALE_DAYS:-60}
@@ -156,7 +157,6 @@ services:
       # recording (no live/ASR unload, no note updates until pause);
       # CONTINUOUS_DEBOUNCE_MS coalesces those background reconstruction jobs.
       - MEM_ASR_WS_URL=${MEM_ASR_WS_URL:-ws://host.docker.internal:8087/api/asr/ws/stream}
-      - MEM_LIVE_MODEL=${MEM_LIVE_MODEL:-${MEM_EXTRACT_MODEL:-${LLM_QUERY_MODEL}}}
       - MEM_LIVE_FACT_LIMIT=${MEM_LIVE_FACT_LIMIT:-100}
       - MEM_LIVE_REFERENCE_LIMIT=${MEM_LIVE_REFERENCE_LIMIT:-12}
       - MEM_LIVE_CONTEXT_TOKENS=${MEM_LIVE_CONTEXT_TOKENS:-16332}

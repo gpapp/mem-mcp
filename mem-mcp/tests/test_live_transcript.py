@@ -1769,7 +1769,7 @@ class _TranscriptJobHarness:
             "LIVE_GATE": self.gate,
             "LIVE_BACKGROUND_SUMMARIZE": self.background,
             "LIVE_WINDOW": 6000,
-            "LIVE_MODEL": "test-model",
+            "LARGE_MODEL": "test-model", "LARGE_LLM_URL": "http://ollama:11434",
             "LIVE_SAMPLING": dict(ln.LIVE_SAMPLING),
             "LIVE_SAMPLING_RETRY": dict(ln.LIVE_SAMPLING_RETRY),
             "LIVE_TOOL_ROUNDS": 0,

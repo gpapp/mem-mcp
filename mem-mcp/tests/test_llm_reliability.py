@@ -201,7 +201,7 @@ def _load(recorder, responder, extra=(), **overrides):
         "asyncio": asyncio,
         "json": json,
         "time": _time,
-        "LLM_QUERY_MODEL": "qwen3.5:0.8b",
+        "SMALL_MODEL": "qwen3.5:0.8b",
         "OLLAMA_URL": "http://ollama:11434",
     }
     # Defaults are not seeded here: the lifted assignments below are real
@@ -252,7 +252,7 @@ class TimeoutLoggingTests(unittest.TestCase):
         ns = _load(
             self.rec,
             lambda u, b, n: FakeTimeoutException("read timeout"),
-            LLM_QUERY_MODEL="qwen3.5:2b",
+            SMALL_MODEL="qwen3.5:2b",
         )
         with self.assertRaises(RuntimeError):
             asyncio.run(ns[_FUNCTION]("a " * 200))
@@ -477,7 +477,7 @@ class LlmStatsLogTests(unittest.TestCase):
         return self.rec.stats[0]
 
     def test_a_successful_chat_writes_one_stats_line_with_the_fields(self):
-        ns = _load(self.rec, _ok("hello"), LLM_QUERY_MODEL="qwen3.5:2b")
+        ns = _load(self.rec, _ok("hello"), SMALL_MODEL="qwen3.5:2b")
         asyncio.run(ns[_FUNCTION]("prompt", system="sys", label="unit"))
         line = self._stats_line()
         for needle in ('"kind": "chat"', '"model": "qwen3.5:2b"',

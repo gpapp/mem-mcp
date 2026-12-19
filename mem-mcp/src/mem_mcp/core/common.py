@@ -237,34 +237,20 @@ QDRANT_URL     = os.getenv("MEM_QDRANT_URL",      "http://qdrant:6333")
 NEO4J_URL      = os.getenv("MEM_NEO4J_URL",       "bolt://neo4j:7687")
 NEO4J_USER     = os.getenv("MEM_NEO4J_USER",      "neo4j")
 NEO4J_PASS     = os.getenv("MEM_NEO4J_PASSWORD",  "password")
+
+# LLM endpoints. One default URL for everything; large can point at a different
+# server (e.g. Strata) via MEM_LARGE_LLM_URL. Tiny/small default to MEM_LLM_URL.
 OLLAMA_URL      = os.getenv("MEM_LLM_URL",         os.getenv("MEM_EMBEDDER_URL", "http://ollama:11434"))
-EMBED_MODEL     = os.getenv("MEM_EMBEDDER_MODEL",  "nomic-embed-text")
-LLM_QUERY_MODEL = os.getenv("LLM_QUERY_MODEL") or "qwen3.5:0.8b"
-# Model used for deliberate merge-draft generation. Keep search/classification
-# on the smaller query model unless an operator explicitly changes them.
-MERGE_MODEL = os.getenv("MEM_MERGE_MODEL") or "gemma4:e2b"
-# Model used for server-side scope classification (client/context backfill).
-# Override with MEM_SCOPE_MODEL if a more capable model is available in Ollama.
-SCOPE_MODEL = os.getenv("MEM_SCOPE_MODEL") or LLM_QUERY_MODEL
-# Model for EXTRACTION roles: diary keywords, people names, search rewriting.
-# Split out because extraction and judgement want different models, and one
-# knob cannot be right for both. Extraction is high-volume and mechanical, so it
-# wants the fastest model that will not invent terms; judgement is low-volume
-# and consequential, so it wants the model that does not guess. Measured on this
-# host: granite3.3:2b beat nemotron-3-nano:4b on keyword precision (99.0% vs
-# 79.7%), invented keywords (0 vs 5) and people-name F1 (0.938 vs 0.920), while
-# being 2.3-4.2x faster. Nemotron kept judgement roles: it answered `merge` on a
-# true duplicate where granite answered `review`, and it is the only one of the
-# two to return zero null scope verdicts -- a null is stamped with
-# scopeCheckedSig and never revisited, so it is permanent, not a retry.
-# Defaults to LLM_QUERY_MODEL, so an operator who sets nothing changes nothing.
-EXTRACT_MODEL = os.getenv("MEM_EXTRACT_MODEL") or LLM_QUERY_MODEL
-# Live notes use the extraction role for summarising a transcript into a note:
-# it is a rewrite over supplied text, not a judgement between candidates, and
-# the extraction model is the one measured fastest on that shape of work.
-# A separate knob so an operator can pin a different model without moving the
-# extractors, but it defaults to the extraction role rather than the query one.
-LIVE_MODEL = os.getenv("MEM_LIVE_MODEL") or EXTRACT_MODEL
+TINY_LLM_URL    = os.getenv("MEM_TINY_LLM_URL")  or OLLAMA_URL
+SMALL_LLM_URL   = os.getenv("MEM_SMALL_LLM_URL") or OLLAMA_URL
+LARGE_LLM_URL   = os.getenv("MEM_LARGE_LLM_URL") or OLLAMA_URL
+
+EMBED_MODEL = os.getenv("MEM_EMBEDDER_MODEL", "nomic-embed-text")
+# Chat model tiers (see docs/critical-config.md): tiny=extraction,
+# small=classification/formatting, large=merge+live note synthesis/reconstruction.
+TINY_MODEL  = os.getenv("MEM_TINY_MODEL")  or "granite3.3:2b"
+SMALL_MODEL = os.getenv("MEM_SMALL_MODEL") or TINY_MODEL
+LARGE_MODEL = os.getenv("MEM_LARGE_MODEL") or SMALL_MODEL
 # The 4 GB card is shared with asr-mcp. Evicting the live model when recording
 # starts is what keeps the transcriber resident; the cost is a cold load at the
 # next pause. Set to 0 when the host has enough VRAM for both.
@@ -459,53 +445,79 @@ def _ollama_model_matches(installed, wanted: str) -> bool:
     return False
 
 
+def _model_url_pairs() -> list[tuple[str, str]]:
+    """(model, base_url) pairs for every configured role."""
+    pairs = [
+        (EMBED_MODEL, OLLAMA_URL),
+        (TINY_MODEL, TINY_LLM_URL),
+        (SMALL_MODEL, SMALL_LLM_URL),
+        (LARGE_MODEL, LARGE_LLM_URL),
+    ]
+    seen = set()
+    out = []
+    for model, url in pairs:
+        model = (model or "").strip()
+        url = (url or OLLAMA_URL).rstrip("/")
+        if not model:
+            continue
+        key = (model, url)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(key)
+    return out
+
+
 async def ensure_ollama_models() -> None:
-    """Ensure every configured Ollama model is available before startup work."""
-    models = list(dict.fromkeys((EMBED_MODEL, LLM_QUERY_MODEL, EXTRACT_MODEL,
-                                 SCOPE_MODEL, MERGE_MODEL)))
-    if not wait_for_service(OLLAMA_URL, "Ollama"):
-        raise RuntimeError(f"Ollama is not reachable at {OLLAMA_URL}")
+    """Ensure every configured model is available on its endpoint before startup."""
+    by_url: dict[str, list[str]] = {}
+    for model, url in _model_url_pairs():
+        by_url.setdefault(url, []).append(model)
 
-    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
-        logger.warning(f"Ollama request: GET {OLLAMA_URL}/api/tags")
-        response = await client.get(f"{OLLAMA_URL}/api/tags")
-        logger.warning(
-            f"Ollama response: GET /api/tags status={response.status_code} body={response.text}"
-        )
-        response.raise_for_status()
-        installed = {
-            model.get("name")
-            for model in response.json().get("models", [])
-            if model.get("name")
-        }
+    for url, models in by_url.items():
+        if not wait_for_service(url, f"Ollama ({url})"):
+            raise RuntimeError(f"LLM endpoint is not reachable at {url}")
 
-        for model in models:
-            if _ollama_model_matches(installed, model):
-                logger.warning(f"Ollama result: model ready: {model}")
-                continue
+        async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
+            logger.warning(f"Ollama request: GET {url}/api/tags")
+            response = await client.get(f"{url}/api/tags")
+            logger.warning(
+                f"Ollama response: GET /api/tags status={response.status_code} body={response.text}"
+            )
+            response.raise_for_status()
+            installed = {
+                model.get("name")
+                for model in response.json().get("models", [])
+                if model.get("name")
+            }
 
-            logger.warning(f"Ollama model missing; downloading: {model}")
-            pull_request = {"name": model, "stream": True}
-            logger.warning(f"Ollama request: POST {OLLAMA_URL}/api/pull body={pull_request}")
-            async with client.stream(
-                "POST",
-                f"{OLLAMA_URL}/api/pull",
-                json=pull_request,
-            ) as pull_response:
-                pull_response.raise_for_status()
-                last_status = ""
-                async for line in pull_response.aiter_lines():
-                    if not line:
-                        continue
-                    update = json.loads(line)
-                    status = update.get("status", "")
-                    if status and status != last_status:
-                        logger.warning(f"Ollama response: POST /api/pull model={model} update={update}")
-                        last_status = status
-                    if update.get("error"):
-                        raise RuntimeError(f"Ollama failed to pull {model}: {update['error']}")
+            for model in models:
+                if _ollama_model_matches(installed, model):
+                    logger.warning(f"Ollama result: model ready: {model} @ {url}")
+                    continue
 
-            logger.warning(f"Ollama result: model download complete: {model}")
+                logger.warning(f"Ollama model missing; downloading: {model} @ {url}")
+                pull_request = {"name": model, "stream": True}
+                logger.warning(f"Ollama request: POST {url}/api/pull body={pull_request}")
+                async with client.stream(
+                    "POST",
+                    f"{url}/api/pull",
+                    json=pull_request,
+                ) as pull_response:
+                    pull_response.raise_for_status()
+                    last_status = ""
+                    async for line in pull_response.aiter_lines():
+                        if not line:
+                            continue
+                        update = json.loads(line)
+                        status = update.get("status", "")
+                        if status and status != last_status:
+                            logger.warning(f"Ollama response: POST /api/pull model={model} update={update}")
+                            last_status = status
+                        if update.get("error"):
+                            raise RuntimeError(f"Ollama failed to pull {model}: {update['error']}")
+
+                logger.warning(f"Ollama result: model download complete: {model} @ {url}")
 
 
 # ---------------------------------------------------------------------------
@@ -534,56 +546,86 @@ def configured_model_roles() -> list:
     """The role -> model map the status widget labels models with."""
     return status_monitor.model_roles(
         embedder=EMBED_MODEL,
-        query=LLM_QUERY_MODEL,
-        extract=EXTRACT_MODEL,
-        scope=SCOPE_MODEL,
-        merge=MERGE_MODEL,
+        tiny=TINY_MODEL,
+        small=SMALL_MODEL,
+        large=LARGE_MODEL,
     )
 
 
-async def fetch_ollama_status() -> dict:
-    """One status snapshot. Never raises: a dead service is a snapshot, not an exception.
-
-    A failed endpoint is a *warning*, not an error, so the widget can show the
-    service alive but degraded. Only a total failure sets ``error``, which is
-    the only thing that turns the indicator red — the alternative is a moved
-    route painting the whole service as down.
-    """
-    roles = configured_model_roles()
-    warnings: list = []
+async def _fetch_ollama_status_one(url: str) -> tuple[dict | None, dict | None, dict | None, list[str]]:
+    warnings: list[str] = []
     version = tags = ps = None
+    async with httpx.AsyncClient(timeout=STATUS_HTTP_TIMEOUT) as client:
+        bodies = {}
+        for label, endpoint in (("version", "/api/version"),
+                                ("ps", "/api/ps"),
+                                ("tags", "/api/tags")):
+            response = await client.get(f"{url}{endpoint}")
+            if response.status_code != 200:
+                warnings.append(f"{endpoint} returned HTTP {response.status_code}: "
+                                f"{_ollama_detail(response)}")
+                continue
+            try:
+                bodies[label] = response.json()
+            except Exception:
+                warnings.append(f"{endpoint} returned a body that is not JSON")
+        version, ps, tags = bodies.get("version"), bodies.get("ps"), bodies.get("tags")
+    return version, tags, ps, warnings
 
-    try:
-        async with httpx.AsyncClient(timeout=STATUS_HTTP_TIMEOUT) as client:
-            bodies = {}
-            for label, endpoint in (("version", "/api/version"),
-                                    ("ps", "/api/ps"),
-                                    ("tags", "/api/tags")):
-                response = await client.get(f"{OLLAMA_URL}{endpoint}")
-                if response.status_code != 200:
-                    warnings.append(f"{endpoint} returned HTTP {response.status_code}: "
-                                    f"{_ollama_detail(response)}")
+
+async def fetch_ollama_status() -> dict:
+    """One status snapshot. Never raises: a dead service is a snapshot, not an exception."""
+    roles = configured_model_roles()
+    warnings: list[str] = []
+    urls = [OLLAMA_URL]
+    if LARGE_LLM_URL.rstrip("/") != OLLAMA_URL.rstrip("/"):
+        urls.append(LARGE_LLM_URL.rstrip("/"))
+
+    version = None
+    merged_tags: list[dict] = []
+    merged_ps: list[dict] = []
+    seen_tag = set()
+    seen_ps = set()
+    errors = []
+    for url in urls:
+        try:
+            v, tags, ps, w = await _fetch_ollama_status_one(url)
+            warnings.extend(w)
+            if version is None and v is not None:
+                version = v
+            for item in ((tags or {}).get("models") or []):
+                name = str((item or {}).get("name") or (item or {}).get("model") or "")
+                if name and name in seen_tag:
                     continue
-                try:
-                    bodies[label] = response.json()
-                except Exception:
-                    warnings.append(f"{endpoint} returned a body that is not JSON")
-            version, ps, tags = bodies.get("version"), bodies.get("ps"), bodies.get("tags")
-    except Exception as exc:
+                if name:
+                    seen_tag.add(name)
+                merged_tags.append(item)
+            for item in ((ps or {}).get("models") or []):
+                name = str((item or {}).get("name") or (item or {}).get("model") or "")
+                if name and name in seen_ps:
+                    continue
+                if name:
+                    seen_ps.add(name)
+                merged_ps.append(item)
+        except Exception as exc:
+            errors.append(f"{url}: {type(exc).__name__}: {exc}")
+
+    if errors and not merged_tags and version is None:
         return status_monitor.build_status(
             roles=roles, url=OLLAMA_URL, maintenance=active_maintenance(),
-            error=f"{type(exc).__name__}: {exc}",
+            error="; ".join(errors),
             gpu_expected=GPU_EXPECTED,
         )
-
+    warnings.extend(errors)
     return status_monitor.build_status(
-        roles=roles, url=OLLAMA_URL, version=version, tags=tags, ps=ps,
+        roles=roles, url=OLLAMA_URL, version=version,
+        tags={"models": merged_tags}, ps={"models": merged_ps},
         warnings=warnings, maintenance=active_maintenance(),
         gpu_expected=GPU_EXPECTED,
     )
 
 
-async def unload_ollama_model(model: str) -> None:
+async def unload_ollama_model(model: str, base_url: str = "") -> None:
     """Evict a resident model from VRAM/RAM.
 
     ``keep_alive: 0`` is Ollama's documented unload, and it is the only
@@ -592,14 +634,15 @@ async def unload_ollama_model(model: str) -> None:
     against the live snapshot first — a typo here would otherwise be a silent
     no-op behind a 200.
     """
+    resolved_url = (base_url or OLLAMA_URL).rstrip("/")
     body = {"model": model, "keep_alive": 0}
-    logger.warning(f"Ollama request: POST {OLLAMA_URL}/api/generate body={body}")
+    logger.warning(f"Ollama request: POST {resolved_url}/api/generate body={body}")
     async with httpx.AsyncClient(timeout=STATUS_HTTP_TIMEOUT) as client:
         try:
-            response = await client.post(f"{OLLAMA_URL}/api/generate", json=body)
+            response = await client.post(f"{resolved_url}/api/generate", json=body)
         except Exception as exc:
             raise RuntimeError(
-                f"Could not reach Ollama at {OLLAMA_URL} to unload {model}: "
+                f"Could not reach Ollama at {resolved_url} to unload {model}: "
                 f"{type(exc).__name__}: {exc}"
             ) from exc
         if response.status_code != 200:
@@ -948,10 +991,12 @@ async def get_llm_response(prompt: str, system: str = "", model: str = "",
                            history: Optional[list] = None,
                            return_message: bool = False,
                            label: str = "",
-                           format: Optional[dict] = None):
+                           format: Optional[dict] = None,
+                           base_url: str = ""):
     """Call Ollama /api/chat and return the assistant's text response.
 
-    Uses LLM_QUERY_MODEL (default: qwen3.5:0.8b) unless overridden by `model`.
+    Uses SMALL_MODEL by default unless overridden by `model`. `base_url`
+    selects the Ollama-compatible endpoint (defaults to OLLAMA_URL / MEM_LLM_URL).
     Read timeout is LLM_TIMEOUT (MEM_LLM_TIMEOUT, default 300 s); pass `timeout`
     to shorten it for a call that sits in front of a user waiting on it.
     Strips <think>…</think> blocks produced by reasoning models (e.g. Qwen3).
@@ -968,7 +1013,8 @@ async def get_llm_response(prompt: str, system: str = "", model: str = "",
     gap. An *empty* answer is logged but still returned, because callers have
     deliberate fallbacks for it.
     """
-    resolved_model = model or LLM_QUERY_MODEL
+    resolved_model = model or SMALL_MODEL
+    resolved_url = (base_url or OLLAMA_URL).rstrip("/")
     if history is not None:
         # The caller already holds the conversation -- the live note's tool loop
         # is the only caller that does -- and rebuilding it here would drop the
@@ -1009,13 +1055,13 @@ async def get_llm_response(prompt: str, system: str = "", model: str = "",
         # callers keep their name resolution and guards.
         request_body["format"] = format
     budget = timeout or LLM_TIMEOUT
-    url = f"{OLLAMA_URL}/api/chat"
+    url = f"{resolved_url}/api/chat"
     # Routine chat traffic at INFO, not WARNING: every call logged a
     # request/response/result triple at WARNING, which at production
     # LOG_LEVEL=WARNING filled memory-vault.log with prompt excerpts and
     # buried real warnings. Failures below still log at ERROR.
     logger.info(
-        f"Ollama request: POST {OLLAMA_URL}/api/chat model={resolved_model} "
+        f"Ollama request: POST {resolved_url}/api/chat model={resolved_model} "
         f"prompt_chars={len(prompt)} system_chars={len(system)} timeout_s={budget:g} "
         f"system={_llm_excerpt(system)} prompt={_llm_excerpt(prompt)}"
     )
@@ -1265,7 +1311,8 @@ def is_degenerate_answer(text) -> bool:
 async def get_extraction_response(prompt: str, system: str = "", model: str = "",
                                  num_predict: int = 0, label: str = "",
                                  is_good=None, timeout: float = 0.0,
-                                 format: Optional[dict] = None) -> str:
+                                 format: Optional[dict] = None,
+                                 base_url: str = "") -> str:
     """One extraction call, retried once when the answer is degenerate.
 
     `is_good` is the caller's own predicate over the raw answer -- the people
@@ -1299,6 +1346,7 @@ async def get_extraction_response(prompt: str, system: str = "", model: str = ""
             answer = await get_llm_response(
                 prompt, system=system, model=model, num_predict=num_predict,
                 timeout=timeout, options=options, label=tag, format=format,
+                base_url=base_url,
             )
         except Exception as exc:
             if not is_repeat_abort(exc) or attempt:
@@ -1318,7 +1366,7 @@ async def get_extraction_response(prompt: str, system: str = "", model: str = ""
         if attempt:
             break
         logger.warning(
-            f"[{tag}] degenerate answer from {model or LLM_QUERY_MODEL} "
+            f"[{tag}] degenerate answer from {model or SMALL_MODEL} "
             f"({len(str(answer))} chars, prompt {len(prompt)} chars) — "
             f"retrying with different sampling"
         )

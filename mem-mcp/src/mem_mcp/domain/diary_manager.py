@@ -16,8 +16,8 @@ from qdrant_client.models import PointStruct, Filter, FieldCondition, MatchValue
 import re
 from common import (
     get_qdrant, get_neo4j, logger, get_embedding, get_llm_response, publish_db_event,
-    log_search_stats, DIARY_COLLECTION, QDRANT_URL, clean_extracted_people_names, EXTRACT_MODEL,
-    get_extraction_response, LLM_QUERY_MODEL, SCOPE_BACKFILL_ENABLED,
+    log_search_stats, DIARY_COLLECTION, QDRANT_URL, clean_extracted_people_names, TINY_MODEL, TINY_LLM_URL,
+    get_extraction_response, SMALL_MODEL, SMALL_LLM_URL, SCOPE_BACKFILL_ENABLED,
 )
 from matching_utils import (
     mention_in_text,
@@ -182,7 +182,7 @@ async def _delete_diary_chunks(entry_id: str) -> None:
 
 
 # Both extraction passes read the SAME window text through the SAME model
-# (EXTRACT_MODEL), and Ollama reuses the KV cache for the longest common token
+# (TINY_MODEL), and Ollama reuses the KV cache for the longest common token
 # prefix of consecutive requests to a loaded model. The task instruction used
 # to be the system message, so the two calls of one window diverged at token 1
 # and every window was prompt-evaluated twice. The preamble below is now the
@@ -305,7 +305,7 @@ async def _extract_keywords_for_window(text: str, label: str) -> list:
     raw = await get_llm_response(
         f"{text}\n\n{_KEYWORD_EXTRACT_TASK}",
         system=_EXTRACT_PREAMBLE,
-        model=EXTRACT_MODEL, label=label, format=KEYWORD_JSON_SCHEMA)
+        model=TINY_MODEL, base_url=TINY_LLM_URL, label=label, format=KEYWORD_JSON_SCHEMA)
     raw = re.sub(r"```[a-z]*\n?", "", raw).strip()
     json_match = re.search(r'\{[^{}]*"keywords"[^{}]*\}', raw, re.DOTALL)
     if not json_match:
@@ -407,7 +407,8 @@ async def _extract_names_for_window(text: str, label: str) -> list:
     raw = await get_extraction_response(
         f"{text}\n\n{_PEOPLE_EXTRACT_TASK}",
         system=_EXTRACT_PREAMBLE,
-        model=EXTRACT_MODEL,
+        model=TINY_MODEL,
+        base_url=TINY_LLM_URL,
         num_predict=PEOPLE_EXTRACT_MAX_TOKENS,
         label=label,
         is_good=lambda answer: parse_people_name_array(answer) is not None,
@@ -496,7 +497,7 @@ async def extract_diary_signals(name: str, content: str) -> tuple:
     The save path used to run two separate window loops over the same entry:
     every window was prompt-evaluated once for keywords and then again, from
     scratch, for people names. Both passes read the same text through the same
-    model (EXTRACT_MODEL), so the loops are interleaved here —
+    model (TINY_MODEL), so the loops are interleaved here —
     `for window: keywords(window); people(window)` — and both calls share one
     prompt shape: `_EXTRACT_PREAMBLE` as the system message, then the window
     text, then the task's instruction at the end. The common token prefix is
@@ -562,7 +563,7 @@ async def _bind_people_llm(prompt: str, system: str = "", num_predict: int = 0) 
     return await get_extraction_response(
         prompt,
         system=system,
-        model=LLM_QUERY_MODEL,
+        model=SMALL_MODEL, base_url=SMALL_LLM_URL,
         num_predict=num_predict,
         label="resolve_people_candidates",
         is_good=lambda text: "{" in str(text or ""),

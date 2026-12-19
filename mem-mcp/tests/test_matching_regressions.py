@@ -1617,7 +1617,8 @@ def _load_rewrite(cache, responder):
         # NameError on this name is swallowed by the function's own except and
         # silently degraded to the heuristic fallback, so without this stub entry
         # the cache tests would keep passing while testing nothing.
-        "EXTRACT_MODEL": "stub-extract-model",
+        "TINY_MODEL": "stub-extract-model",
+        "TINY_LLM_URL": "http://test-ollama",
         "logger": FakeLogger(),
     }
     exec("\n\n".join(chunks), ns)
@@ -1639,7 +1640,7 @@ class RewriteSearchQueryCallSiteTests(unittest.TestCase):
         self.models = []
         self.timeouts = []
 
-        async def _r(prompt, system="", model="", num_predict=0, timeout=0.0):
+        async def _r(prompt, system="", model="", num_predict=0, timeout=0.0, base_url=""):
             self.calls.append(prompt)
             self.models.append(model)
             self.timeouts.append(timeout)
@@ -1663,7 +1664,7 @@ class RewriteSearchQueryCallSiteTests(unittest.TestCase):
         self.assertEqual(first, second)
 
     def test_the_search_rewrite_calls_the_extraction_model(self):
-        """Search rewriting moved onto MEM_EXTRACT_MODEL; prove it took.
+        """Search rewriting moved onto MEM_TINY_MODEL; prove it took.
 
         Counted off the value the stub was actually handed, not read from the
         source: the rewrite sits in front of the user, and the model that
@@ -2383,5 +2384,5 @@ class ScopeFormatWiringTests(unittest.TestCase):
         ):
             with open(path, "r", encoding="utf-8") as handle:
                 text = handle.read()
-            self.assertNotIn("MEM_SHADOW_SCOPE_MODEL", text, msg=path)
+            self.assertNotIn("MEM_SHADOW_SMALL_MODEL", text, msg=path)
             self.assertNotIn("_shadow_scope_classify", text, msg=path)

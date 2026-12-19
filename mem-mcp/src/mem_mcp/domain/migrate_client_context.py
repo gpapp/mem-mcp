@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from common import (
     get_neo4j, get_qdrant, get_llm_response, logger, publish_db_event,
     COLLECTION_NAME, DIARY_COLLECTION,
-    SCOPE_MODEL, SCOPE_BACKFILL_ENABLED, SCOPE_BACKFILL_CONCURRENCY,
+    SMALL_MODEL, SMALL_LLM_URL, SCOPE_BACKFILL_ENABLED, SCOPE_BACKFILL_CONCURRENCY,
     claim_maintenance, release_maintenance,
 )
 from qdrant_client.models import PointStruct, Filter, FieldCondition, MatchValue
@@ -610,7 +610,7 @@ async def _classify_scope(item_text: str, clients: list) -> tuple:
     prompt = f"KNOWN CLIENTS:\n{scope_block}\n\nITEM:\n{item_text}"
 
     try:
-        raw = await get_llm_response(prompt, system=_SCOPE_SYSTEM, model=SCOPE_MODEL, num_predict=80, format=SCOPE_JSON_SCHEMA)
+        raw = await get_llm_response(prompt, system=_SCOPE_SYSTEM, model=SMALL_MODEL, base_url=SMALL_LLM_URL, num_predict=80, format=SCOPE_JSON_SCHEMA)
         raw = re.sub(r"```[a-z]*[^\n]*\n?", "", raw).strip()
         m = re.search(r"\{.*\}", raw, re.DOTALL)
         if not m:
@@ -996,8 +996,8 @@ async def _classify_and_link_diary(item: dict, clients: list, user_id: str, sem:
                                    neo4j_driver=None, scope_sig=None, scope_snapshot=None) -> bool:
     """Classify one diary entry and create FOR_CLIENT / IN_CONTEXT links. Returns True if linked."""
     # Scope only. This function used to re-run participant extraction first, via
-    # a private copy of it that lived here and resolved to SCOPE_MODEL while the
-    # real one (diary_manager._auto_link_people) resolved to EXTRACT_MODEL. Two
+    # a private copy of it that lived here and resolved to SMALL_MODEL while the
+    # real one (diary_manager._auto_link_people) resolved to TINY_MODEL. Two
     # copies of the same task on two different models, and the one a reclassify
     # triggered was not the one the save path used -- so "reclassify scope" was
     # also rewriting MENTIONS, and rewriting them with the slower model.
@@ -1110,7 +1110,7 @@ async def llm_backfill_scope():
 
         logger.info(
             f"scope_backfill [{user_id}]: classifying {len(facts)} facts + "
-            f"{len(diaries)} diary entries with {SCOPE_MODEL}"
+            f"{len(diaries)} diary entries with {SMALL_MODEL}"
         )
         linked = 0
         total = len(facts) + len(diaries)
@@ -1438,7 +1438,7 @@ async def _reclassify_all_scope(user_id: str, job: dict) -> None:
         job["total"] = len(facts) + len(diaries)
         logger.info(
             f"reclassify [{user_id}]: classifying {len(facts)} facts + "
-            f"{len(diaries)} diary entries with {SCOPE_MODEL}"
+            f"{len(diaries)} diary entries with {SMALL_MODEL}"
         )
 
         # Capture the current scope BEFORE clearing. The classifier's strongest

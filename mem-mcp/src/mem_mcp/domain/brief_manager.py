@@ -21,11 +21,10 @@ import os
 from datetime import datetime, timezone
 
 import briefing
-from common import LLM_QUERY_MODEL, LLM_TIMEOUT, get_llm_response, logger
+from common import SMALL_MODEL, SMALL_LLM_URL, LLM_TIMEOUT, get_llm_response, logger
 
-# The brief is the same kind of writing as a merge draft, so it defaults to the
-# judgement model rather than the extraction one. Empty means "inherit".
-BRIEF_MODEL = os.getenv("MEM_BRIEF_MODEL") or LLM_QUERY_MODEL
+# Brief uses the small (classification/formatting) tier.
+BRIEF_MODEL = SMALL_MODEL
 
 # The brief is a prompt in front of a person about to walk into a room, so it
 # gets its own, shorter budget. The background passes can wait 300 s; someone
@@ -197,6 +196,7 @@ async def db_build_brief(client_id: str, user_id: str, context_id: str = None,
                 briefing.build_prompt(summary, gaps_list),
                 system=briefing.SYSTEM_PROMPT,
                 model=BRIEF_MODEL,
+                base_url=SMALL_LLM_URL,
                 timeout=BRIEF_TIMEOUT,
             )
             markdown = briefing.polish(reply, fallback)

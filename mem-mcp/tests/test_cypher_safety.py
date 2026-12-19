@@ -972,7 +972,8 @@ class MergeDraftEndpointTests(unittest.TestCase):
             return '{"name": "Merged", "text": "merged body"}'
 
         class _Mem:
-            MERGE_MODEL = "stub-model"
+            LARGE_MODEL = "stub-model"
+            LARGE_LLM_URL = "http://test"
 
             def db_get_fact_by_id(self, fact_id, user_id):
                 return {"id": fact_id, "name": "note " + fact_id,
@@ -980,7 +981,7 @@ class MergeDraftEndpointTests(unittest.TestCase):
                         "metadata": {}}
 
             async def get_llm_response(self, prompt, system=None, model=None,
-                                       num_predict=0):
+                                       num_predict=0, base_url=""):
                 return await fake_llm(prompt, system=system, model=model,
                                       num_predict=num_predict)
 

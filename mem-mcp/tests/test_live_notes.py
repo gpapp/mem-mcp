@@ -904,7 +904,7 @@ class BackgroundSummarizeTests(unittest.TestCase):
         mem = _types.SimpleNamespace(
             LIVE_UNLOAD_ON_RECORD=True,
             LIVE_BACKGROUND_SUMMARIZE=True,
-            LIVE_MODEL="granite3.3:2b",
+            LARGE_MODEL="granite3.3:2b", LARGE_LLM_URL="http://ollama:11434",
             logger=_types.SimpleNamespace(info=lambda *a: None,
                                           warning=lambda *a: None),
         )
@@ -3391,7 +3391,7 @@ class StopCleanupTests(unittest.TestCase):
             ASR_WS_URL="ws://asr.invalid/api/asr/ws/stream",
             LIVE_UNLOAD_ON_RECORD=False,
             LIVE_BACKGROUND_SUMMARIZE=False,
-            LIVE_MODEL="test-model",
+            LARGE_MODEL="test-model",
             live_notes_origin_allowed=lambda *args: True,
             db_get_transcription=db_get_transcription,
             db_update_transcription=db_update_transcription,
@@ -3857,7 +3857,7 @@ class RepeatAbortTests(unittest.TestCase):
         self.assertEqual(body.count("get_llm_response("), 1,
                          msg="the call must happen once, inside the loop")
         # The second failure must name the remedy rather than the raw 500.
-        self.assertIn("MEM_LIVE_MODEL", body)
+        self.assertIn("MEM_LARGE_MODEL", body)
         self.assertIn("ollama ps", body,
                       msg="the empty answer is a residency symptom; say how to "
                           "check it")
@@ -3898,7 +3898,7 @@ class NoteCallRetryTests(unittest.TestCase):
         namespace = {
             "asyncio": asyncio,
             "json": json,
-            "LIVE_MODEL": "granite3.3:2b",
+            "LARGE_MODEL": "granite3.3:2b", "LARGE_LLM_URL": "http://ollama:11434",
             "LIVE_BACKGROUND_SUMMARIZE": False,
             "LIVE_SAMPLING": ln.LIVE_SAMPLING,
             "LIVE_SAMPLING_RETRY": ln.LIVE_SAMPLING_RETRY,
@@ -4099,7 +4099,7 @@ class NoteCallRetryTests(unittest.TestCase):
         namespace = {
             "asyncio": asyncio,
             "json": json,
-            "LIVE_MODEL": "granite3.3:2b",
+            "LARGE_MODEL": "granite3.3:2b", "LARGE_LLM_URL": "http://ollama:11434",
             "LIVE_BACKGROUND_SUMMARIZE": False,
             "LIVE_SAMPLING": ln.LIVE_SAMPLING,
             "LIVE_SAMPLING_RETRY": ln.LIVE_SAMPLING_RETRY,
@@ -4142,7 +4142,7 @@ class NoteCallRetryTests(unittest.TestCase):
         with self.assertRaises(ln.LiveNoteError) as caught:
             self.run_call(["garbage", "garbage"], parse=parse)
         self.assertIn("granite3.3:2b", str(caught.exception))
-        self.assertIn("MEM_LIVE_MODEL", str(caught.exception))
+        self.assertIn("MEM_LARGE_MODEL", str(caught.exception))
 
     def test_two_empty_answers_fail_with_the_model_and_the_check(self):
         with self.assertRaises(ln.LiveNoteError) as caught:
@@ -4267,7 +4267,8 @@ class NoteCallRetryTests(unittest.TestCase):
 
         async def strict_fake_llm(prompt, system="", model="", num_predict=0,
                                   timeout=0.0, options=None, tools=None,
-                                  history=None, return_message=False):
+                                  history=None, return_message=False,
+                                  base_url="", label="", format=None):
             return {"role": "assistant", "content": "ok", "tool_calls": []}
 
         strict_call = self._exec_with_fake(strict_fake_llm)
@@ -5825,7 +5826,7 @@ class LiveContinuationCacheTests(unittest.TestCase):
         module = ast.Module(body=wanted, type_ignores=[])
         ast.fix_missing_locations(module)
         namespace = {
-            "LIVE_MODEL": "granite3.3:2b",
+            "LARGE_MODEL": "granite3.3:2b", "LARGE_LLM_URL": "http://ollama:11434",
             "_NOTE_HISTORY": {},
             "_HISTORY_LOCK": threading.Lock(),
             "hashlib": hashlib,
@@ -5898,7 +5899,7 @@ class LiveContinuationCacheTests(unittest.TestCase):
     def test_every_mismatch_returns_empty_and_drops_the_stale_entry(self):
         cases = [
             ("wrong user", {}, {"user_id": "bob"}),
-            ("wrong model", {"LIVE_MODEL": "other:1b"}, {}),
+            ("wrong model", {"LARGE_MODEL": "other:1b"}, {}),
             ("wrong note id", {}, {"note": {**self.NOTE, "id": "n2"}}),
             ("changed client id", {}, {"transcription": {
                 **self.TRANSCRIPTION, "clientId": "c2"}}),

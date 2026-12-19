@@ -111,7 +111,8 @@ def _lift_keyword_extractor(llm, recorder=None, **overrides):
         # The function passes this explicitly now that extraction has its own
         # model. The stub LLM asserts on `model`, so a NameError here would be
         # indistinguishable from a broken extractor.
-        "EXTRACT_MODEL": "stub-extract-model",
+        "TINY_MODEL": "stub-extract-model",
+        "TINY_LLM_URL": "http://test-ollama",
         "re": re,
         "json": json,
         # The window loop now delegates each window to the shared per-window
@@ -124,7 +125,8 @@ def _lift_keyword_extractor(llm, recorder=None, **overrides):
             _KEYWORD_EXTRACT_TASK="stub task instruction",
             KEYWORD_JSON_SCHEMA={"type": "object"},
             _clean_keywords=clean,
-            EXTRACT_MODEL="stub-extract-model",
+            TINY_MODEL="stub-extract-model",
+            TINY_LLM_URL="http://test-ollama",
             logger=recorder,
         ),
     }
@@ -375,7 +377,8 @@ class PeopleExtractionCallSiteTests(unittest.TestCase):
             "PEOPLE_EXTRACT_WARN_WINDOWS": 6,
             "PEOPLE_EXTRACT_MAX_TOKENS": 800,
             "_EXTRACT_PREAMBLE": "stub system prompt",
-            "EXTRACT_MODEL": "stub-extract-model",
+            "TINY_MODEL": "stub-extract-model",
+            "TINY_LLM_URL": "http://test-ollama",
             "clean_extracted_people_names": dedupe_names,
             "parse_people_name_array": parse_people_name_array,
             "get_extraction_response": llm,
@@ -388,7 +391,8 @@ class PeopleExtractionCallSiteTests(unittest.TestCase):
                 _EXTRACT_PREAMBLE="stub system prompt",
                 _PEOPLE_EXTRACT_TASK="stub task instruction",
                 PEOPLE_JSON_SCHEMA={"type": "array"},
-                EXTRACT_MODEL="stub-extract-model",
+                TINY_MODEL="stub-extract-model",
+            TINY_LLM_URL="http://test-ollama",
                 PEOPLE_EXTRACT_MAX_TOKENS=800,
                 parse_people_name_array=parse_people_name_array,
                 clean_extracted_people_names=dedupe_names,
@@ -597,8 +601,8 @@ class KeywordWindowTests(unittest.TestCase):
 
         The stub records the `model=` it was handed, so this asserts the real
         value rather than that the source mentions the constant. Keyword
-        extraction is the role that moved onto MEM_EXTRACT_MODEL; if the call
-        site silently reverts to inheriting LLM_QUERY_MODEL the extraction still
+        extraction is the role that moved onto MEM_TINY_MODEL; if the call
+        site silently reverts to inheriting SMALL_MODEL the extraction still
         works and still returns keywords, just with the slower, more inventive
         model -- and nothing else in the suite would notice.
         """
@@ -737,7 +741,8 @@ class DiarySignalDriverTests(unittest.TestCase):
                 _KEYWORD_EXTRACT_TASK="kw task instruction",
                 KEYWORD_JSON_SCHEMA={"type": "object"},
                 _clean_keywords=_lift("_clean_keywords"),
-                EXTRACT_MODEL="stub-extract-model",
+                TINY_MODEL="stub-extract-model",
+            TINY_LLM_URL="http://test-ollama",
                 logger=recorder,
             ),
             "_extract_names_for_window": _lift(
@@ -746,7 +751,8 @@ class DiarySignalDriverTests(unittest.TestCase):
                 _EXTRACT_PREAMBLE="shared preamble",
                 _PEOPLE_EXTRACT_TASK="people task instruction",
                 PEOPLE_JSON_SCHEMA={"type": "array"},
-                EXTRACT_MODEL="stub-extract-model",
+                TINY_MODEL="stub-extract-model",
+            TINY_LLM_URL="http://test-ollama",
                 PEOPLE_EXTRACT_MAX_TOKENS=800,
                 parse_people_name_array=parse_people_name_array,
                 clean_extracted_people_names=keep_names,
@@ -951,9 +957,9 @@ class ReclassifyIsScopeOnlyTests(unittest.TestCase):
 
     ``_classify_and_link_diary`` used to call a *private* copy of people
     extraction before doing anything else. That copy lived in
-    migrate_client_context.py and resolved to ``SCOPE_MODEL``, while the real
+    migrate_client_context.py and resolved to ``SMALL_MODEL``, while the real
     one -- ``diary_manager._auto_link_people``, called on save, on update, and
-    by the UI's "Extract participants" -- resolves to ``EXTRACT_MODEL``. So the
+    by the UI's "Extract participants" -- resolves to ``TINY_MODEL``. So the
     same task existed twice on two different models, and a user clicking
     "Reclassify scope" silently rewrote MENTIONS edges using the slower one.
 
@@ -2531,7 +2537,8 @@ class FormatWiringTests(unittest.TestCase):
             get_llm_response=llm,
             _KEYWORD_EXTRACT_TASK="task",
             _EXTRACT_PREAMBLE="system",
-            EXTRACT_MODEL="extract-model",
+            TINY_MODEL="extract-model",
+            TINY_LLM_URL="http://test-ollama",
             KEYWORD_JSON_SCHEMA=_EXPECTED_KEYWORDS_SCHEMA,
             _clean_keywords=_lift("_clean_keywords"),
             logger=_Recorder(),
@@ -2551,7 +2558,8 @@ class FormatWiringTests(unittest.TestCase):
             get_extraction_response=llm,
             _PEOPLE_EXTRACT_TASK="task",
             _EXTRACT_PREAMBLE="system",
-            EXTRACT_MODEL="extract-model",
+            TINY_MODEL="extract-model",
+            TINY_LLM_URL="http://test-ollama",
             PEOPLE_EXTRACT_MAX_TOKENS=800,
             PEOPLE_JSON_SCHEMA=_EXPECTED_PEOPLE_SCHEMA,
             parse_people_name_array=parse_people_name_array,
@@ -2572,7 +2580,8 @@ class FormatWiringTests(unittest.TestCase):
             "_bind_people_llm",
             get_extraction_response=llm,
             PEOPLE_BIND_JSON_SCHEMA=_EXPECTED_BIND_SCHEMA,
-            LLM_QUERY_MODEL="judgement-model",
+            SMALL_MODEL="judgement-model",
+            SMALL_LLM_URL="http://test-ollama",
         )
         asyncio.run(fn("prompt", system="system", num_predict=300))
         self.assertEqual(calls[0].get("format"), _EXPECTED_BIND_SCHEMA)
