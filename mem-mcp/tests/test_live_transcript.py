@@ -4439,6 +4439,7 @@ class _NoteJobHarness:
         self.release_calls = []
         self.cleared_history = []
         self.reformats = []
+        self.order = []
         self.consumed = set()
         self.list_block_calls = []
         self.candidate_calls = []
@@ -4618,6 +4619,7 @@ class _NoteJobHarness:
                             history_seed=None, label="", subject="note",
                             response_format=None, model=None, base_url=None):
         index = len(self.llm_calls) + 1
+        self.order.append(("llm", index))
         self.prompts.append(prompt)
         self.llm_calls.append({
             "prompt": prompt, "system": system, "num_predict": num_predict,
@@ -4740,12 +4742,15 @@ class _NoteJobHarness:
         )
         return namespace
 
+    REFORMAT_MARKER = "REFORMATTED-BY-FAKE"
+
     async def reformat_note(self, job, note, allowed_ids):
         self.reformats.append(copy.deepcopy(note))
-        return note
+        return {**note, "text": "## Points\n\n" + self.REFORMAT_MARKER}
 
     def clear_note_history(self, transcription_id):
         self.cleared_history.append(transcription_id)
+        self.order.append(("clear", transcription_id))
 
     async def _unexpected_compact(self, *args, **kwargs):
         return args[1]
@@ -5004,6 +5009,11 @@ class NoteFromTranscriptTests(unittest.TestCase):
         namespace["rebuild_window_chars"] = lambda: 12000
         harness.run_job(namespace, mode="all")
         self.assertEqual(harness.cleared_history, ["tr-1"])
+        # the cache is dropped before the first window turn, not after it
+        self.assertEqual(harness.order[0], ("clear", "tr-1"))
+        self.assertLess(
+            harness.order.index(("clear", "tr-1")),
+            harness.order.index(("llm", 1)))
 
     def test_rebuild_reformats_once_after_the_last_window(self):
         harness = _NoteJobHarness(
@@ -5014,13 +5024,18 @@ class NoteFromTranscriptTests(unittest.TestCase):
         namespace["rebuild_window_chars"] = lambda: 12000
         harness.run_job(namespace, mode="all")
         self.assertEqual(len(harness.reformats), 1)
+        # the repaired text has to reach the committed note: a repair whose
+        # result is thrown away still satisfies the count above
+        self.assertIn(_NoteJobHarness.REFORMAT_MARKER, harness.note["text"])
 
     def test_incremental_still_carries_history_and_reformats_per_window(self):
         harness = _NoteJobHarness(
             self._two_window_blocks(unnoted=True),
             llm_reply=self._wall_reply())
         harness.run_job(harness.namespace(), mode="unconsumed")
+        self.assertGreaterEqual(len(harness.calls), 2)
         self.assertTrue(harness.calls[1]["history_seed"])
+        self.assertEqual(len(harness.reformats), 2)
 
     def test_note_commit_marks_block_revision_only_on_success(self):
         blocks = [
