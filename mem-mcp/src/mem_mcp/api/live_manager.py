@@ -3601,10 +3601,12 @@ async def _call_live_llm(job: dict, prompt: str, system: str,
         rounds = max(0, LIVE_TOOL_ROUNDS)
         current_user_index = len(history) - 1
         for round_index in range(rounds + 1):
+            resolved_model = model or SMALL_MODEL
+            resolved_base = SMALL_LLM_URL if base_url is None else base_url
             message = await get_llm_response(
                 prompt,
-                model=model or LARGE_MODEL,
-                base_url=(LARGE_LLM_URL if base_url is None else base_url),
+                model=resolved_model,
+                base_url=resolved_base,
                 num_predict=budget_tokens,
                 options=sampling,
                 tools=tools or None,
