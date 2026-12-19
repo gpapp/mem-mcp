@@ -1824,6 +1824,7 @@ class _TranscriptJobHarness:
             "SMALL_MODEL": "test-small-model", "SMALL_LLM_URL": "http://ollama:11434",
             "LIVE_SAMPLING": dict(ln.LIVE_SAMPLING),
             "LIVE_SAMPLING_RETRY": dict(ln.LIVE_SAMPLING_RETRY),
+            "LIVE_CONTEXT_TOKENS": ln.LIVE_CONTEXT_TOKENS,
             "LIVE_TOOL_ROUNDS": 0,
             "LIVE_CONTINUOUS_DEBOUNCE_MS": 0,
             "is_repeat_abort": ln.is_repeat_abort,
@@ -2964,6 +2965,26 @@ class TranscriptJobTests(unittest.TestCase):
             namespace["clear_transcript_job_state"]("tr-missing")
 
         asyncio.run(scenario())
+
+
+class LiveCallContextTests(unittest.TestCase):
+    """Every live model call asks for the context the window budget assumes.
+
+    `live_output_budget` sizes the answer against `LIVE_CONTEXT_TOKENS`, but
+    Ollama serves its own default unless the request says otherwise (2048 on
+    many builds). A budget computed for 16k and served at 2k is a prompt that
+    silently gets cut, so the request must carry the same number.
+    """
+
+    def test_note_call_requests_the_live_context(self):
+        harness = _TranscriptJobHarness([raw("s1", 0, "hello")])
+        namespace = harness.namespace()
+
+        asyncio.run(namespace["_call_live_llm"](
+            {"userId": "alice"}, "prompt", "system", 100))
+
+        self.assertEqual(harness.llm_calls[0]["options"]["num_ctx"],
+                         ln.LIVE_CONTEXT_TOKENS)
 
 
 class _HttpError(Exception):
@@ -4626,6 +4647,7 @@ class _NoteJobHarness:
             "label": label, "subject": subject, "tools": tools,
             "model": model, "base_url": base_url,
             "history_seed": copy.deepcopy(history_seed),
+            "response_format": copy.deepcopy(response_format),
         })
         # Simulate a model that selects a template via tool before answering.
         if (self.simulate_template_selection and run_tool and tools
@@ -4707,6 +4729,7 @@ class _NoteJobHarness:
             blocks_to_note_segments=lt.blocks_to_note_segments,
             segment_windows=ln.segment_windows,
             rebuild_window_chars=ln.rebuild_window_chars,
+            build_note_response_format=ln.build_note_response_format,
             logger=self.logger(),
             publish_db_event=self.publish,
             db_get_transcription=self.get_transcription,
@@ -4784,6 +4807,13 @@ class _NoteJobHarness:
 
 class NoteFromTranscriptTests(unittest.TestCase):
     """Incremental and rebuild note jobs consume reconstructed blocks only."""
+
+    def test_note_window_call_passes_response_format(self):
+        harness = _NoteJobHarness(
+            [block("b1", 1, 0, "hello", source_ids=["s1"])],
+            note={"id": "note-1", "name": "Live notes", "text": ""})
+        harness.run_job(harness.namespace())
+        self.assertIsNotNone(harness.calls[0]["response_format"])
 
     def test_note_job_passes_forced_language_to_note_prompt(self):
         blocks = [

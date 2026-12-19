@@ -531,6 +531,34 @@ class ParseNoteTests(unittest.TestCase):
         self.assertEqual(result["referencedFactIds"], ["f1"])
 
 
+class JsonObjectEscapeTests(unittest.TestCase):
+    """A model writes Markdown, and Markdown is full of lone backslashes.
+
+    `\\*`, `\\$` and friends are not JSON escapes, so the strict decoder
+    rejects an otherwise complete answer. Tolerating them must not turn a
+    truncated answer into a success: that one still has no complete object to
+    parse.
+    """
+
+    def test_invalid_escape_is_tolerated(self):
+        self.assertEqual(ln._json_object('{"text": "a\\eb"}'), {"text": "a\\eb"})
+
+    def test_truncated_json_still_fails(self):
+        with self.assertRaises(ValueError) as caught:
+            ln._json_object('{"text": "abc\\')
+        self.assertIn("no JSON object", str(caught.exception))
+
+
+class NoteResponseFormatTests(unittest.TestCase):
+    """The answer contract is the one `parse_note_json` enforces."""
+
+    def test_schema_matches_the_note_contract(self):
+        schema = ln.build_note_response_format()
+        self.assertEqual(schema["type"], "object")
+        self.assertEqual(set(schema["required"]) - {"referencedFactIds"},
+                         {"title", "text"})
+
+
 class BudgetTests(unittest.TestCase):
     def test_budget_is_context_minus_prompt(self):
         result = ln.live_output_budget(27000, context_tokens=10000, min_predict=1000)
@@ -4244,8 +4272,10 @@ class RepeatAbortTests(unittest.TestCase):
     def test_the_note_call_passes_them_and_retries_only_the_abort(self):
         start = self.source.index("async def _call_live_llm")
         body = self.source[start:self.source.index("async def _compact_note")]
-        self.assertIn("options=sampling", body,
-                      msg="the sampling sets are useless unless they are sent")
+        self.assertIn('options={**sampling, "num_ctx": LIVE_CONTEXT_TOKENS}',
+                      body,
+                      msg="the sampling sets are useless unless they are sent, "
+                          "and the served context must match the budget")
         self.assertIn("for attempt, sampling in enumerate((LIVE_SAMPLING, "
                       "LIVE_SAMPLING_RETRY))", body)
         # Exactly one retry, and only when the abort is the repetition one:
@@ -4301,6 +4331,7 @@ class NoteCallRetryTests(unittest.TestCase):
             "LIVE_SAMPLING": ln.LIVE_SAMPLING,
             "LIVE_SAMPLING_RETRY": ln.LIVE_SAMPLING_RETRY,
             "LIVE_TOOL_ROUNDS": ln.LIVE_TOOL_ROUNDS,
+            "LIVE_CONTEXT_TOKENS": ln.LIVE_CONTEXT_TOKENS,
             "is_repeat_abort": ln.is_repeat_abort,
             "LiveNoteError": ln.LiveNoteError,
             "LiveNoteTooLong": ln.LiveNoteTooLong,
@@ -4370,9 +4401,11 @@ class NoteCallRetryTests(unittest.TestCase):
         answer, calls, _ = self.run_call(["", '{"title":"T","text":"Body"}'])
         self.assertEqual(answer, '{"title":"T","text":"Body"}')
         self.assertEqual(len(calls), 2)
-        self.assertEqual(calls[0], dict(ln.LIVE_SAMPLING),
+        self.assertEqual(calls[0], {**ln.LIVE_SAMPLING,
+                                    "num_ctx": ln.LIVE_CONTEXT_TOKENS},
                          msg="the first attempt must be the deterministic one")
-        self.assertEqual(calls[1], dict(ln.LIVE_SAMPLING_RETRY),
+        self.assertEqual(calls[1], {**ln.LIVE_SAMPLING_RETRY,
+                                    "num_ctx": ln.LIVE_CONTEXT_TOKENS},
                          msg="a retry at the same settings is the same decode")
 
     def test_whitespace_only_is_an_empty_answer(self):
@@ -4503,6 +4536,7 @@ class NoteCallRetryTests(unittest.TestCase):
             "LIVE_SAMPLING": ln.LIVE_SAMPLING,
             "LIVE_SAMPLING_RETRY": ln.LIVE_SAMPLING_RETRY,
             "LIVE_TOOL_ROUNDS": ln.LIVE_TOOL_ROUNDS,
+            "LIVE_CONTEXT_TOKENS": ln.LIVE_CONTEXT_TOKENS,
             "is_repeat_abort": ln.is_repeat_abort,
             "LiveNoteError": ln.LiveNoteError,
             "LiveNoteTooLong": ln.LiveNoteTooLong,
@@ -4522,7 +4556,8 @@ class NoteCallRetryTests(unittest.TestCase):
         self.assertEqual(result, {"text": '{"title":"T","text":"Body"}'})
         self.assertEqual(len(calls), 2,
                          msg="an unparseable answer must get the retry too")
-        self.assertEqual(calls[1], dict(ln.LIVE_SAMPLING_RETRY))
+        self.assertEqual(calls[1], {**ln.LIVE_SAMPLING_RETRY,
+                                    "num_ctx": ln.LIVE_CONTEXT_TOKENS})
 
         # A too-long answer is a GOOD answer to a different problem: the caller
         # compacts it. Retrying would ask the same model for the same length.

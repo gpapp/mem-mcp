@@ -1007,6 +1007,11 @@ def build_live_prompt(note, segments, referenced, candidates,
     return "\n\n".join(blocks)
 
 
+def _sanitize_json_escapes(payload):
+    """Double a backslash that starts an invalid JSON escape."""
+    return re.sub(r'\\(?!["\\/bfnrtu])', r'\\\\', payload)
+
+
 def _json_object(raw) -> dict:
     """Pull one JSON object out of a model answer, fences and prose included."""
     text = str(raw or "").strip()
@@ -1018,7 +1023,12 @@ def _json_object(raw) -> dict:
     end = text.rfind("}")
     if start < 0 or end <= start:
         raise LiveNoteError("the model answer contained no JSON object")
-    payload = text[start:end + 1]
+    # A note is Markdown, and Markdown is full of lone backslashes (`\*`,
+    # `\$`). The model writes them as if they were JSON escapes, which the
+    # strict decoder rejects on an otherwise complete answer. Only the
+    # invalid ones are doubled: a truncated answer has no closing object to
+    # parse either way, so it still fails and is still retried.
+    payload = _sanitize_json_escapes(text[start:end + 1])
     try:
         value = json.loads(payload)
     except (ValueError, TypeError):
@@ -1029,6 +1039,24 @@ def _json_object(raw) -> dict:
     if not isinstance(value, dict):
         raise LiveNoteError("the model answer was not a JSON object")
     return value
+
+
+def build_note_response_format():
+    """JSON schema for the note answer; mirrors parse_note_json's contract.
+
+    `title` and `text` are required. `referencedFactIds` is not, because an
+    answer that omits it means "keep the current links" rather than "unlink
+    everything".
+    """
+    return {
+        "type": "object",
+        "properties": {
+            "title": {"type": "string"},
+            "text": {"type": "string"},
+            "referencedFactIds": {"type": "array", "items": {"type": "string"}},
+        },
+        "required": ["title", "text"],
+    }
 
 
 def parse_note_json(raw, allowed_ids, existing_ids=(), max_chars=None) -> dict:
