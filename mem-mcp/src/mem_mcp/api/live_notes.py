@@ -721,17 +721,24 @@ NOTE_TEMPLATES = {
     },
     "presentation_prep": {
         "label": "Presentation preparation",
-        "description": "Presentation/talk preparation outline from spoken planning.",
+        "description": "Presentation/talk preparation as a clear story arc from spoken planning.",
         "instructions": (
-            "Structure: organize as a presentation outline with `## ` sections "
-            "such as `## Goal and audience` (only if stated), `## Key messages`, "
-            "`## Outline` (ordered sections/bullets for the talk), "
-            "`## Evidence / examples` (only if stated), `## Risks / open "
-            "questions` (only if stated), and `## Next steps` (only if stated). "
-            "Within the outline, keep points in a clear order but include every "
-            "substantive point mentioned, even if spoken non-linearly (group by "
-            "topic, do not drop). Use only information stated in the transcript; "
-            "do not invent claims, examples, numbers, audience, timing, or facts."
+            "Structure: turn the spoken material into a presentation storyline "
+            "(a story the audience can follow), not a loose list. Use `## ` "
+            "sections in this order when the transcript provides them: "
+            "`## Audience and goal` (who this is for and what should change; "
+            "only if stated), `## Situation` (current context/what is true now), "
+            "`## Complication` (problem, tension, opportunity, or why now), "
+            "`## Key message` (the main point/resolution to land), "
+            "`## Storyline` (ordered beats/sections of the talk, each with the "
+            "point it makes), `## Evidence and examples` (proof, numbers, "
+            "stories, demos; only if stated), `## Open questions / risks` "
+            "(only if stated), `## Next steps` (only if stated). "
+            "Keep the arc coherent: situation -> complication -> resolution/key "
+            "message -> support. Group non-linear spoken points into the right "
+            "section instead of duplicating them. Use only information stated in "
+            "the transcript; do not invent claims, examples, numbers, audience, "
+            "timing, or facts."
         ),
     },
 }
