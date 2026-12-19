@@ -68,6 +68,12 @@ services:
       - MEM_TINY_LLM_URL=${MEM_TINY_LLM_URL:-}
       - MEM_SMALL_LLM_URL=${MEM_SMALL_LLM_URL:-}
       - MEM_LARGE_LLM_URL=${MEM_LARGE_LLM_URL:-}
+      - MEM_TINY_PROVIDER=${MEM_TINY_PROVIDER:-ollama}
+      - MEM_SMALL_PROVIDER=${MEM_SMALL_PROVIDER:-ollama}
+      - MEM_LARGE_PROVIDER=${MEM_LARGE_PROVIDER:-ollama}
+      - MEM_TINY_API_KEY=${MEM_TINY_API_KEY:-}
+      - MEM_SMALL_API_KEY=${MEM_SMALL_API_KEY:-}
+      - MEM_LARGE_API_KEY=${MEM_LARGE_API_KEY:-}
       - MEM_TINY_MODEL=${MEM_TINY_MODEL:-granite3.3:2b}
       - MEM_SMALL_MODEL=${MEM_SMALL_MODEL:-hf.co/google/gemma-4-E2B-it-qat-q4_0-gguf:latest}
       - MEM_LARGE_MODEL=${MEM_LARGE_MODEL:-gemma4:26b-a4b-it-q4_K_M}

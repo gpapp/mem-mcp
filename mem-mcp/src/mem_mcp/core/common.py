@@ -244,6 +244,12 @@ OLLAMA_URL      = os.getenv("MEM_LLM_URL",         os.getenv("MEM_EMBEDDER_URL",
 TINY_LLM_URL    = os.getenv("MEM_TINY_LLM_URL")  or OLLAMA_URL
 SMALL_LLM_URL   = os.getenv("MEM_SMALL_LLM_URL") or OLLAMA_URL
 LARGE_LLM_URL   = os.getenv("MEM_LARGE_LLM_URL") or OLLAMA_URL
+TINY_PROVIDER  = (os.getenv("MEM_TINY_PROVIDER")  or "ollama").strip().lower()
+SMALL_PROVIDER = (os.getenv("MEM_SMALL_PROVIDER") or "ollama").strip().lower()
+LARGE_PROVIDER = (os.getenv("MEM_LARGE_PROVIDER") or "ollama").strip().lower()
+TINY_API_KEY  = os.getenv("MEM_TINY_API_KEY")  or ""
+SMALL_API_KEY = os.getenv("MEM_SMALL_API_KEY") or ""
+LARGE_API_KEY = os.getenv("MEM_LARGE_API_KEY") or ""
 
 EMBED_MODEL = os.getenv("MEM_EMBEDDER_MODEL", "nomic-embed-text")
 # Chat model tiers (see docs/critical-config.md): tiny=extraction,
@@ -992,7 +998,9 @@ async def get_llm_response(prompt: str, system: str = "", model: str = "",
                            return_message: bool = False,
                            label: str = "",
                            format: Optional[dict] = None,
-                           base_url: str = ""):
+                           base_url: str = "",
+                           provider: str = "",
+                           api_key: str = ""):
     """Call Ollama /api/chat and return the assistant's text response.
 
     Uses SMALL_MODEL by default unless overridden by `model`. `base_url`
@@ -1015,6 +1023,16 @@ async def get_llm_response(prompt: str, system: str = "", model: str = "",
     """
     resolved_model = model or SMALL_MODEL
     resolved_url = (base_url or OLLAMA_URL).rstrip("/")
+    resolved_provider = (provider or "ollama").strip().lower()
+    resolved_key = api_key or ""
+    if not provider:
+        for _prov, _url, _key in ((TINY_PROVIDER, TINY_LLM_URL, TINY_API_KEY),
+                                  (SMALL_PROVIDER, SMALL_LLM_URL, SMALL_API_KEY),
+                                  (LARGE_PROVIDER, LARGE_LLM_URL, LARGE_API_KEY)):
+            if _prov != "ollama" and resolved_url == (_url or "").rstrip("/"):
+                resolved_provider = _prov
+                resolved_key = resolved_key or _key
+                break
     if history is not None:
         # The caller already holds the conversation -- the live note's tool loop
         # is the only caller that does -- and rebuilding it here would drop the
@@ -1086,6 +1104,63 @@ async def get_llm_response(prompt: str, system: str = "", model: str = "",
             fields["format_fallback"] = True
         fields.update(extra)
         log_llm_stats(**fields)
+
+    if resolved_provider == "openai":
+        openai_body = {
+            "model": resolved_model,
+            "messages": messages,
+            "stream": False,
+            "temperature": body_options.get("temperature", 0.0),
+        }
+        if num_predict > 0:
+            openai_body["max_tokens"] = num_predict
+        if tools:
+            openai_body["tools"] = list(tools)
+        if format is not None:
+            # Best-effort JSON mode for OpenAI-compatible endpoints.
+            openai_body["response_format"] = {"type": "json_object"}
+        headers = {"Content-Type": "application/json"}
+        if resolved_key:
+            headers["Authorization"] = f"Bearer {resolved_key}"
+        url = resolved_url.rstrip('/') + '/chat/completions'
+        logger.info(
+            f"OpenAI LLM request: POST {url} model={resolved_model} "
+            f"prompt_chars={len(prompt)} system_chars={len(system)} timeout_s={budget:g}")
+        try:
+            async with httpx.AsyncClient(timeout=httpx.Timeout(budget, connect=LLM_CONNECT_TIMEOUT)) as client:
+                resp = await client.post(url, json=openai_body, headers=headers)
+        except httpx.TimeoutException as exc:
+            elapsed = time.monotonic() - started
+            _stats("timeout", budget_s=budget, error=type(exc).__name__)
+            raise RuntimeError(
+                f"LLM call to {resolved_model!r} timed out after {elapsed:.1f}s "
+                f"(prompt {len(prompt)} chars, budget {budget:g}s)."
+            ) from exc
+        except httpx.HTTPError as exc:
+            _stats("transport_error", budget_s=budget, error=type(exc).__name__)
+            raise RuntimeError(f"Could not reach LLM for model {resolved_model!r} at {url}: {exc}") from exc
+        if resp.is_error:
+            detail = resp.text.strip()
+            _stats("http_error", status=resp.status_code)
+            raise RuntimeError(
+                f"OpenAI-compatible LLM returned HTTP {resp.status_code} for model {resolved_model!r}: {detail[:500]}"
+            )
+        try:
+            payload = resp.json()
+            msg = (((payload.get('choices') or [{}])[0]).get('message') or {})
+            content = str(msg.get('content') or '')
+            tool_calls = msg.get('tool_calls') or []
+        except Exception as exc:
+            _stats("unreadable_body", status=resp.status_code)
+            raise RuntimeError(f"Unreadable OpenAI-compatible response for {resolved_model!r}: {exc}") from exc
+        import re as _re
+        content = _re.sub(r"<think>.*?</think>", "", content, flags=_re.DOTALL).strip()
+        if not content and not tool_calls:
+            logger.error(f"LLM returned no content: model={resolved_model}, prompt_chars={len(prompt)}, elapsed_s={time.monotonic()-started:.1f}")
+        _stats("empty" if not content and not tool_calls else "success", status=resp.status_code, content_chars=len(content), tool_calls=len(tool_calls))
+        if return_message:
+            return {"role": "assistant", "content": content, "tool_calls": tool_calls}
+        return content
 
     async def _post_chat(body):
         # One POST with the shipping transport/timeout diagnostics. Both
