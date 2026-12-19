@@ -374,6 +374,17 @@ indistinguishable from a quiet room.
   with no explanation. `LiveTranscriptPanelTests` pins the scored and unscored
   wording and that the recording keeps running.
 
+### Listenable samples when the recogniser does not hear you
+The meter proves blocks were produced, not that the recogniser heard speech, and
+a VAD-rejected turn leaves no audio behind. `MEM_LIVE_SAVE_AUDIO=1` tees the PCM
+the proxy forwards to asr-mcp into `live-audio-<transcriptionId>-<timestamp>.wav`
+under `LOG_DIR` (16 kHz mono, the 8-byte legacy frame header stripped). That is
+the audio Silero actually judged, so playing it separates the two halves:
+speech-like audio points at the recogniser, over-levelled or garbled audio at the
+worklet's levelling. `WavSampleWriter` reserves the header and rewrites its sizes
+on close; a file cut mid-recording keeps zero sizes and will not play. Off by
+default: it grows with the length of every recording.
+
 ### A pause ends the stream; it does not hang up on it
 
 Pausing used to send the last audio block, sleep 0.8 s, and close the upstream

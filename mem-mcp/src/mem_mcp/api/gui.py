@@ -71,6 +71,7 @@ from matching_utils import (MergeDraftTooLarge, execute_merge,
 from live_notes import (
     LIVE_LANGUAGE_FALLBACK,
     LIVE_SEGMENT_SEPARATION_SEC,
+    WavSampleWriter,
     asr_segment,
     merge_segment_slice,
     segment_slice_continuation,
@@ -4338,6 +4339,9 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
     llm_ticker_task = None
     open_segment = {"value": None}
     audio_blocks = {"value": 0}
+    # Debug aid (MEM_LIVE_SAVE_AUDIO=1): the PCM forwarded upstream, kept as a
+    # playable WAV under LOG_DIR so a rejected turn can be listened to.
+    sample_writer = None
 
     async def close_upstream(wait_tail: bool = True):
         pass
@@ -4683,6 +4687,18 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
             asr_reader(upstream, offset, asr_quiet, asr_drained["event"])
         )
         audio_task = asyncio.create_task(audio_watchdog())
+        if mem.LIVE_SAVE_AUDIO:
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            sample_path = os.path.join(
+                mem.LOG_DIR, f"live-audio-{transcription_id}-{stamp}.wav")
+            try:
+                sample_writer = WavSampleWriter(sample_path)
+                mem.logger.info(
+                    f"live notes: saving microphone audio to {sample_path}")
+            except OSError as exc:
+                mem.logger.warning(
+                    f"live notes: could not open the audio sample "
+                    f"{sample_path}: {exc}")
 
         while True:
             message = await websocket.receive()
@@ -4698,6 +4714,18 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
                             f"live notes: audio forward failed for "
                             f"{transcription_id}: {type(exc).__name__}: {exc}"
                         )
+                    if sample_writer is not None:
+                        try:
+                            sample_writer.write(message["bytes"])
+                        except Exception as exc:  # noqa: BLE001 - debug aid only
+                            mem.logger.warning(
+                                f"live notes: could not write the audio sample "
+                                f"for {transcription_id}: {exc}")
+                            try:
+                                sample_writer.close()
+                            except Exception:  # noqa: BLE001
+                                pass
+                            sample_writer = None
                 continue
             text = message.get("text")
             if not text:
@@ -4811,6 +4839,13 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
             await close_upstream(wait_tail=True)
         except (asyncio.CancelledError, Exception):
             pass
+        if sample_writer is not None:
+            # Finalises the WAV header; without it the file has sizes of zero
+            # and no player will open it.
+            try:
+                await asyncio.to_thread(sample_writer.close)
+            except (asyncio.CancelledError, Exception):
+                pass
         try:
             await asyncio.wait_for(queue.join(), timeout=5)
         except (asyncio.CancelledError, Exception):

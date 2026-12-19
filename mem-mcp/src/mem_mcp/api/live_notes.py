@@ -1582,6 +1582,60 @@ def pause_flush_frames(silence_ms=None, sequence=0, sample_rate=None):
     return frames
 
 
+def wav_header(data_bytes: int, sample_rate: int = LIVE_ASR_SAMPLE_RATE) -> bytes:
+    """A canonical 44-byte WAV header for mono 16-bit PCM."""
+    channels, width = 1, 2
+    rate = int(sample_rate)
+    size = int(data_bytes)
+    return struct.pack(
+        "<4sI4s4sIHHIIHH4sI",
+        b"RIFF", 36 + size, b"WAVE",
+        b"fmt ", 16, 1, channels, rate,
+        rate * channels * width, channels * width, width * 8,
+        b"data", size,
+    )
+
+
+class WavSampleWriter:
+    """Append forwarded microphone audio to a WAV file that can be played back.
+
+    Debug aid for "the recogniser does not hear me": the file holds exactly the
+    PCM mem-mcp forwarded to asr-mcp (the 8-byte legacy frame header stripped),
+    so listening to it separates the two halves of the pipeline. Speech-like
+    audio means the browser side is fine and the recogniser is the suspect;
+    over-levelled or garbled audio points at the worklet's levelling.
+
+    The 44-byte header is reserved up front and rewritten on close, because the
+    data length is only known then. Writes are plain buffered file writes: the
+    stream is 32 KB/s, so this never meaningfully blocks the audio loop.
+    """
+
+    def __init__(self, path: str, sample_rate: int = LIVE_ASR_SAMPLE_RATE):
+        self.path = path
+        self.sample_rate = int(sample_rate)
+        self._data_bytes = 0
+        self._file = open(path, "wb")
+        self._file.write(b"\x00" * 44)
+
+    def write(self, frame: bytes) -> None:
+        """Store one wire frame: header stripped, PCM appended."""
+        payload = bytes(frame)[LIVE_AUDIO_HEADER.size:]
+        if not payload:
+            return
+        self._file.write(payload)
+        self._data_bytes += len(payload)
+
+    def close(self) -> None:
+        if self._file is None:
+            return
+        try:
+            self._file.seek(0)
+            self._file.write(wav_header(self._data_bytes, self.sample_rate))
+        finally:
+            self._file.close()
+            self._file = None
+
+
 class LivePriorityGate:
     """Per-user recording state and the generation counter that preempts jobs.
 

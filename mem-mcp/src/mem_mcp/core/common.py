@@ -291,6 +291,10 @@ LIVE_UNLOAD_ON_RECORD = os.getenv("MEM_LIVE_UNLOAD_ON_RECORD", "1") == "1"
 # (16-24 GB cards); 0 keeps the audio-first gate that preempts jobs and evicts
 # the live model when recording starts (4-8 GB cards).
 LIVE_BACKGROUND_SUMMARIZE = os.getenv("MEM_LIVE_BACKGROUND_SUMMARIZE", "0") == "1"
+# Debug aid for "the recogniser does not hear me": keep the PCM forwarded to
+# asr-mcp as listenable WAV files under LOG_DIR. Off by default -- it grows
+# with the length of every recording.
+LIVE_SAVE_AUDIO = os.getenv("MEM_LIVE_SAVE_AUDIO", "0") == "1"
 # Set MEM_SCOPE_BACKFILL=0 to skip the LLM scope backfill pass at startup.
 SCOPE_BACKFILL_ENABLED = os.getenv("MEM_SCOPE_BACKFILL", "1") == "1"
 SCOPE_BACKFILL_CONCURRENCY = int(os.getenv("MEM_SCOPE_CONCURRENCY", "3"))

@@ -3168,6 +3168,60 @@ class PauseTailTests(unittest.TestCase):
                           "its own tail had been transcribed")
 
 
+class WavSampleWriterTests(unittest.TestCase):
+    """The debug WAV is exactly what asr-mcp heard, and it is playable.
+
+    The file exists to answer "is it the browser or the recogniser?": it must
+    contain the forwarded PCM byte for byte (header stripped) and a correct
+    header, or listening to it proves nothing.
+    """
+
+    _route_source = AsrProxyTests._route_source
+
+    @staticmethod
+    def _frames():
+        import struct
+        header = ln.LIVE_AUDIO_HEADER
+        return [
+            header.pack(0, 0) + struct.pack("<4h", 100, -200, 300, -400),
+            header.pack(0, 1) + struct.pack("<2h", 500, -600),
+        ]
+
+    def test_the_file_is_a_mono_16k_wav_with_the_forwarded_pcm(self):
+        import os
+        import struct
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "sample.wav")
+            writer = ln.WavSampleWriter(path)
+            for frame in self._frames():
+                writer.write(frame)
+            writer.close()
+            with open(path, "rb") as handle:
+                blob = handle.read()
+
+        expected = b"".join(frame[8:] for frame in self._frames())
+        self.assertEqual(blob[:4], b"RIFF")
+        self.assertEqual(blob[8:12], b"WAVE")
+        channels, rate, byte_rate, block_align, bits = struct.unpack(
+            "<HIIHH", blob[22:36])
+        self.assertEqual((channels, rate, byte_rate, block_align, bits),
+                         (1, 16000, 32000, 2, 16))
+        self.assertEqual(blob[44:], expected,
+                         msg="the 8-byte frame header must not reach the WAV")
+        self.assertEqual(struct.unpack("<I", blob[40:44])[0], len(expected),
+                         msg="the data chunk size is rewritten on close")
+        self.assertEqual(struct.unpack("<I", blob[4:8])[0], 36 + len(expected))
+
+    def test_the_proxy_writes_forwarded_frames_and_finalises_on_stop(self):
+        route = self._route_source()
+        self.assertIn('sample_writer.write(message["bytes"])', route,
+                      msg="the WAV must store what was forwarded upstream")
+        self.assertIn("await asyncio.to_thread(sample_writer.close)", route,
+                      msg="without close the header keeps zero sizes and the "
+                          "file does not play")
+
+
 class StopCleanupTests(unittest.TestCase):
     """Stop must flush the tail and always finish teardown.
 
