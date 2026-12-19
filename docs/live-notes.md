@@ -1015,6 +1015,12 @@ the estimated prompt — with `MEM_LIVE_MIN_NUM_PREDICT` as a **refusal floor**,
 not a fixed budget. A selection below the floor is refused with a 400 naming the
 segment count and the estimate; the request is not attempted.
 
+Every live call sends `num_ctx = MEM_LIVE_CONTEXT_TOKENS`, so the window the
+budget is computed against is the window Ollama actually serves. The note
+endpoint was verified to accept tools and the JSON response format together
+(probe: HTTP 200 with a valid JSON answer), so the format is always passed
+rather than gated on whether tools are in use.
+
 ### A prompt is not a guard: the note's shape is checked
 
 `LIVE_SYSTEM_PROMPT` used to say *"Structure the note into multiple paragraphs
@@ -1201,6 +1207,19 @@ model will not call.
   Every note LLM call — incremental, compaction, re-format and rebuild — uses
   `MEM_LARGE_MODEL` / `MEM_LARGE_LLM_URL`; transcript reconstruction stays on
   `MEM_SMALL_MODEL` / `MEM_SMALL_LLM_URL`.
+- **A rebuild is single-pass over size-packed windows.** It packs the blocks by
+  size into as few windows as the note budget allows: the window is
+  `rebuild_window_chars` (the context minus the minimum answer reserve and the
+  rebuild reserve, floored at `MEM_LIVE_WINDOW`), block boundaries are ignored
+  because every block already ends on one, and a block is never split. It
+  carries no window turns as
+  history and clears the continuation history when it starts, so a later
+  window cannot inherit an earlier one's conversation. Every note-window call
+  passes the JSON response format, and the note structure is repaired at most
+  once, at the end, riding the last window's commit rather than each window's.
+  **Incremental updates are unchanged**: `mode:"unconsumed"` keeps the
+  pause-based windows, the continuation history and the per-window structure
+  repair.
 - Editing or deleting a raw segment whenever no recording is active (any
   transcription status) removes its speech from the reconstructed text,
   rederives affected blocks from remaining raw sources, and
