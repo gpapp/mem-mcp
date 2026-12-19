@@ -544,6 +544,8 @@ class JsonObjectEscapeTests(unittest.TestCase):
         self.assertEqual(ln._json_object('{"text": "a\\eb"}'), {"text": "a\\eb"})
 
     def test_truncated_json_still_fails(self):
+        # Not a RED test: this already passed on the base commit. It guards the
+        # sanitiser against becoming so tolerant that a cut-off answer parses.
         with self.assertRaises(ValueError) as caught:
             ln._json_object('{"text": "abc\\')
         self.assertIn("no JSON object", str(caught.exception))
@@ -557,6 +559,9 @@ class NoteResponseFormatTests(unittest.TestCase):
         self.assertEqual(schema["type"], "object")
         self.assertEqual(set(schema["required"]) - {"referencedFactIds"},
                          {"title", "text"})
+        self.assertNotIn("referencedFactIds", schema["required"])
+        self.assertEqual(schema["properties"]["referencedFactIds"],
+                         {"type": "array", "items": {"type": "string"}})
 
 
 class BudgetTests(unittest.TestCase):

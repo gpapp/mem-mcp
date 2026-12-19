@@ -4813,7 +4813,8 @@ class NoteFromTranscriptTests(unittest.TestCase):
             [block("b1", 1, 0, "hello", source_ids=["s1"])],
             note={"id": "note-1", "name": "Live notes", "text": ""})
         harness.run_job(harness.namespace())
-        self.assertIsNotNone(harness.calls[0]["response_format"])
+        self.assertEqual(harness.calls[0]["response_format"],
+                         ln.build_note_response_format())
 
     def test_note_job_passes_forced_language_to_note_prompt(self):
         blocks = [
