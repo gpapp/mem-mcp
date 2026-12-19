@@ -312,8 +312,9 @@ def db_list_transcriptions(user_id: str) -> list:
             MATCH (t:Transcription {userId: $userId})
             OPTIONAL MATCH (t)-[:HAS_SEGMENT]->(seg:TranscriptionSegment)
             WITH t, count(seg) AS segmentCount,
-                 coalesce(max(seg.endSec), 0.0) AS lastEnd,
-                 sum(CASE WHEN seg.consumedBy IS NULL THEN 1 ELSE 0 END) AS unconsumed
+                 max(coalesce(seg.endSec, 0.0)) AS lastEnd,
+                 sum(CASE WHEN seg IS NOT NULL AND seg.consumedBy IS NULL
+                          THEN 1 ELSE 0 END) AS unconsumed
             OPTIONAL MATCH (n:Fact {userId: $userId}) WHERE n.id = t.noteId
             RETURN """ + _TRANSCRIPTION_RETURN + """
             ORDER BY t.createdAt DESC
@@ -332,8 +333,9 @@ def db_get_transcription(transcription_id: str, user_id: str) -> Optional[dict]:
             MATCH (t:Transcription {id: $id, userId: $userId})
             OPTIONAL MATCH (t)-[:HAS_SEGMENT]->(seg:TranscriptionSegment)
             WITH t, count(seg) AS segmentCount,
-                 coalesce(max(seg.endSec), 0.0) AS lastEnd,
-                 sum(CASE WHEN seg.consumedBy IS NULL THEN 1 ELSE 0 END) AS unconsumed
+                 max(coalesce(seg.endSec, 0.0)) AS lastEnd,
+                 sum(CASE WHEN seg IS NOT NULL AND seg.consumedBy IS NULL
+                          THEN 1 ELSE 0 END) AS unconsumed
             OPTIONAL MATCH (n:Fact {userId: $userId}) WHERE n.id = t.noteId
             RETURN """ + _TRANSCRIPTION_RETURN,
             id=transcription_id, userId=user_id,
@@ -1173,9 +1175,10 @@ def db_transcription_state(transcription_id: str, user_id: str) -> Optional[dict
             MATCH (t:Transcription {id: $id, userId: $userId})
             OPTIONAL MATCH (t)-[:HAS_SEGMENT]->(seg:TranscriptionSegment)
             RETURN count(seg) AS segmentCount,
-                   coalesce(max(seg.seq), 0) AS maxSeq,
-                   coalesce(max(seg.endSec), 0.0) AS maxEnd,
-                   sum(CASE WHEN seg.consumedBy IS NULL THEN 1 ELSE 0 END) AS unconsumed
+                   max(coalesce(seg.seq, 0)) AS maxSeq,
+                   max(coalesce(seg.endSec, 0.0)) AS maxEnd,
+                   sum(CASE WHEN seg IS NOT NULL AND seg.consumedBy IS NULL
+                            THEN 1 ELSE 0 END) AS unconsumed
             """,
             id=transcription_id, userId=user_id,
         ).single()

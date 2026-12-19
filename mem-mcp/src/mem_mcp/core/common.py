@@ -203,7 +203,7 @@ def log_llm_stats(**fields) -> None:
 
 
 class _BenignScopeNotificationFilter(logging.Filter):
-    """Drop expected Neo4j UNRECOGNIZED notifications for optional scope schema.
+    """Drop expected Neo4j UNRECOGNIZED notifications for optional schema.
 
     The Client/Context labels and FOR_CLIENT/IN_CONTEXT relationship types only
     materialize once the first such node/relationship is created (via migration
@@ -212,17 +212,26 @@ class _BenignScopeNotificationFilter(logging.Filter):
     then. The 01G11 null-elimination notice from collect() over the optional
     scope match is likewise expected. Gated on both the status code and our
     identifiers so genuine schema warnings for anything else still surface.
+
+    The same applies to properties that are only written when they have a
+    value: a ``Deliverable`` keeps ``kind``/``deliveredAt`` absent until one is
+    set, and ``Transcription.reconstructedNoteChanges`` until pending note
+    corrections exist. Every read coalesces them, so 01N52 for exactly these
+    names is noise, not a typo.
     """
     # Both backticked (notification descriptions) and colon-prefixed (raw query
     # text, e.g. "(c:Client" / "[:HAS_CONTEXT]") forms are matched.
     _SUPPRESSED = ("`Context`", "`Client`", "`IN_CONTEXT`", "`FOR_CLIENT`", "`HAS_CONTEXT`",
                    ":Client", ":Context", ":IN_CONTEXT", ":FOR_CLIENT", ":HAS_CONTEXT")
+    _ABSENT_BY_DESIGN = ("`kind`", "`deliveredAt`", "`reconstructedNoteChanges`")
 
     def filter(self, record: logging.LogRecord) -> bool:
         try:
             msg = record.getMessage()
         except Exception:
             return True
+        if "01N52" in msg:
+            return not any(s in msg for s in self._ABSENT_BY_DESIGN)
         if "01N50" in msg or "01N51" in msg or "01G11" in msg:
             return not any(s in msg for s in self._SUPPRESSED)
         return True
