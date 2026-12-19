@@ -692,7 +692,7 @@ class ToolSchemaTests(unittest.TestCase):
         names = [tool["function"]["name"] for tool in ln.LIVE_TOOLS]
         self.assertEqual(sorted(names), [
             "append_note_block", "get_note_block", "lookup_fact",
-            "replace_note", "replace_note_block",
+            "replace_note_block",
         ])
 
     def test_every_schema_names_its_own_required_arguments(self):
@@ -715,7 +715,7 @@ class ToolSchemaTests(unittest.TestCase):
     def test_the_prompt_describes_every_tool(self):
         # A tool the prompt does not mention is a tool the model will not call.
         for name in ("lookup_fact", "get_note_block", "replace_note_block",
-                     "append_note_block", "replace_note"):
+                     "append_note_block"):
             self.assertIn(name, ln.LIVE_SYSTEM_PROMPT)
 
 
