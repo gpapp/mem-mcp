@@ -4437,6 +4437,8 @@ class _NoteJobHarness:
         self.mark_calls = []
         self.mark_block_calls = []
         self.release_calls = []
+        self.cleared_history = []
+        self.reformats = []
         self.consumed = set()
         self.list_block_calls = []
         self.candidate_calls = []
@@ -4445,6 +4447,11 @@ class _NoteJobHarness:
         self.tick = 0
         self.transcription_exists = True
         self.NoteJobDeferred = type("NoteJobDeferred", (RuntimeError,), {})
+
+    @property
+    def calls(self):
+        """The recorded live-LLM calls, under the name the plan's tests use."""
+        return self.llm_calls
 
     def now(self):
         self.tick += 1
@@ -4616,6 +4623,7 @@ class _NoteJobHarness:
             "prompt": prompt, "system": system, "num_predict": num_predict,
             "label": label, "subject": subject, "tools": tools,
             "model": model, "base_url": base_url,
+            "history_seed": copy.deepcopy(history_seed),
         })
         # Simulate a model that selects a template via tool before answering.
         if (self.simulate_template_selection and run_tool and tools
@@ -4720,8 +4728,8 @@ class _NoteJobHarness:
             _schedule_continuous_if_dirty=lambda *args: None,
             _history_messages_for_job=lambda *args, **kwargs: [],
             _remember_note_history=lambda *args, **kwargs: None,
-            clear_note_history=lambda *args, **kwargs: None,
-            _reformat_note=self._unexpected_reformat,
+            clear_note_history=self.clear_note_history,
+            _reformat_note=self.reformat_note,
             _compact_note=self._unexpected_compact,
             _now=self.now,
             _JOB_LOCK=threading.Lock(),
@@ -4732,8 +4740,12 @@ class _NoteJobHarness:
         )
         return namespace
 
-    async def _unexpected_reformat(self, *args, **kwargs):
-        return args[1]
+    async def reformat_note(self, job, note, allowed_ids):
+        self.reformats.append(copy.deepcopy(note))
+        return note
+
+    def clear_note_history(self, transcription_id):
+        self.cleared_history.append(transcription_id)
 
     async def _unexpected_compact(self, *args, **kwargs):
         return args[1]
@@ -4948,6 +4960,67 @@ class NoteFromTranscriptTests(unittest.TestCase):
             harness.mark_block_calls,
             [{"b1": 2}, {"b2": 3}],
         )
+
+    def _two_window_blocks(self, unnoted=False):
+        """Two blocks that cannot share one pinned rebuild window."""
+        # 10000 chars each: one fits a 12000-char rebuild window, two do not,
+        # so a rebuild runs exactly two windows.
+        noted = 0 if unnoted else 1
+        modified = 2 if unnoted else 1
+        return [
+            {**block("b1", 1, 0, "x" * 10000, source_ids=["s1"]),
+             "modifiedRevision": modified, "notedRevision": noted},
+            {**block("b2", 2, 10, "y" * 10000, source_ids=["s2"]),
+             "modifiedRevision": modified, "notedRevision": noted},
+        ]
+
+    @staticmethod
+    def _wall_reply():
+        """A note answer that is one long block of prose (a structure problem)."""
+        return json.dumps({
+            "title": "Kickoff",
+            "text": "The layer will generate " * 40,
+            "referencedFactIds": [],
+        })
+
+    def test_rebuild_does_not_carry_window_turns(self):
+        # two size-packed windows; the harness records history_seed per call
+        harness = _NoteJobHarness(
+            self._two_window_blocks(),
+            note={"id": "note-1", "name": "Live notes", "text": ""},
+            llm_reply=self._wall_reply())
+        namespace = harness.namespace()
+        namespace["rebuild_window_chars"] = lambda: 12000
+        harness.run_job(namespace, mode="all")
+        self.assertGreaterEqual(len(harness.calls), 2)
+        self.assertEqual(harness.calls[1]["history_seed"], [])
+
+    def test_rebuild_clears_the_continuation_cache(self):
+        harness = _NoteJobHarness(
+            self._two_window_blocks(),
+            note={"id": "note-1", "name": "Live notes", "text": ""},
+            llm_reply=self._wall_reply())
+        namespace = harness.namespace()
+        namespace["rebuild_window_chars"] = lambda: 12000
+        harness.run_job(namespace, mode="all")
+        self.assertEqual(harness.cleared_history, ["tr-1"])
+
+    def test_rebuild_reformats_once_after_the_last_window(self):
+        harness = _NoteJobHarness(
+            self._two_window_blocks(),
+            note={"id": "note-1", "name": "Live notes", "text": ""},
+            llm_reply=self._wall_reply())
+        namespace = harness.namespace()
+        namespace["rebuild_window_chars"] = lambda: 12000
+        harness.run_job(namespace, mode="all")
+        self.assertEqual(len(harness.reformats), 1)
+
+    def test_incremental_still_carries_history_and_reformats_per_window(self):
+        harness = _NoteJobHarness(
+            self._two_window_blocks(unnoted=True),
+            llm_reply=self._wall_reply())
+        harness.run_job(harness.namespace(), mode="unconsumed")
+        self.assertTrue(harness.calls[1]["history_seed"])
 
     def test_note_commit_marks_block_revision_only_on_success(self):
         blocks = [

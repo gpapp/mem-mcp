@@ -4216,6 +4216,11 @@ async def _refresh_note(job: dict) -> None:
     system_prompt = note_system_prompt(client_name, context_name, template_state["text"])
     existing = db_get_note_for_transcription(transcription_id, user_id)
     rebuilding = job["mode"] == "all"
+    if rebuilding:
+        # A rebuild starts from the whole transcript, never from an earlier
+        # conversation. Drop the continuation cache so a stale seed cannot
+        # resurface in a later incremental job either.
+        clear_note_history(transcription_id)
     note_id = existing["id"] if existing else None
     if rebuilding:
         superseded = []
@@ -4568,9 +4573,13 @@ async def _refresh_note(job: dict) -> None:
             result["title"] = note_state["title"]
         # The model answers a single dense paragraph often enough that the note
         # reached the reader as a wall. The prompt is not a guard: check the
-        # answer, and re-format it once when it has no structure to render.
+        # answer, and re-format it once when it has no structure to render. A
+        # rebuild repairs the structure once, at the end: every window commits
+        # as it completes, so the repair has to ride the last window's commit
+        # or the repaired text would never be written. An incremental job
+        # keeps the per-window repair.
         problem = note_structure_problem(result["text"])
-        if problem:
+        if problem and (not rebuilding or window_index == len(windows)):
             logger.warning(
                 "live notes: %s; re-formatting the note for %s",
                 problem, transcription_id,
@@ -4636,14 +4645,15 @@ async def _refresh_note(job: dict) -> None:
         referenced = [
             {"id": cid, "name": ""} for cid in result["referencedFactIds"]
         ]
-        history = list(history) + [
-            {"role": "user", "content": prompt},
-            assistant_note_turn(result),
-        ]
-        _remember_note_history(
-            transcription_id, user_id, transcription,
-            working, result["referencedFactIds"], history,
-        )
+        if not rebuilding:
+            history = list(history) + [
+                {"role": "user", "content": prompt},
+                assistant_note_turn(result),
+            ]
+            _remember_note_history(
+                transcription_id, user_id, transcription,
+                working, result["referencedFactIds"], history,
+            )
     clear_changes = globals().get("db_clear_transcript_note_changes")
     if callable(clear_changes) and (rebuilding or superseded):
         try:

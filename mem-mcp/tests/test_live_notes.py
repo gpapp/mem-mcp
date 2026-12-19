@@ -2748,7 +2748,10 @@ class JobContractTests(unittest.TestCase):
         self.assertIn("history_chars=live_history_chars(history)", body)
         self.assertIn('if not budget["ok"] and history:', body)
         budget_idx = body.index("history_chars=live_history_chars(history)")
-        reset_idx = body.index("clear_note_history(transcription_id)")
+        # A rebuild also clears the continuation cache at the top of the job;
+        # this test pins the budget-driven reset, so search after the count.
+        reset_idx = body.index("clear_note_history(transcription_id)",
+                               budget_idx)
         raise_idx = body.index("raise LiveNoteTooLong(")
         self.assertLess(budget_idx, reset_idx,
                         msg="history must be counted before any reset decision")
