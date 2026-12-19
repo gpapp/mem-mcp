@@ -74,6 +74,9 @@ services:
       - MEM_TINY_API_KEY=${MEM_TINY_API_KEY:-}
       - MEM_SMALL_API_KEY=${MEM_SMALL_API_KEY:-}
       - MEM_LARGE_API_KEY=${MEM_LARGE_API_KEY:-}
+      - MEM_LARGE_TEMPERATURE=${MEM_LARGE_TEMPERATURE:-}
+      - MEM_LARGE_TOP_P=${MEM_LARGE_TOP_P:-}
+      - MEM_LARGE_MAX_TOKENS=${MEM_LARGE_MAX_TOKENS:-}
       - MEM_TINY_MODEL=${MEM_TINY_MODEL:-granite3.3:2b}
       - MEM_SMALL_MODEL=${MEM_SMALL_MODEL:-hf.co/google/gemma-4-E2B-it-qat-q4_0-gguf:latest}
       - MEM_LARGE_MODEL=${MEM_LARGE_MODEL:-gemma4:26b-a4b-it-q4_K_M}

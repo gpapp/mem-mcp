@@ -251,6 +251,22 @@ TINY_API_KEY  = os.getenv("MEM_TINY_API_KEY")  or ""
 SMALL_API_KEY = os.getenv("MEM_SMALL_API_KEY") or ""
 LARGE_API_KEY = os.getenv("MEM_LARGE_API_KEY") or ""
 
+def _opt_float(name):
+    v = os.getenv(name)
+    if v is None or str(v).strip() == "": return None
+    try: return float(v)
+    except Exception: return None
+
+def _opt_int(name):
+    v = os.getenv(name)
+    if v is None or str(v).strip() == "": return None
+    try: return int(v)
+    except Exception: return None
+
+LARGE_TEMPERATURE = _opt_float("MEM_LARGE_TEMPERATURE")
+LARGE_TOP_P = _opt_float("MEM_LARGE_TOP_P")
+LARGE_MAX_TOKENS = _opt_int("MEM_LARGE_MAX_TOKENS")
+
 EMBED_MODEL = os.getenv("MEM_EMBEDDER_MODEL", "nomic-embed-text")
 # Chat model tiers (see docs/critical-config.md): tiny=extraction,
 # small=classification/formatting, large=merge+live note synthesis/reconstruction.
@@ -1123,14 +1139,25 @@ async def get_llm_response(prompt: str, system: str = "", model: str = "",
         log_llm_stats(**fields)
 
     if resolved_provider == "openai":
+        # Apply tier defaults for OpenAI-compatible large model when caller
+        # didn't specify them explicitly.
+        temp = body_options.get("temperature", 0.0)
+        if "temperature" not in (options or {}) and LARGE_TEMPERATURE is not None:
+            temp = LARGE_TEMPERATURE
         openai_body = {
             "model": resolved_model,
             "messages": messages,
             "stream": False,
-            "temperature": body_options.get("temperature", 0.0),
+            "temperature": temp,
         }
-        if num_predict > 0:
-            openai_body["max_tokens"] = num_predict
+        top_p = body_options.get("top_p", LARGE_TOP_P)
+        if "top_p" not in (options or {}) and LARGE_TOP_P is not None:
+            top_p = LARGE_TOP_P
+        if top_p is not None:
+            openai_body["top_p"] = top_p
+        max_tok = num_predict if num_predict > 0 else LARGE_MAX_TOKENS
+        if max_tok and max_tok > 0:
+            openai_body["max_tokens"] = max_tok
         if tools:
             openai_body["tools"] = list(tools)
         if format is not None:
