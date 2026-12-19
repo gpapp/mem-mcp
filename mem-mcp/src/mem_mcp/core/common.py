@@ -474,6 +474,14 @@ def _model_url_pairs() -> list[tuple[str, str]]:
     return out
 
 
+def _provider_for_url(url: str) -> str:
+    u = (url or "").rstrip("/")
+    for prov, cfg in ((TINY_PROVIDER, TINY_LLM_URL), (SMALL_PROVIDER, SMALL_LLM_URL), (LARGE_PROVIDER, LARGE_LLM_URL)):
+        if u == (cfg or "").rstrip("/"):
+            return (prov or "ollama").strip().lower()
+    return "ollama"
+
+
 async def ensure_ollama_models() -> None:
     """Ensure every configured model is available on its endpoint before startup."""
     by_url: dict[str, list[str]] = {}
@@ -481,6 +489,9 @@ async def ensure_ollama_models() -> None:
         by_url.setdefault(url, []).append(model)
 
     for url, models in by_url.items():
+        if _provider_for_url(url) != "ollama":
+            logger.warning(f"Skipping Ollama model ensure for non-ollama provider at {url}: {models}")
+            continue
         if not wait_for_service(url, f"Ollama ({url})"):
             raise RuntimeError(f"LLM endpoint is not reachable at {url}")
 
@@ -586,6 +597,7 @@ async def fetch_ollama_status() -> dict:
     urls = [OLLAMA_URL]
     if LARGE_LLM_URL.rstrip("/") != OLLAMA_URL.rstrip("/"):
         urls.append(LARGE_LLM_URL.rstrip("/"))
+    urls = [u for u in urls if _provider_for_url(u) == "ollama"]
 
     version = None
     merged_tags: list[dict] = []
