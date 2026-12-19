@@ -40,6 +40,7 @@ import sessions as vault_sessions
 from common import (
     ASR_WS_URL,
     LARGE_MODEL, LARGE_LLM_URL, LIVE_BACKGROUND_SUMMARIZE,
+    SMALL_MODEL, SMALL_LLM_URL,
     get_llm_response, get_neo4j, logger, publish_db_event,
 )
 from asr_corrections import apply_corrections, normalise_rule
@@ -3230,6 +3231,7 @@ async def _refresh_transcript(job: dict) -> None:
                 label=job_label,
                 subject="transcript",
                 response_format=response_format,
+                model=SMALL_MODEL, base_url=SMALL_LLM_URL,
             )
         except LiveNoteError as exc:
             if not editable_prior:
@@ -3259,6 +3261,7 @@ async def _refresh_transcript(job: dict) -> None:
                 subject="transcript",
                 response_format=build_reconstruct_response_format(
                     len(window), 0),
+                model=SMALL_MODEL, base_url=SMALL_LLM_URL,
             )
         parsed = parsed_result.get("blocks") or []
         dropped_prior_ids = set(parsed_result.get("droppedBlockIds") or [])
@@ -3512,7 +3515,8 @@ async def _call_live_llm(job: dict, prompt: str, system: str,
                          num_predict: int, parse=None, tools=None,
                          run_tool=None, refresh_prompt=None,
                          history_seed=None, label: str = "",
-                         subject: str = "note", response_format=None):
+                         subject: str = "note", response_format=None,
+                         model: str = None, base_url: str = None):
     """One model call whose LLM phase the priority gate can cancel.
 
     The cancellation hook is registered **only around this call** and cleared
@@ -3599,8 +3603,8 @@ async def _call_live_llm(job: dict, prompt: str, system: str,
         for round_index in range(rounds + 1):
             message = await get_llm_response(
                 prompt,
-                model=LARGE_MODEL,
-                base_url=LARGE_LLM_URL,
+                model=model or LARGE_MODEL,
+                base_url=(LARGE_LLM_URL if base_url is None else base_url),
                 num_predict=budget_tokens,
                 options=sampling,
                 tools=tools or None,

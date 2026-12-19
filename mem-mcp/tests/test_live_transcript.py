@@ -1770,6 +1770,7 @@ class _TranscriptJobHarness:
             "LIVE_BACKGROUND_SUMMARIZE": self.background,
             "LIVE_WINDOW": 6000,
             "LARGE_MODEL": "test-model", "LARGE_LLM_URL": "http://ollama:11434",
+            "SMALL_MODEL": "test-small-model", "SMALL_LLM_URL": "http://ollama:11434",
             "LIVE_SAMPLING": dict(ln.LIVE_SAMPLING),
             "LIVE_SAMPLING_RETRY": dict(ln.LIVE_SAMPLING_RETRY),
             "LIVE_TOOL_ROUNDS": 0,
