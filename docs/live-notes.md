@@ -101,10 +101,11 @@ while recording — never continuous note updates.
   A start refusal (no speech, `LiveNoteTooLong`, unexpected error) is logged at
   WARNING rather than raised into the segment writer loop.
 - **No note updates run while recording.** Automatic updates are not triggered
-  by segment storage, and manual `POST .../summarize` / `.../reprocess` /
-  `.../regenerate` are refused with `409` (`RecordingActiveError("Note updates
-  run when the recording is paused.")`) in both background modes; the
-  dashboard disables
+  by segment storage, and manual `POST .../summarize` / `.../reprocess` are
+  refused with `409` (`RecordingActiveError("Note updates run when the recording
+  is paused.")`), as is `.../regenerate` (`RecordingActiveError("Transcript
+  regeneration runs when the recording is paused.")`), in both background
+  modes; the dashboard disables
   **Update now** and **Rebuild note** while recording. A note job already
   running when recording resumes may finish in background mode, as before, but
   it starts no new note pass until paused.
@@ -284,9 +285,10 @@ the serialized jobs; `live_notes.py` remains stdlib-only.
   deleted speech disappears from `reconstructedText`, then reconstructs from the
   remaining raw text. While recording in background mode, reconstruction
   reschedules through the debounce; with background mode off it stays dirty for
-  pause. While paused (and the gate is not recording), reconstruction commits
-  and then automatically chains the incremental note update so the paused note
-  reflects the correction without re-summarising unchanged speech.
+  pause. Whenever no recording is active (the gate is free, whatever the
+  transcription status), reconstruction commits and then automatically chains
+  the incremental note update so the note reflects the correction without
+  re-summarising unchanged speech.
 - **Guards.** Segment edit/delete returns `409` while a transcript job is
   queued/running (`A transcript reconstruction is running. Wait for it to
   finish before editing segments.`). Deleting a transcription returns `409`
@@ -1187,7 +1189,7 @@ model will not call.
   reconstruct-then-note pipeline a pause uses (`schedule_note_pipeline(...,
   "unconsumed")`). The transcript is regenerated from raw evidence before the
   note is updated, so manual transcript edits are replaced (the confirmation
-  says so). It refuses while the gate is held, and a second press merges into
+  says so). It refuses while recording is active, and a second press merges into
   the running pipeline's pending pass.
 - **Rebuild note** calls `reprocess {mode:"all"}`. It releases the old
   consumption markers, resets `notedRevision` on blocks, drops continuation
@@ -1196,7 +1198,7 @@ model will not call.
   which is what the confirmation says. `mode:"unconsumed"` is the pause
   behaviour. While dirty segments remain, a paused manual action chains
   reconstruction before the note job; an active transcript job answers `409`.
-  Every note LLM call - incremental, compaction, re-format and rebuild - uses
+  Every note LLM call — incremental, compaction, re-format and rebuild — uses
   `MEM_LARGE_MODEL` / `MEM_LARGE_LLM_URL`; transcript reconstruction stays on
   `MEM_SMALL_MODEL` / `MEM_SMALL_LLM_URL`.
 - Editing or deleting a raw segment whenever no recording is active (any
