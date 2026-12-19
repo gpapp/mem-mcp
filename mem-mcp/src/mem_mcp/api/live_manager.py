@@ -39,7 +39,7 @@ import httpx
 import sessions as vault_sessions
 from common import (
     ASR_WS_URL,
-    LIVE_MODEL, LIVE_BACKGROUND_SUMMARIZE,
+    LARGE_MODEL, LARGE_LLM_URL, LIVE_BACKGROUND_SUMMARIZE,
     get_llm_response, get_neo4j, logger, publish_db_event,
 )
 from asr_corrections import apply_corrections, normalise_rule
