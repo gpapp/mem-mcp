@@ -834,10 +834,14 @@ def _json_object(raw) -> dict:
     end = text.rfind("}")
     if start < 0 or end <= start:
         raise LiveNoteError("the model answer contained no JSON object")
+    payload = text[start:end + 1]
     try:
-        value = json.loads(text[start:end + 1])
-    except (ValueError, TypeError) as exc:
-        raise LiveNoteError(f"the model answer was not valid JSON: {exc}") from exc
+        value = json.loads(payload)
+    except (ValueError, TypeError):
+        try:
+            value = json.loads(payload, strict=False)
+        except (ValueError, TypeError) as exc:
+            raise LiveNoteError(f"the model answer was not valid JSON: {exc}") from exc
     if not isinstance(value, dict):
         raise LiveNoteError("the model answer was not a JSON object")
     return value
