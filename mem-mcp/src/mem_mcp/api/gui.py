@@ -3681,7 +3681,8 @@ async def api_delete_live_segment(request: Request, transcription_id: str,
         if not deleted:
             return False, None
         # Deliberately allowed even when the segment is already in a note: the
-        # note keeps its text snapshot, which the UI warns about before asking.
+        # invalidation records the superseded block and the next incremental
+        # note update removes or rewrites its section.
         invalidation = mem.db_invalidate_transcript_segments(
             transcription_id, user_id, [segment_id])
         return True, invalidation

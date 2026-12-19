@@ -947,14 +947,18 @@ join, the per-run timestamp, the `,.` cleanup, the quote case, the empty turn an
 the capitalisation, and asserts `build_live_prompt` shows one line per run;
 re-injecting the per-segment render fails four of them.
 
-### The prompt is four blocks and the output is validated
+### The prompt is four blocks (five for a correction) and the output is validated
 
 `build_live_prompt` emits exactly: the existing note (title + markdown), the
 unconsumed reconstructed blocks (adapted into note segments by
 `blocks_to_note_segments`, carrying their raw source ids), the titles this note
-already references, and the candidate titles it may reference. **Fact bodies are
-never sent** — the note is supposed to be the user's summary, not a second copy
-of the vault.
+already references, and the candidate titles it may reference. When a raw
+segment edit or deletion reopened noted speech, an extra `REMOVED OR EDITED
+SPEECH` block is inserted between the note and the new transcript, carrying the
+superseded block snapshot so the model can remove a deleted section or rewrite
+an edited one; `format_superseded_segments` labels each passage `REMOVED` or
+`EDITED`. **Fact bodies are never sent** — the note is supposed to be the
+user's summary, not a second copy of the vault.
 
 Candidates are scoped to the transcription's **primary client**: `FOR_CLIENT`
 edges to that client, plus `IN_CONTEXT` edges to the selected project. They
@@ -1155,8 +1159,17 @@ model will not call.
 - Editing or deleting a raw segment while paused removes its speech from the
   reconstructed text, rederives affected blocks from remaining raw sources, and
   chains an incremental note refresh; while recording it only marks/reconstructs
-  in background mode (or stays dirty for pause with the flag off). The note keeps
-  its text snapshot until that refresh commits.
+  in background mode (or stays dirty for pause with the flag off). When the
+  affected block had already been noted, invalidation (and a reconstruction pass
+  that drops/rewrites a noted block) appends its old snapshot to
+  `:Transcription.reconstructedNoteChanges` (`action` `edited` or `removed`).
+  The next incremental note job receives those snapshots in the `REMOVED OR
+  EDITED SPEECH` prompt block as well as any unnoted blocks, and still runs when
+  a deletion leaves no unnoted speech at all, so the note's corresponding
+  section is removed or corrected. The pending snapshots are cleared only after
+  the complete note job commits; a failed job leaves them for retry. A full
+  rebuild ignores and clears them because it rewrites the note from current
+  blocks.
 - The Live tab receives job/gate/transcript status as SSE messages
   (`live_note_job`, `live_note_updated`, `live_transcript_updated`,
   `live_transcript_job`, `live_gate_released`, `live_gate_state`) and refreshes

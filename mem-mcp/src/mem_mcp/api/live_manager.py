@@ -1593,6 +1593,114 @@ def db_clear_transcript_segment_consumption(
     return int(row["cleared"] or 0) if row else 0
 
 
+def _normalise_note_changes(raw) -> list:
+    """Decode the pending note-correction snapshot list from a graph value."""
+    if isinstance(raw, list):
+        value = raw
+    else:
+        try:
+            value = json.loads(str(raw or "[]"))
+        except (TypeError, ValueError):
+            return []
+    if not isinstance(value, list):
+        return []
+    changes = []
+    for item in value:
+        if not isinstance(item, dict):
+            continue
+        text = str(item.get("text") or "").strip()
+        block_id = str(item.get("blockId") or "").strip()
+        if not text and not block_id:
+            continue
+        action = str(item.get("action") or "").strip().lower()
+        if action != "removed":
+            action = "edited"
+        changes.append({
+            "blockId": block_id,
+            "speaker": str(item.get("speaker") or ""),
+            "startSec": item.get("startSec", 0),
+            "endSec": item.get("endSec", 0),
+            "text": str(item.get("text") or ""),
+            "sourceSegmentIds": [
+                str(sid) for sid in (item.get("sourceSegmentIds") or [])
+                if str(sid).strip()
+            ],
+            "action": action,
+        })
+    return changes
+
+
+def db_get_transcript_note_changes(transcription_id: str,
+                                   user_id: str) -> list:
+    """Old noted speech awaiting reconciliation with the next note update."""
+    driver = _require_driver()
+    with driver.session() as s:
+        row = s.run(
+            """
+            MATCH (t:Transcription {id: $id, userId: $userId})
+            RETURN t.reconstructedNoteChanges AS changes
+            """,
+            id=transcription_id, userId=user_id,
+        ).single()
+    if not row:
+        return []
+    return _normalise_note_changes(row.get("changes"))
+
+
+def db_append_transcript_note_changes(
+        transcription_id: str, user_id: str, changes: list) -> list:
+    """Persist superseded noted blocks for the next incremental note job."""
+    incoming = _normalise_note_changes(changes)
+    if not incoming:
+        return db_get_transcript_note_changes(transcription_id, user_id)
+    driver = _require_driver()
+    with driver.session() as s:
+        row = s.run(
+            """
+            MATCH (t:Transcription {id: $id, userId: $userId})
+            RETURN t.reconstructedNoteChanges AS changes
+            """,
+            id=transcription_id, userId=user_id,
+        ).single()
+        if not row:
+            return []
+        merged = _normalise_note_changes(row.get("changes"))
+        seen = {
+            (item["blockId"], item["text"].strip()) for item in merged
+        }
+        for item in incoming:
+            key = (item["blockId"], item["text"].strip())
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(item)
+        s.run(
+            """
+            MATCH (t:Transcription {id: $id, userId: $userId})
+            SET t.reconstructedNoteChanges = $changes
+            """,
+            id=transcription_id, userId=user_id,
+            changes=json.dumps(merged, ensure_ascii=False),
+        )
+    return merged
+
+
+def db_clear_transcript_note_changes(transcription_id: str,
+                                     user_id: str) -> int:
+    """Clear pending note corrections once a note update has committed."""
+    driver = _require_driver()
+    with driver.session() as s:
+        row = s.run(
+            """
+            MATCH (t:Transcription {id: $id, userId: $userId})
+            SET t.reconstructedNoteChanges = '[]'
+            RETURN count(t) AS cleared
+            """,
+            id=transcription_id, userId=user_id,
+        ).single()
+    return int(row["cleared"] or 0) if row else 0
+
+
 def db_invalidate_transcript_segments(
         transcription_id: str, user_id: str, segment_ids: list,
         keep_blocks: bool = False) -> dict:
@@ -1670,12 +1778,15 @@ def db_invalidate_transcript_segments(
         removed_block_ids = []
         reset_ids = []
         reset_seen = set()
+        changed_noted_blocks = []
         for block in original_blocks:
             source_ids = [str(sid) for sid in (block.get("sourceSegmentIds") or [])
                           if sid]
             if not input_set.intersection(source_ids):
                 new_blocks.append(block)
                 continue
+            if int(block.get("notedRevision") or 0) > 0:
+                changed_noted_blocks.append(block)
             for sid in source_ids:
                 if sid not in reset_seen:
                     reset_seen.add(sid)
@@ -1718,6 +1829,49 @@ def db_invalidate_transcript_segments(
             base_revision=int(transcript.get("revision") or 0),
         )
         if committed is not None:
+            if changed_noted_blocks:
+                dirty_set = set(dirty_ids)
+                note_changes = []
+                for block in changed_noted_blocks:
+                    source_ids = [
+                        str(sid) for sid in (block.get("sourceSegmentIds") or [])
+                        if sid
+                    ]
+                    remaining = [
+                        sid for sid in source_ids if sid not in input_set
+                    ]
+                    affected_inputs = [
+                        sid for sid in source_ids if sid in input_set
+                    ]
+                    action = (
+                        "edited"
+                        if remaining or any(sid in dirty_set
+                                            for sid in affected_inputs)
+                        else "removed"
+                    )
+                    text = str(block.get("text") or "").strip()
+                    if not text:
+                        continue
+                    note_changes.append({
+                        "blockId": str(block.get("id") or "").strip(),
+                        "speaker": str(block.get("speaker") or ""),
+                        "startSec": block.get("startSec", 0),
+                        "endSec": block.get("endSec", 0),
+                        "text": text,
+                        "sourceSegmentIds": source_ids,
+                        "action": action,
+                    })
+                append_changes = globals().get(
+                    "db_append_transcript_note_changes")
+                if note_changes and callable(append_changes):
+                    try:
+                        append_changes(
+                            transcription_id, user_id, note_changes)
+                    except Exception as exc:  # noqa: BLE001 -- commit succeeded
+                        logger.warning(
+                            "live transcript: could not record pending note "
+                            "corrections for %s: %s",
+                            transcription_id, exc)
             return {
                 "dirtySegmentIds": dirty_ids,
                 "removedBlockIds": removed_block_ids,
@@ -1879,7 +2033,8 @@ def release_note_segments(note_id: str, user_id: str) -> int:
     a note from the Memories tab would leave every segment it used marked as
     consumed, and the next pause would summarise nothing — the vault would look
     as if the transcript had been lost. Linked transcriptions also clear every
-    block's ``notedRevision`` so the next note job can rebuild from the blocks.
+    block's ``notedRevision`` and pending note-correction snapshots so the next
+    note job can rebuild from the blocks without a stale deletion prompt.
     """
     driver = _require_driver()
     with driver.session() as s:
@@ -1896,7 +2051,8 @@ def release_note_segments(note_id: str, user_id: str) -> int:
             """
             MATCH (t:Transcription {noteId: $noteId, userId: $userId})
             REMOVE t.noteId
-            SET t.updatedAt = datetime()
+            SET t.updatedAt = datetime(),
+                t.reconstructedNoteChanges = '[]'
             RETURN t.id AS id
             """,
             noteId=note_id, userId=user_id,
@@ -2354,7 +2510,8 @@ def db_reset_dead_session_statuses() -> dict:
 
 def _preflight_prompt(transcription: dict, note, segments: list,
                       referenced: list, candidates: list,
-                      rebuilding: bool = False) -> dict:
+                      rebuilding: bool = False,
+                      superseded: Optional[list] = None) -> dict:
     """Compute the first window's prompt and budget before any job starts.
 
     The refusal has to happen on the request, not inside the task: a prompt too
@@ -2374,6 +2531,7 @@ def _preflight_prompt(transcription: dict, note, segments: list,
         context=transcription.get("contextName") or "",
         language=transcription.get("language") or "",
         template_instructions=template_text,
+        superseded=superseded,
     )
     budget = live_output_budget(len(prompt))
     if not budget["ok"]:
@@ -2431,14 +2589,24 @@ def start_note_job(transcription_id: str, user_id: str,
         only_unnoted=(mode == "unconsumed"),
     )
     segments = blocks_to_note_segments(blocks)
-    if not segments:
+    rebuilding = mode == "all"
+    superseded = []
+    if not rebuilding:
+        get_changes = globals().get("db_get_transcript_note_changes")
+        if callable(get_changes):
+            try:
+                superseded = get_changes(transcription_id, user_id) or []
+            except Exception as exc:  # noqa: BLE001 -- best effort snapshot
+                logger.warning(
+                    "live notes: could not read pending note corrections "
+                    "for %s: %s", transcription_id, exc)
+    if not segments and not superseded:
         raise ValueError(
             "There is no transcript speech to summarise yet."
             if mode == "unconsumed" else
             "This transcription has no transcript blocks to rebuild from."
         )
 
-    rebuilding = mode == "all"
     referenced = [] if rebuilding else db_get_note_references(
         note["id"], user_id) if note else []
     windows = segment_windows(segments)
@@ -2449,7 +2617,8 @@ def start_note_job(transcription_id: str, user_id: str,
         referenced_ids=[item["id"] for item in referenced],
     )
     _preflight_prompt(transcription, note, first_window, referenced,
-                      candidates, rebuilding=rebuilding)
+                      candidates, rebuilding=rebuilding,
+                      superseded=superseded)
 
     job = {
         "transcriptionId": transcription_id,
@@ -2461,6 +2630,7 @@ def start_note_job(transcription_id: str, user_id: str,
         "baseStatus": transcription.get("status") or "idle",
         "noteId": note["id"] if note else None,
         "blocks": {},
+        "superseded": list(superseded),
         "consumedSegments": 0,
         "consumedIds": [],
         "changed": False,
@@ -2726,7 +2896,17 @@ async def _run_pause_pipeline(transcription_id: str, user_id: str,
                 blocks = db_list_transcript_blocks(
                     transcription_id, user_id,
                     only_unnoted=(mode == "unconsumed"))
-                if not blocks:
+                pending_changes = []
+                if mode != "all":
+                    get_changes = globals().get(
+                        "db_get_transcript_note_changes")
+                    if callable(get_changes):
+                        try:
+                            pending_changes = get_changes(
+                                transcription_id, user_id) or []
+                        except Exception:  # noqa: BLE001 -- best effort
+                            pending_changes = []
+                if not blocks and not pending_changes:
                     logger.info(
                         "live transcript: pause pipeline found no unnoted "
                         "transcript blocks for %s", transcription_id)
@@ -3472,6 +3652,43 @@ async def _refresh_transcript(job: dict) -> None:
             raise TranscriptCommitConflict(
                 "the transcript changed while committing a reconstruction window")
         if dropped:
+            note_changes = []
+            for existing in dropped:
+                if not isinstance(existing, dict):
+                    continue
+                if int(existing.get("notedRevision") or 0) <= 0:
+                    continue
+                text = str(existing.get("text") or "").strip()
+                if not text:
+                    continue
+                block_id = str(existing.get("id") or "").strip()
+                source_ids = [
+                    str(sid) for sid in (existing.get("sourceSegmentIds") or [])
+                    if sid
+                ]
+                explicit_drop = (
+                    block_id in dropped_prior_ids
+                    and not (set(source_ids) & window_ids)
+                )
+                note_changes.append({
+                    "blockId": block_id,
+                    "speaker": str(existing.get("speaker") or ""),
+                    "startSec": existing.get("startSec", 0),
+                    "endSec": existing.get("endSec", 0),
+                    "text": text,
+                    "sourceSegmentIds": source_ids,
+                    "action": "removed" if explicit_drop else "edited",
+                })
+            append_changes = globals().get("db_append_transcript_note_changes")
+            if note_changes and callable(append_changes):
+                try:
+                    append_changes(transcription_id, user_id, note_changes)
+                except Exception as exc:  # noqa: BLE001 -- commit succeeded
+                    logger.warning(
+                        "live transcript: could not record pending note "
+                        "corrections for %s after commit: %s",
+                        transcription_id, exc)
+        if dropped:
             reopen_ids = []
             seen_reopen = set()
             for existing in dropped:
@@ -3936,6 +4153,18 @@ async def _refresh_note(job: dict) -> None:
     existing = db_get_note_for_transcription(transcription_id, user_id)
     rebuilding = job["mode"] == "all"
     note_id = existing["id"] if existing else None
+    if rebuilding:
+        superseded = []
+    elif "superseded" in job:
+        superseded = list(job.get("superseded") or [])
+    else:
+        superseded = []
+        get_changes = globals().get("db_get_transcript_note_changes")
+        if callable(get_changes):
+            try:
+                superseded = get_changes(transcription_id, user_id) or []
+            except Exception:  # noqa: BLE001 -- best effort snapshot
+                superseded = []
 
     if rebuilding and note_id:
         # Rebuild-in-place releases the old consumption markers before the
@@ -3983,6 +4212,10 @@ async def _refresh_note(job: dict) -> None:
             windows = segment_windows(segments)
     else:
         windows = segment_windows(segments)
+    if not windows and superseded:
+        # A deletion can reopen the note without leaving any unnoted speech;
+        # the correction pass still needs one model turn to remove the section.
+        windows = [[]]
     if not windows:
         raise ValueError("there is no speech to summarise")
 
@@ -4036,6 +4269,9 @@ async def _refresh_note(job: dict) -> None:
     window_index = 0
     for window in windows:
         window_index += 1
+        window_superseded = (
+            superseded if window_index == 1 and superseded else None
+        )
         if not _still_current(job):
             raise NoteJobDeferred("recording started between note windows")
         _set_job(job, phase="summarising", recording=False)
@@ -4070,6 +4306,7 @@ async def _refresh_note(job: dict) -> None:
             context=transcription.get("contextName") or "",
             language=transcription.get("language") or "",
             template_instructions=template_state["text"],
+            superseded=window_superseded,
         )
         budget = live_output_budget(
             len(prompt) + len(system_prompt),
@@ -4181,7 +4418,8 @@ async def _refresh_note(job: dict) -> None:
                         f"{len(note_blocks(note_state['text']))} paragraph(s)")
             return f"there is no tool called {name}"
 
-        def refresh_prompt(_window=window, _cands=candidates, _refs=referenced):
+        def refresh_prompt(_window=window, _cands=candidates, _refs=referenced,
+                           _superseded=window_superseded):
             # Rebuilt rather than patched: a block edit renumbers the note, and
             # answering `replace_note_block(3, ...)` against the old numbering
             # would put the text on the wrong thought.
@@ -4193,6 +4431,7 @@ async def _refresh_note(job: dict) -> None:
                 context=transcription.get("contextName") or "",
                 language=transcription.get("language") or "",
                 template_instructions=template_state["text"],
+                superseded=_superseded,
             )
 
         def parse_answer(text, _allowed=allowed_ids, _refs=referenced):
@@ -4329,6 +4568,14 @@ async def _refresh_note(job: dict) -> None:
             transcription_id, user_id, transcription,
             working, result["referencedFactIds"], history,
         )
+    clear_changes = globals().get("db_clear_transcript_note_changes")
+    if callable(clear_changes) and (rebuilding or superseded):
+        try:
+            clear_changes(transcription_id, user_id)
+        except Exception as exc:  # noqa: BLE001 -- note already committed
+            logger.warning(
+                "live notes: could not clear pending note corrections for "
+                "%s after commit: %s", transcription_id, exc)
     _set_job(job, phase="done")
 
 

@@ -145,6 +145,13 @@ LIVE_SYSTEM_PROMPT = (
     "already has text, return the note unchanged. **An empty note is never the "
     "answer**: when there is no note yet, these sections are what you write it "
     "from.\n\n"
+    "The user message may include a REMOVED OR EDITED SPEECH block. It lists "
+    "earlier transcript passages that were edited or deleted since the note "
+    "was written. Update the note to reflect that correction: remove every "
+    "statement supported only by a REMOVED passage, and rewrite statements from "
+    "an EDITED passage using the corrected transcript instead of keeping the "
+    "old wording. Never keep a section for speech that was removed, and do not "
+    "mention the removal or this block in the note.\n\n"
     "Reference a fact whenever the note discusses or depends on that record -- "
     "that is what the link is for, and a note that keeps naming a listed "
     "record should link it. The candidate list is still context rather than a "
@@ -194,6 +201,13 @@ GENERAL_NOTE_SYSTEM_PROMPT = (
     "section adds nothing and the note already has text, return the note "
     "unchanged. An empty note is never the answer when these sections contain "
     "speech.\n\n"
+    "The user message may include a REMOVED OR EDITED SPEECH block. It lists "
+    "earlier transcript passages that were edited or deleted since the note "
+    "was written. Update the note to reflect that correction: remove every "
+    "statement supported only by a REMOVED passage, and rewrite statements from "
+    "an EDITED passage using the corrected transcript instead of keeping the "
+    "old wording. Never keep a section for speech that was removed, and do not "
+    "mention the removal or this block in the note.\n\n"
     "Answer with one JSON object only, with no markdown fences or prose: "
     '{\"title\": \"...\", \"text\": \"...\", \"referencedFactIds\": []}. '
     "`title` and `text` are **strings**; `text` is one string holding the whole "
@@ -503,6 +517,29 @@ def format_segments(segments) -> str:
             lines.append("")
         lines.append(f"[{format_timestamp(start)}] {speaker}: {text}")
         previous_closed = closed
+    return "\n".join(lines)
+
+
+def format_superseded_segments(superseded) -> str:
+    """Render note-affecting transcript edits/deletions for the model.
+
+    Each item is a snapshot of a block that fed the note before a raw segment
+    was edited or deleted. The label tells the model whether to remove the old
+    statement (``REMOVED``) or replace it from the corrected transcript
+    (``EDITED``).
+    """
+    lines = []
+    for item in (superseded or []):
+        if not isinstance(item, dict):
+            continue
+        text = segment_text(item)
+        if not text:
+            continue
+        action = str(item.get("action") or "removed").strip().lower()
+        label = "REMOVED" if action == "removed" else "EDITED"
+        speaker = segment_speaker(item)
+        start = format_timestamp(segment_start(item))
+        lines.append(f"[{start}] {label} ({speaker}): {text}")
     return "\n".join(lines)
 
 
@@ -907,11 +944,12 @@ LIVE_TOOLS = [
 
 
 BLOCK_TEMPLATE = "NOTE TEMPLATE"
+BLOCK_SUPERSEDED = "REMOVED OR EDITED SPEECH"
 
 
 def build_live_prompt(note, segments, referenced, candidates,
                       client="", context="", language="",
-                      template_instructions="") -> str:
+                      template_instructions="", superseded=None) -> str:
     """The exact user prompt for one summarise call.
 
     Only the content blocks below (and a one-line client/project header) are
@@ -919,12 +957,14 @@ def build_live_prompt(note, segments, referenced, candidates,
     *unconsumed* rows -- this function does not look at consumed state, because
     that is graph state and this module stays dependency-free. Candidate and
     reference dicts are reduced to id/title here, so a caller cannot leak a
-    body into the window by passing a full record.
+    body into the window by passing a full record. `superseded`, when non-empty,
+    adds the block describing earlier speech that was edited or deleted.
     """
     title, text = _note_parts(note)
     note_block = (f"{title}\n\n{render_note_blocks(text)}".strip()
                   if (title or text) else "(no note yet)")
     transcript_block = format_segments(segments) or "(no new speech)"
+    superseded_block = format_superseded_segments(superseded)
 
     reference_lines = [f"- {fact_title(fact)}"
                        for fact in (referenced or []) if fact_title(fact)]
@@ -942,13 +982,14 @@ def build_live_prompt(note, segments, referenced, candidates,
     if directive:
         header += "\n\n" + directive
 
-    blocks = [
-        header,
-        f"### {BLOCK_NOTE}\n{note_block}",
+    blocks = [header, f"### {BLOCK_NOTE}\n{note_block}"]
+    if superseded_block:
+        blocks.append(f"### {BLOCK_SUPERSEDED}\n{superseded_block}")
+    blocks.extend([
         f"### {BLOCK_TRANSCRIPT}\n{transcript_block}",
         f"### {BLOCK_REFERENCES}\n" + ("\n".join(reference_lines) or "(none)"),
         f"### {BLOCK_CANDIDATES}\n" + ("\n".join(candidate_lines) or "(none)"),
-    ]
+    ])
     template_text = str(template_instructions or "").strip()
     if template_text:
         blocks.append(

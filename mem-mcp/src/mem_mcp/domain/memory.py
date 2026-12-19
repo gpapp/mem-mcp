@@ -63,6 +63,8 @@ from live_manager import (
     db_update_segment, db_delete_segment, db_mark_segments_consumed,
     LIVE_LLM_MAX_INTERVAL_SEC,
     db_get_transcript, db_invalidate_transcript_segments,
+    db_get_transcript_note_changes, db_append_transcript_note_changes,
+    db_clear_transcript_note_changes,
     db_get_note_for_transcription, db_set_note_transcription,
     db_get_note_references, db_set_note_references,
     db_note_fact_candidates, release_note_segments,

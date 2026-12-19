@@ -1079,6 +1079,7 @@ class TranscriptStorageTests(unittest.TestCase):
                         msg="blocks must be cleared after collecting links")
         linked_query = queries[linked_index][0]
         self.assertIn("RETURN t.id AS id", linked_query)
+        self.assertIn("t.reconstructedNoteChanges = '[]'", linked_query)
         self.assertNotIn("reconstructedBlocks", linked_query)
         update_query, update_params = queries[update_index]
         self.assertIn("coalesce(t.reconstructedRevision, 0) = $baseRevision",
@@ -1236,8 +1237,9 @@ class TranscriptInvalidationTests(unittest.TestCase):
         return _FakeDriver(handler)
 
     def _invalidate(self, driver, transcript, commit=None,
-                    events=None, use_default=False):
+                    events=None, use_default=False, capture_changes=False):
         calls = []
+        self.last_change_calls = []
         if use_default:
             commit = None
 
@@ -1263,14 +1265,24 @@ class TranscriptInvalidationTests(unittest.TestCase):
                 text=lt.render_reconstructed_text(blocks),
             )
 
+        values = {
+            "_require_driver": lambda: driver,
+            "db_get_transcript": lambda tid, uid: transcript,
+            "db_commit_transcript_revision": fake_commit,
+            "json": json,
+            "Optional": object,
+        }
+        if capture_changes:
+            def fake_append(transcription_id, user_id, changes):
+                recorded = (transcription_id, user_id, copy.deepcopy(changes))
+                self.last_change_calls.append(recorded)
+                if events is not None:
+                    events.append(("note_changes", recorded))
+                return copy.deepcopy(changes)
+
+            values["db_append_transcript_note_changes"] = fake_append
         namespace = _lift_manager_functions(
-            ("db_invalidate_transcript_segments",),
-            _require_driver=lambda: driver,
-            db_get_transcript=lambda tid, uid: transcript,
-            db_commit_transcript_revision=fake_commit,
-            json=json,
-            Optional=object,
-        )
+            ("db_invalidate_transcript_segments",), **values)
         return namespace["db_invalidate_transcript_segments"], calls
 
     def test_edit_invalidation_resets_all_sources_and_strips_edited_id(self):
@@ -1511,6 +1523,45 @@ class TranscriptInvalidationTests(unittest.TestCase):
                 "tr-1", "alice", ["s1"])
         self.assertEqual(len(calls), 5)
         self.assertTrue(driver.sessions)
+
+    def test_noted_edit_and_delete_record_superseded_note_changes(self):
+        blocks = [
+            {**block("b1", 1, 0, "Meet Tuesday.", source_ids=["s1", "s2"]),
+             "modifiedRevision": 2, "notedRevision": 2},
+            {**block("b2", 2, 10, "Cancelled demo.", source_ids=["s3"]),
+             "modifiedRevision": 2, "notedRevision": 2},
+        ]
+        transcript = transcript_snapshot(
+            blocks, revision=2, throughSeq=3)
+        driver = self._driver({"s1", "s2"})
+        invalidate, _calls = self._invalidate(
+            driver, transcript, capture_changes=True)
+
+        invalidate("tr-1", "alice", ["s1", "s3"])
+        self.assertEqual(len(self.last_change_calls), 1)
+        tid, uid, changes = self.last_change_calls[0]
+        self.assertEqual((tid, uid), ("tr-1", "alice"))
+        by_block = {item["blockId"]: item for item in changes}
+        self.assertEqual(set(by_block), {"b1", "b2"})
+        self.assertEqual(by_block["b1"]["action"], "edited")
+        self.assertEqual(by_block["b1"]["text"], "Meet Tuesday.")
+        self.assertEqual(by_block["b2"]["action"], "removed")
+        self.assertEqual(by_block["b2"]["text"], "Cancelled demo.")
+
+    def test_unnoted_block_invalidation_records_no_note_change(self):
+        blocks = [
+            {**block("b1", 1, 0, "Draft speech.", source_ids=["s1"]),
+             "modifiedRevision": 2, "notedRevision": 0},
+        ]
+        transcript = transcript_snapshot(
+            blocks, revision=2, throughSeq=1)
+        committed = transcript_snapshot([], revision=3, throughSeq=1)
+        driver = self._driver({"s1"})
+        invalidate, _calls = self._invalidate(
+            driver, transcript, commit=committed, capture_changes=True)
+        result = invalidate("tr-1", "alice", ["s1"])
+        self.assertEqual(result["removedBlockIds"], ["b1"])
+        self.assertEqual(self.last_change_calls, [])
 
 
 def reconstruct_reply(prompt, texts=None):
@@ -4389,6 +4440,8 @@ class _NoteJobHarness:
         self.consumed = set()
         self.list_block_calls = []
         self.candidate_calls = []
+        self.note_changes = []
+        self.clear_changes_calls = []
         self.tick = 0
         self.transcription_exists = True
         self.NoteJobDeferred = type("NoteJobDeferred", (RuntimeError,), {})
@@ -4440,6 +4493,14 @@ class _NoteJobHarness:
 
     def get_references(self, note_id, user_id):
         return copy.deepcopy(self.references)
+
+    def get_note_changes(self, transcription_id, user_id):
+        return copy.deepcopy(self.note_changes)
+
+    def clear_note_changes(self, transcription_id, user_id):
+        self.clear_changes_calls.append((transcription_id, user_id))
+        self.note_changes = []
+        return 1
 
     def list_reconstructable(self, transcription_id, user_id):
         return copy.deepcopy([
@@ -4636,6 +4697,8 @@ class _NoteJobHarness:
             db_get_transcription=self.get_transcription,
             db_get_note_for_transcription=self.get_note,
             db_get_note_references=self.get_references,
+            db_get_transcript_note_changes=self.get_note_changes,
+            db_clear_transcript_note_changes=self.clear_note_changes,
             db_set_note_transcription=self.set_note_transcription,
             db_set_note_references=self.set_note_references,
             db_set_transcription_note_template=self.set_note_template,
@@ -4930,6 +4993,92 @@ class NoteFromTranscriptTests(unittest.TestCase):
             {("b1", 2), ("b2", 0)},
         )
         self.assertEqual(harness.consumed, {"s1"})
+
+    def test_prompt_renders_superseded_removed_and_edited_speech(self):
+        prompt = ln.build_live_prompt(
+            {"name": "Kickoff", "text": "## Old\n\nOld body."},
+            [],
+            [],
+            [],
+            superseded=[
+                {"speaker": "Ana", "startSec": 5, "text": "Pricing is 10.",
+                 "action": "edited"},
+                {"speaker": "Bo", "startSec": 20, "text": "Demo is Friday.",
+                 "action": "removed"},
+            ],
+        )
+        self.assertIn("### REMOVED OR EDITED SPEECH", prompt)
+        self.assertIn("[00:05] EDITED (Ana): Pricing is 10.", prompt)
+        self.assertIn("[00:20] REMOVED (Bo): Demo is Friday.", prompt)
+        self.assertIn("NEW TRANSCRIPT SECTIONS", prompt)
+        self.assertLess(prompt.index("REMOVED OR EDITED SPEECH"),
+                        prompt.index("NEW TRANSCRIPT SECTIONS"))
+
+    def test_correction_only_note_job_runs_without_unnoted_blocks(self):
+        removal = {
+            "blockId": "b-gone",
+            "speaker": "Bo",
+            "startSec": 20,
+            "endSec": 30,
+            "text": "Demo is Friday.",
+            "sourceSegmentIds": ["s9"],
+            "action": "removed",
+        }
+        harness = _NoteJobHarness(
+            [],
+            note={"id": "note-1", "name": "Kickoff",
+                  "text": "## Old\n\nDemo is Friday."},
+        )
+        harness.note_changes = [removal]
+        namespace = harness.namespace()
+        public, internal = harness.run_job(namespace)
+
+        self.assertEqual(public["status"], "queued")
+        self.assertEqual(internal["status"], "done")
+        self.assertEqual(len(harness.prompts), 1)
+        prompt = harness.prompts[0]
+        self.assertIn("### REMOVED OR EDITED SPEECH", prompt)
+        self.assertIn("REMOVED (Bo): Demo is Friday.", prompt)
+        self.assertEqual(harness.clear_changes_calls, [("tr-1", "alice")])
+        self.assertEqual(harness.note_changes, [])
+        self.assertTrue(any(event[0] == "update" for event in harness.events))
+
+    def test_failed_correction_note_job_keeps_pending_changes(self):
+        harness = _NoteJobHarness(
+            [],
+            note={"id": "note-1", "name": "Kickoff",
+                  "text": "## Old\n\nDemo is Friday."},
+            fail_note_write=True,
+        )
+        harness.note_changes = [{
+            "blockId": "b-gone", "speaker": "Bo", "startSec": 20,
+            "endSec": 30, "text": "Demo is Friday.",
+            "sourceSegmentIds": ["s9"], "action": "removed",
+        }]
+        namespace = harness.namespace()
+        _public, internal = harness.run_job(namespace)
+        self.assertEqual(internal["status"], "error")
+        self.assertEqual(harness.clear_changes_calls, [])
+        self.assertEqual(len(harness.note_changes), 1)
+
+    def test_pause_pipeline_starts_note_for_pending_correction_only(self):
+        harness = _TranscriptJobHarness([], background=False)
+        namespace = harness.namespace(extra={
+            "db_get_transcript_note_changes": lambda tid, uid: [{
+                "blockId": "b-gone", "speaker": "Bo", "startSec": 20,
+                "endSec": 30, "text": "Demo is Friday.",
+                "sourceSegmentIds": ["s9"], "action": "removed",
+            }],
+        })
+
+        async def scenario():
+            task = PausePipelineTests()._schedule_and_await(namespace)
+            await task
+
+        asyncio.run(scenario())
+        self.assertEqual(harness.commits, [])
+        self.assertEqual(len(harness.note_starts), 1)
+        self.assertEqual(harness.note_starts[0]["mode"], "unconsumed")
 
 
 class LiveTranscriptPanelTests(unittest.TestCase):

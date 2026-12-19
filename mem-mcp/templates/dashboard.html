@@ -4730,7 +4730,7 @@
 
   async function deleteLiveSegment(id) {
     if (!liveDetail) return;
-    if (!confirm('Delete this transcript segment? If it has already been summarised, the note keeps its text snapshot.')) return;
+    if (!confirm('Delete this transcript segment? If it has already been summarised, the note will be updated to remove its section.')) return;
     try {
       await api.delete('live/transcriptions/' + encodeURIComponent(liveDetail.transcription.id) +
         '/segments/' + encodeURIComponent(id));
