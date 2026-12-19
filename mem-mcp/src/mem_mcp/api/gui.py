@@ -3647,8 +3647,11 @@ async def api_update_live_segment(request: Request, transcription_id: str,
     if dirty:
         record = await asyncio.to_thread(
             mem.db_get_transcription, transcription_id, user_id)
-        if record and record.get("status") == "paused" \
-                and not mem.LIVE_GATE.is_recording(user_id):
+        # The gate, not the row's status, decides whether work may run: an
+        # idle or stopped transcription has just as much dirty speech as a
+        # paused one, and leaving it pending meant an edit did nothing until
+        # the next pause.
+        if record and not mem.LIVE_GATE.is_recording(user_id):
             mem.schedule_note_pipeline(transcription_id, user_id, "unconsumed")
         elif getattr(mem, "LIVE_BACKGROUND_SUMMARIZE", False):
             await mem.notify_live_segments_stored(transcription_id, user_id)
@@ -3703,8 +3706,11 @@ async def api_delete_live_segment(request: Request, transcription_id: str,
     if dirty:
         record = await asyncio.to_thread(
             mem.db_get_transcription, transcription_id, user_id)
-        if record and record.get("status") == "paused" \
-                and not mem.LIVE_GATE.is_recording(user_id):
+        # The gate, not the row's status, decides whether work may run: an
+        # idle or stopped transcription has just as much dirty speech as a
+        # paused one, and leaving it pending meant an edit did nothing until
+        # the next pause.
+        if record and not mem.LIVE_GATE.is_recording(user_id):
             mem.schedule_note_pipeline(transcription_id, user_id, "unconsumed")
         elif getattr(mem, "LIVE_BACKGROUND_SUMMARIZE", False):
             await mem.notify_live_segments_stored(transcription_id, user_id)

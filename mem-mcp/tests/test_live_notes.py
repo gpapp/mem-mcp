@@ -1461,6 +1461,83 @@ class TranscriptRegenerationTests(unittest.TestCase):
                          msg="the conflict must go through _conflict so it is logged")
 
 
+class SegmentMutationRegenerationTests(unittest.TestCase):
+    """Editing raw speech regenerates it even when the transcription is idle."""
+
+    def _drive_update(self, status, recording, background=False, dirty=True):
+        import asyncio
+        scheduled, notified = [], []
+
+        async def notify(transcription_id, user_id):
+            notified.append((transcription_id, user_id))
+
+        mem = types.SimpleNamespace(
+            LIVE_GATE=types.SimpleNamespace(is_recording=lambda user: recording),
+            LIVE_BACKGROUND_SUMMARIZE=background,
+            db_get_transcription=lambda tid, uid: {"id": tid, "status": status},
+            db_update_segment=lambda tid, sid, uid, text, speaker: {"id": sid, "text": text},
+            db_invalidate_transcript_segments=lambda tid, uid, ids: (
+                {"dirtySegmentIds": ids} if dirty else {}),
+            schedule_note_pipeline=lambda tid, uid, mode: scheduled.append((tid, uid, mode)),
+            notify_live_segments_stored=notify,
+            transcript_job_active=lambda tid, uid: False,
+        )
+        namespace = {
+            "asyncio": asyncio, "mem": mem,
+            "web_app": types.SimpleNamespace(
+                patch=lambda *a, **k: (lambda fn: fn),
+                delete=lambda *a, **k: (lambda fn: fn)),
+            "JSONResponse": type("JSONResponse", (), {}),
+            "_require_user": lambda request: "alice",
+            "_live_control_conflict": lambda *a: False,
+            "_live_owner_token": lambda request: "owner",
+            "HTTPException": type("HTTPException", (Exception,), {}),
+            "_conflict": lambda exc: exc,
+        }
+        gui_functions({"api_update_live_segment"}, namespace)
+        body = types.SimpleNamespace(text="hello", speaker="Ana")
+        asyncio.run(namespace["api_update_live_segment"](object(), "tr-1", "seg-1", body))
+        return scheduled, notified
+
+    def test_an_idle_transcription_still_regenerates(self):
+        scheduled, notified = self._drive_update("idle", recording=False)
+        self.assertEqual(scheduled, [("tr-1", "alice", "unconsumed")])
+        self.assertEqual(notified, [])
+
+    def test_a_paused_transcription_regenerates_as_before(self):
+        scheduled, _ = self._drive_update("paused", recording=False)
+        self.assertEqual(scheduled, [("tr-1", "alice", "unconsumed")])
+
+    def test_recording_keeps_the_background_branch(self):
+        scheduled, notified = self._drive_update("recording", recording=True,
+                                                 background=False)
+        self.assertEqual(scheduled, [])
+        self.assertEqual(notified, [])
+
+    def test_recording_with_background_summarize_notifies(self):
+        scheduled, notified = self._drive_update("recording", recording=True,
+                                                 background=True)
+        self.assertEqual(scheduled, [])
+        self.assertEqual(notified, [("tr-1", "alice")])
+
+    def test_nothing_invalidated_schedules_nothing(self):
+        scheduled, notified = self._drive_update("idle", recording=False, dirty=False)
+        self.assertEqual(scheduled, [])
+        self.assertEqual(notified, [])
+
+    def test_the_delete_route_uses_the_same_condition(self):
+        import ast
+        import test_share_endpoints
+        source = test_share_endpoints._read("mem-mcp/src/mem_mcp/api/gui.py")
+        tree = ast.parse(source)
+        node = next(n for n in tree.body
+                    if isinstance(n, ast.AsyncFunctionDef)
+                    and n.name == "api_delete_live_segment")
+        body = ast.get_source_segment(source, node)
+        self.assertIn("if record and not mem.LIVE_GATE.is_recording(user_id):", body)
+        self.assertNotIn('record.get("status") == "paused"', body)
+
+
 class StaleRecordingRepairTests(unittest.TestCase):
     """A `recording` row no socket backs is stale, and the read paths repair it.
 
