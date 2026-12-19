@@ -82,6 +82,7 @@ from live_notes import (
     parse_note_json,
     rank_fact_candidates,
     replace_note_block,
+    strip_block_markers,
     segment_windows,
     template_instructions as note_template_instructions,
 )
@@ -4101,6 +4102,7 @@ async def _refresh_note(job: dict) -> None:
         # it can actually do rather than something it has to simulate in one
         # answer.
         note_state = {"text": (working or {}).get("text") or "",
+                      "title": (working or {}).get("name") or "",
                       "edited": False}
         note_before_tools = note_state["text"]
 
@@ -4166,6 +4168,17 @@ async def _refresh_note(job: dict) -> None:
                 note_state["edited"] = True
                 return ("appended; the note now has "
                         f"{len(note_blocks(note_state['text']))} paragraph(s)")
+            if name == "replace_note":
+                markdown = str(args.get("markdown") or "").strip()
+                if not markdown:
+                    return "replace_note requires markdown text"
+                note_state["text"] = strip_block_markers(markdown).strip()
+                title = str(args.get("title") or "").strip()
+                if title:
+                    note_state["title"] = title
+                note_state["edited"] = True
+                return ("replaced the full note; the note now has "
+                        f"{len(note_blocks(note_state['text']))} paragraph(s)")
             return f"there is no tool called {name}"
 
         def refresh_prompt(_window=window, _cands=candidates, _refs=referenced):
@@ -4194,15 +4207,25 @@ async def _refresh_note(job: dict) -> None:
 
         tools = note_tools(include_fact_tools=not general_note,
                            include_template_tool=True)
-        result = await _call_live_llm(
-            job, prompt, system_prompt, budget["budget"],
-            parse=parse_answer,
-            tools=tools or None,
-            run_tool=run_tool if tools else None,
-            refresh_prompt=refresh_prompt if tools else None,
-            history_seed=history,
-            label=f"live_note {transcription_id} w{window_index}/{len(windows)}",
-        )
+        try:
+            result = await _call_live_llm(
+                job, prompt, system_prompt, budget["budget"],
+                parse=parse_answer,
+                tools=tools or None,
+                run_tool=run_tool if tools else None,
+                refresh_prompt=refresh_prompt if tools else None,
+                history_seed=history,
+                label=f"live_note {transcription_id} w{window_index}/{len(windows)}",
+            )
+        except LiveNoteError:
+            if note_state.get("edited") and (note_state.get("text") or "").strip():
+                result = {
+                    "title": (note_state.get("title") or (working or {}).get("name") or "").strip(),
+                    "text": note_state["text"],
+                    "referencedFactIds": [item["id"] for item in referenced],
+                }
+            else:
+                raise
         if not template_state["id"]:
             template_state["id"] = DEFAULT_NOTE_TEMPLATE
             template_state["text"] = note_template_instructions(DEFAULT_NOTE_TEMPLATE)
@@ -4226,6 +4249,8 @@ async def _refresh_note(job: dict) -> None:
             # the note it was given, unchanged. The edit is the answer; dropping
             # it would make the tool a no-op that reported success.
             result["text"] = note_state["text"]
+        if note_state.get("edited") and note_state.get("title") and not (result.get("title") or "").strip():
+            result["title"] = note_state["title"]
         # The model answers a single dense paragraph often enough that the note
         # reached the reader as a wall. The prompt is not a guard: check the
         # answer, and re-format it once when it has no structure to render.

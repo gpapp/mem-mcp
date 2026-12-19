@@ -4627,6 +4627,7 @@ class _NoteJobHarness:
             assistant_note_turn=ln.assistant_note_turn,
             replace_note_block=ln.replace_note_block,
             append_note_block=ln.append_note_block,
+            strip_block_markers=ln.strip_block_markers,
             note_blocks=ln.note_blocks,
             blocks_to_note_segments=lt.blocks_to_note_segments,
             segment_windows=ln.segment_windows,

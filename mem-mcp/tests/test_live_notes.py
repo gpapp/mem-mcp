@@ -688,11 +688,11 @@ class NoteBlockTests(unittest.TestCase):
 class ToolSchemaTests(unittest.TestCase):
     """The schemas are text here; the executors live in `live_manager`."""
 
-    def test_the_four_tools_are_offered(self):
+    def test_the_tools_are_offered(self):
         names = [tool["function"]["name"] for tool in ln.LIVE_TOOLS]
         self.assertEqual(sorted(names), [
             "append_note_block", "get_note_block", "lookup_fact",
-            "replace_note_block",
+            "replace_note", "replace_note_block",
         ])
 
     def test_every_schema_names_its_own_required_arguments(self):
@@ -715,7 +715,7 @@ class ToolSchemaTests(unittest.TestCase):
     def test_the_prompt_describes_every_tool(self):
         # A tool the prompt does not mention is a tool the model will not call.
         for name in ("lookup_fact", "get_note_block", "replace_note_block",
-                     "append_note_block"):
+                     "append_note_block", "replace_note"):
             self.assertIn(name, ln.LIVE_SYSTEM_PROMPT)
 
 
@@ -3900,6 +3900,7 @@ class NoteCallRetryTests(unittest.TestCase):
             "asyncio": asyncio,
             "json": json,
             "LARGE_MODEL": "granite3.3:2b", "LARGE_LLM_URL": "http://ollama:11434",
+            "SMALL_MODEL": "granite3.3:2b", "SMALL_LLM_URL": "http://ollama:11434",
             "LIVE_BACKGROUND_SUMMARIZE": False,
             "LIVE_SAMPLING": ln.LIVE_SAMPLING,
             "LIVE_SAMPLING_RETRY": ln.LIVE_SAMPLING_RETRY,
@@ -4101,6 +4102,7 @@ class NoteCallRetryTests(unittest.TestCase):
             "asyncio": asyncio,
             "json": json,
             "LARGE_MODEL": "granite3.3:2b", "LARGE_LLM_URL": "http://ollama:11434",
+            "SMALL_MODEL": "granite3.3:2b", "SMALL_LLM_URL": "http://ollama:11434",
             "LIVE_BACKGROUND_SUMMARIZE": False,
             "LIVE_SAMPLING": ln.LIVE_SAMPLING,
             "LIVE_SAMPLING_RETRY": ln.LIVE_SAMPLING_RETRY,

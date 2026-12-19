@@ -121,6 +121,8 @@ LIVE_SYSTEM_PROMPT = (
     "duplicate.\n"
     "- `append_note_block(markdown)` adds a new paragraph for a thought that "
     "does not belong in any existing one.\n"
+    "- `replace_note(markdown, title)` replaces the entire note -- use for a "
+    "full rewrite/reorganization when incremental edits are not enough.\n"
     "A tool call is not the answer. When you have what you need, answer with "
     "the complete note as JSON, exactly as described below.\n\n"
     "Every sentence you write must carry something a reader would act on or "
@@ -897,6 +899,31 @@ LIVE_TOOLS = [
                     "markdown": {
                         "type": "string",
                         "description": "The new paragraph in Markdown.",
+                    },
+                },
+                "required": ["markdown"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "replace_note",
+            "description": (
+                "Replace the entire note with new Markdown. Use this when the "
+                "note needs a full rewrite or major reorganization. For small "
+                "edits, prefer replace_note_block/append_note_block."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "markdown": {
+                        "type": "string",
+                        "description": "The full note text in Markdown.",
+                    },
+                    "title": {
+                        "type": "string",
+                        "description": "Optional short note title.",
                     },
                 },
                 "required": ["markdown"],
