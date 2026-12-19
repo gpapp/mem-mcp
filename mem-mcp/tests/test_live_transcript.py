@@ -4922,6 +4922,33 @@ class NoteFromTranscriptTests(unittest.TestCase):
         )
         self.assertEqual(harness.references, [])
 
+    def test_rebuild_window_uses_the_budget_derived_cap(self):
+        blocks = [
+            {**block("b1", 1, 0, "x" * 50, source_ids=["s1"]),
+             "modifiedRevision": 2, "notedRevision": 0},
+            {**block("b2", 2, 10, "y" * 50, source_ids=["s2"]),
+             "modifiedRevision": 3, "notedRevision": 0},
+        ]
+        harness = _NoteJobHarness(
+            blocks,
+            note={"id": "note-1", "name": "Live notes", "text": ""},
+        )
+        namespace = harness.namespace()
+        # Two 50-char blocks cannot share a 40-char window. If the call site
+        # dropped `window=rebuild_window_chars()`, the 6000-char default would
+        # pack both into one call.
+        namespace["rebuild_window_chars"] = lambda: 40
+        public, internal = harness.run_job(namespace, mode="all")
+
+        self.assertEqual(public["status"], "queued")
+        self.assertEqual(internal["status"], "done")
+        self.assertEqual(len(harness.prompts), 2,
+                         msg="a rebuild must window at the budget-derived cap")
+        self.assertEqual(
+            harness.mark_block_calls,
+            [{"b1": 2}, {"b2": 3}],
+        )
+
     def test_note_commit_marks_block_revision_only_on_success(self):
         blocks = [
             {**block("b1", 1, 0, "Fresh speech.", source_ids=["s1", "s2"]),

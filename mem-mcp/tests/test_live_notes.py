@@ -674,6 +674,14 @@ class SegmentWindowPackingTests(unittest.TestCase):
         self.assertLessEqual(
             ln.estimate_prompt_tokens(chars) + ln.LIVE_MIN_NUM_PREDICT,
             ln.LIVE_CONTEXT_TOKENS)
+        # `<=` alone still passes when the reserve is zero, so pin the reserve:
+        # without it the cap must grow by exactly the reserved chars.
+        with mock.patch.object(ln, "REBUILD_RESERVE_TOKENS", 0):
+            unreserved = ln.rebuild_window_chars()
+        self.assertEqual(
+            unreserved - chars,
+            int(8192 * ln.LIVE_PROMPT_CHARS_PER_TOKEN),
+            msg="the cap must actually subtract the 8192-token rebuild reserve")
 
 
 class NoteBlockTests(unittest.TestCase):
