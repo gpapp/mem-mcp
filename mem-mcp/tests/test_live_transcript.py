@@ -4364,7 +4364,9 @@ class _NoteJobHarness:
                  background=False, transcription_status="paused",
                  llm_reply=None, fail_note_write=False, language=""):
         self.language = language
-        self.note_template = None
+        self.note_template = "general"
+        self.template_tool_calls = 0
+        self.simulate_template_selection = None
         self.blocks = copy.deepcopy(blocks)
         self.segments = copy.deepcopy(segments or [])
         self.note = copy.deepcopy(note) if note is not None else None
@@ -4549,8 +4551,15 @@ class _NoteJobHarness:
         self.prompts.append(prompt)
         self.llm_calls.append({
             "prompt": prompt, "system": system, "num_predict": num_predict,
-            "label": label, "subject": subject,
+            "label": label, "subject": subject, "tools": tools,
         })
+        # Simulate a model that selects a template via tool before answering.
+        if (self.simulate_template_selection and run_tool and tools
+                and not self.note_template):
+            names = [((t or {}).get("function") or {}).get("name") for t in tools]
+            if "load_note_template" in names:
+                self.template_tool_calls += 1
+                await run_tool("load_note_template", {"templateId": self.simulate_template_selection})
         if callable(self.llm_reply):
             reply = self.llm_reply(index, prompt, self)
         else:
@@ -6015,5 +6024,25 @@ class LiveTranscriptPanelTests(unittest.TestCase):
         self.assertEqual(result["rendered"], "new transcript")
 
 
+
+class NoteTemplateSelectionTests(unittest.TestCase):
+    def test_note_job_uses_template_tool_when_none_selected(self):
+        blocks = [
+            {**block("b1", 1, 0, "We need to buy milk and send the deck.",
+                     source_ids=["s1"]),
+             "modifiedRevision": 1, "notedRevision": 0},
+        ]
+        harness = _NoteJobHarness(
+            blocks,
+            segments=[{**raw("s1", 0, "buy milk"), "reconstructedRevision": 1}],
+            note={"id": "note-1", "name": "Live notes", "text": ""},
+        )
+        harness.note_template = None
+        harness.simulate_template_selection = "todo_list"
+        namespace = harness.namespace()
+        public, internal = harness.run_job(namespace)
+        self.assertEqual(internal["status"], "done")
+        self.assertEqual(harness.note_template, "todo_list")
+        self.assertGreaterEqual(harness.template_tool_calls, 1)
 if __name__ == "__main__":
     unittest.main()

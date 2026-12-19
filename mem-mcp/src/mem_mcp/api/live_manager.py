@@ -3979,6 +3979,52 @@ async def _refresh_note(job: dict) -> None:
     if not windows:
         raise ValueError("there is no speech to summarise")
 
+    if not template_state["id"]:
+        async def _select_template_tool(name, args, _allowed=None):
+            if name != "load_note_template":
+                return f"unknown tool: {name}"
+            try:
+                spec = load_note_template(args.get("templateId"))
+            except Exception as exc:
+                return str(exc)
+            tid = spec["templateId"]
+            template_state["id"] = tid
+            template_state["text"] = spec.get("instructions") or ""
+            try:
+                await asyncio.to_thread(
+                    db_set_transcription_note_template,
+                    transcription_id, user_id, tid,
+                )
+            except Exception as exc:
+                logger.warning("live notes: could not persist template %s for %s: %s", tid, transcription_id, exc)
+            return f"Template loaded: {spec.get('label') or tid}."
+        try:
+            await _call_live_llm(
+                job,
+                "Select the best note template for this recording. "
+                "Call load_note_template now.",
+                "Select a note template. You MUST call load_note_template. "
+                "Do not write the note.",
+                256,
+                tools=note_tools(include_fact_tools=False, include_template_tool=True),
+                run_tool=_select_template_tool,
+                label=f"live_note_template {transcription_id}",
+                subject="template selection",
+            )
+        except Exception as exc:
+            logger.warning("live notes: template selection pass failed for %s: %s", transcription_id, exc)
+        if not template_state["id"]:
+            template_state["id"] = DEFAULT_NOTE_TEMPLATE
+            template_state["text"] = note_template_instructions(DEFAULT_NOTE_TEMPLATE)
+            try:
+                await asyncio.to_thread(
+                    db_set_transcription_note_template,
+                    transcription_id, user_id, DEFAULT_NOTE_TEMPLATE,
+                )
+            except Exception:
+                pass
+            logger.warning("live notes: model did not select a template for %s; defaulted to %s", transcription_id, DEFAULT_NOTE_TEMPLATE)
+
     window_index = 0
     for window in windows:
         window_index += 1
