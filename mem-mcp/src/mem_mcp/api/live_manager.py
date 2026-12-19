@@ -3910,6 +3910,9 @@ async def _call_live_llm(job: dict, prompt: str, system: str,
         return "", history
 
     last_error = None
+    # What the messages below name: the model this call actually resolved to,
+    # not the role the note pipeline is documented to use.
+    label_model = model or SMALL_MODEL
     try:
         if not LIVE_BACKGROUND_SUMMARIZE:
             await _unload_asr()
@@ -3946,7 +3949,7 @@ async def _call_live_llm(job: dict, prompt: str, system: str,
                 if attempt or not is_repeat_abort(exc):
                     raise
                 logger.warning(
-                    f"live notes: {LARGE_MODEL} repeated itself and Ollama "
+                    f"live notes: {label_model} repeated itself and Ollama "
                     f"aborted the {subject} answer (attempt 1); retrying with a "
                     f"stronger repeat penalty -- {exc}"
                 )
@@ -3954,7 +3957,7 @@ async def _call_live_llm(job: dict, prompt: str, system: str,
             if not answer or not answer.strip():
                 last_error = LiveNoteError("the model returned an empty answer")
                 logger.warning(
-                    f"live notes: {LARGE_MODEL} answered with nothing (attempt "
+                    f"live notes: {label_model} answered with nothing (attempt "
                     f"{attempt + 1}, prompt_chars={len(prompt)})"
                 )
                 if attempt:
@@ -3971,12 +3974,12 @@ async def _call_live_llm(job: dict, prompt: str, system: str,
                 if attempt:
                     break
                 logger.warning(
-                    f"live notes: {LARGE_MODEL} answered but the answer was not "
+                    f"live notes: {label_model} answered but the answer was not "
                     f"usable ({exc}) on attempt 1; retrying with temperature "
                     f"{LIVE_SAMPLING_RETRY['temperature']}"
                 )
         raise LiveNoteError(
-            f"{LARGE_MODEL} did not produce a usable answer twice. The last "
+            f"{label_model} did not produce a usable answer twice. The last "
             f"reason: {last_error or 'no answer'}. The {subject} was not changed. "
             "Retry the update; the timing lines above say whether the model was "
             "slow (a prompt rate in the tens of tok/s is CPU inference: "
@@ -4004,6 +4007,7 @@ async def _compact_note(job: dict, note: dict, allowed_ids) -> dict:
     # rather than retried into the same length again.
     return await _call_live_llm(
         job, prompt, COMPACT_SYSTEM_PROMPT, budget["budget"],
+        model=LARGE_MODEL, base_url=LARGE_LLM_URL,
         parse=lambda text: parse_note_json(
             text,
             allowed_ids,
@@ -4035,6 +4039,7 @@ async def _reformat_note(job: dict, note: dict, allowed_ids) -> dict:
     try:
         repaired = await _call_live_llm(
             job, prompt, STRUCTURE_SYSTEM_PROMPT, budget["budget"],
+            model=LARGE_MODEL, base_url=LARGE_LLM_URL,
             parse=lambda text: parse_note_json(
                 text,
                 allowed_ids,
@@ -4304,6 +4309,7 @@ async def _refresh_note(job: dict) -> None:
                 "Select a note template. You MUST call load_note_template. "
                 "Do not write the note.",
                 256,
+                model=LARGE_MODEL, base_url=LARGE_LLM_URL,
                 tools=note_tools(include_fact_tools=False, include_template_tool=True),
                 run_tool=_select_template_tool,
                 label=f"live_note_template {transcription_id}",
@@ -4507,6 +4513,7 @@ async def _refresh_note(job: dict) -> None:
         try:
             result = await _call_live_llm(
                 job, prompt, system_prompt, budget["budget"],
+                model=LARGE_MODEL, base_url=LARGE_LLM_URL,
                 parse=parse_answer,
                 tools=tools or None,
                 run_tool=run_tool if tools else None,

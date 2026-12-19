@@ -2431,9 +2431,11 @@ class NoteStructureRepairTests(unittest.TestCase):
         calls = []
         logs = []
 
-        async def fake_call(job, prompt, system, num_predict, parse=None):
+        async def fake_call(job, prompt, system, num_predict, parse=None,
+                            model=None, base_url=None):
             calls.append({"prompt": prompt, "system": system,
-                          "num_predict": num_predict})
+                          "num_predict": num_predict,
+                          "model": model, "base_url": base_url})
             if isinstance(reply, BaseException):
                 raise reply
             return parse(reply) if parse else reply
@@ -2441,6 +2443,7 @@ class NoteStructureRepairTests(unittest.TestCase):
         namespace = {
             "asyncio": asyncio,
             "json": json,
+            "LARGE_MODEL": "test-large", "LARGE_LLM_URL": "http://large:11434",
             "logger": types.SimpleNamespace(
                 warning=lambda *a, **k: logs.append(a[0] % a[1:])),
             "_set_job": lambda job, **kwargs: None,
@@ -3966,6 +3969,31 @@ class LiveGateRaceTests(unittest.TestCase):
                                  msg="the conflict must go through _conflict so it "
                                      "is logged")
 
+    def _live_llm_call_kwargs(self, function_name):
+        import ast
+        source = self._share._read("mem-mcp/src/mem_mcp/api/live_manager.py")
+        tree = ast.parse(source)
+        function = next(
+            n for n in tree.body
+            if isinstance(n, ast.AsyncFunctionDef) and n.name == function_name)
+        calls = [n for n in ast.walk(function)
+                 if isinstance(n, ast.Call)
+                 and isinstance(n.func, ast.Name)
+                 and n.func.id == "_call_live_llm"]
+        self.assertTrue(calls, msg=f"{function_name} must make at least one model call")
+        return [{keyword.arg: keyword.value for keyword in call.keywords}
+                for call in calls]
+
+    def test_every_note_update_uses_the_large_model(self):
+        import ast
+        for name in ("_compact_note", "_reformat_note", "_refresh_note"):
+            with self.subTest(function=name):
+                for kwargs in self._live_llm_call_kwargs(name):
+                    self.assertIsInstance(kwargs.get("model"), ast.Name)
+                    self.assertEqual(kwargs["model"].id, "LARGE_MODEL")
+                    self.assertIsInstance(kwargs.get("base_url"), ast.Name)
+                    self.assertEqual(kwargs["base_url"].id, "LARGE_LLM_URL")
+
     # -- the client half ---------------------------------------------------
 
     def test_a_pause_marks_the_gate_pending_until_the_server_answers(self):
@@ -4404,6 +4432,20 @@ class NoteCallRetryTests(unittest.TestCase):
         answer, calls, _ = self.run_call([abort, "ok"])
         self.assertEqual(answer, "ok")
         self.assertEqual(len(calls), 2)
+
+    def test_the_retry_log_names_the_model_that_was_actually_asked(self):
+        import asyncio
+        warnings = []
+        abort = RuntimeError(
+            '{"error":"prediction aborted, token repeat limit reached"}')
+        call, _calls = self._lift([abort, "ok"], warnings)
+        asyncio.run(call({"userId": "alice"}, "prompt", "system", 64,
+                         model="tiny-custom"))
+        joined = " ".join(str(item) for item in warnings)
+        self.assertIn("tiny-custom", joined,
+                      msg="the log must name the model that answered")
+        self.assertNotIn("granite3.3:2b", joined,
+                         msg="the lifted namespace's LARGE_MODEL value must not be assumed")
 
     def test_any_other_failure_is_not_retried(self):
         # The count is the property: a retryable abort consumes both calls, and
