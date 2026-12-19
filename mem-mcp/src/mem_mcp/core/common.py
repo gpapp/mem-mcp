@@ -295,6 +295,12 @@ LIVE_BACKGROUND_SUMMARIZE = os.getenv("MEM_LIVE_BACKGROUND_SUMMARIZE", "0") == "
 # asr-mcp as listenable WAV files under LOG_DIR. Off by default -- it grows
 # with the length of every recording.
 LIVE_SAVE_AUDIO = os.getenv("MEM_LIVE_SAVE_AUDIO", "0") == "1"
+# High-pass cutoff applied to the microphone audio before it is forwarded to
+# asr-mcp. 0 disables it. A bass-heavy capture chain can leave almost all
+# energy below 200 Hz, which Silero rejects as non-speech even though a human
+# hears clear speech; 150-200 Hz measured as the range that lifts it over the
+# gate (see docs/live-notes.md).
+LIVE_HIGHPASS_HZ = _opt_float("MEM_LIVE_HIGHPASS_HZ") or 0.0
 # Set MEM_SCOPE_BACKFILL=0 to skip the LLM scope backfill pass at startup.
 SCOPE_BACKFILL_ENABLED = os.getenv("MEM_SCOPE_BACKFILL", "1") == "1"
 SCOPE_BACKFILL_CONCURRENCY = int(os.getenv("MEM_SCOPE_CONCURRENCY", "3"))

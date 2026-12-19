@@ -385,6 +385,19 @@ worklet's levelling. `WavSampleWriter` reserves the header and rewrites its size
 on close; a file cut mid-recording keeps zero sizes and will not play. Off by
 default: it grows with the length of every recording.
 
+### Conditioning the audio before the recogniser judges it
+`MEM_LIVE_HIGHPASS_HZ` (default 0, off) runs a second-order Butterworth
+high-pass over the forwarded microphone PCM, leaving the legacy frame header
+alone. It exists because Silero's gate judges **what we forward**, and a
+bass-heavy capture chain can put almost all energy below 200 Hz while a human
+still calls the recording clear. Measured on a real USB-mic sample: 93.5% of the
+energy under 200 Hz scored Silero 0.18 (the gate needs 0.30), while the same
+audio high-passed at 200 Hz scored 0.46. Values of 150-200 Hz are the useful
+range; Whisper loses nothing from the removed band because telephone speech is
+300-3400 Hz. `HighPassFilter` keeps its biquad state across blocks, so a stream
+is filtered exactly as if it were one array, and the saved WAV above holds the
+conditioned audio the recogniser actually heard.
+
 ### A pause ends the stream; it does not hang up on it
 
 Pausing used to send the last audio block, sleep 0.8 s, and close the upstream

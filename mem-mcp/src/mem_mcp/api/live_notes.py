@@ -1636,6 +1636,81 @@ class WavSampleWriter:
             self._file = None
 
 
+class HighPassFilter:
+    """Second-order Butterworth high-pass for the forwarded microphone audio.
+
+    Why this exists: asr-mcp runs Silero on exactly the audio mem-mcp forwards,
+    and a bass-heavy capture chain can put almost every bit of energy below
+    200 Hz. Measured on a real sample from a USB microphone: 93.5% of the energy
+    under 200 Hz scored Silero at 0.18 -- below its 0.30 speech gate -- while the
+    same audio high-passed at 200 Hz scored 0.46. Human listeners called that
+    recording clear; the recogniser did not, and the recogniser is the one that
+    has to accept it. Whisper loses nothing from the removed band (telephone
+    speech is 300-3400 Hz), so conditioning here turns a rejected recording
+    into an accepted one without touching the text.
+
+    Coefficients are the RBJ audio-EQ biquad with Q = 1/sqrt(2) (Butterworth),
+    run in transposed direct form II on int16 samples. Filter state persists
+    across blocks, so a stream of frames is filtered exactly as if it were one
+    array; `process_frame` keeps the 8-byte legacy header untouched.
+    """
+
+    def __init__(self, cutoff_hz: float, sample_rate: int = LIVE_ASR_SAMPLE_RATE):
+        cutoff = float(cutoff_hz)
+        rate = float(sample_rate)
+        if not (0.0 < cutoff < rate / 2.0):
+            raise ValueError(
+                f"high-pass cutoff must be between 0 and {rate / 2.0:.0f} Hz")
+        self.cutoff_hz = cutoff
+        self.sample_rate = int(sample_rate)
+        w0 = 2.0 * math.pi * cutoff / rate
+        cos_w0 = math.cos(w0)
+        alpha = math.sin(w0) / (2.0 * math.sqrt(0.5))
+        a0 = 1.0 + alpha
+        self.b0 = (1.0 + cos_w0) / 2.0 / a0
+        self.b1 = -(1.0 + cos_w0) / a0
+        self.b2 = self.b0
+        self.a1 = -2.0 * cos_w0 / a0
+        self.a2 = (1.0 - alpha) / a0
+        # Transposed direct form II state, carried between blocks.
+        self._z1 = 0.0
+        self._z2 = 0.0
+
+    def reset(self) -> None:
+        self._z1 = 0.0
+        self._z2 = 0.0
+
+    def process(self, pcm: bytes) -> bytes:
+        """Filter int16 LE mono PCM, returning same-length int16 LE PCM."""
+        raw = bytes(pcm)
+        count = len(raw) // 2
+        if not count:
+            return b""
+        samples = struct.unpack(f"<{count}h", raw[:count * 2])
+        z1, z2 = self._z1, self._z2
+        out = [0] * count
+        b0, b1, b2, a1, a2 = self.b0, self.b1, self.b2, self.a1, self.a2
+        for index, sample in enumerate(samples):
+            y = b0 * sample + z1
+            z1 = b1 * sample - a1 * y + z2
+            z2 = b2 * sample - a2 * y
+            if y > 32767.0:
+                y = 32767.0
+            elif y < -32768.0:
+                y = -32768.0
+            out[index] = int(round(y))
+        self._z1, self._z2 = z1, z2
+        return struct.pack(f"<{count}h", *out)
+
+    def process_frame(self, frame: bytes) -> bytes:
+        """Filter one wire frame, preserving its legacy 8-byte header."""
+        raw = bytes(frame)
+        header = LIVE_AUDIO_HEADER.size
+        if len(raw) <= header:
+            return raw
+        return raw[:header] + self.process(raw[header:])
+
+
 class LivePriorityGate:
     """Per-user recording state and the generation counter that preempts jobs.
 

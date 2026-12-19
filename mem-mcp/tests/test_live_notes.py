@@ -2580,7 +2580,7 @@ class AudioWatchdogTests(unittest.TestCase):
 
     def test_forwarded_audio_is_counted_after_it_is_sent(self):
         route = self._route_source()
-        send = route.index('await upstream.send(message["bytes"])')
+        send = route.index("await upstream.send(payload)")
         count = route.index('audio_blocks["value"] += 1')
         self.assertLess(send, count,
                         msg="the block counter must account for audio that was "
@@ -3215,11 +3215,82 @@ class WavSampleWriterTests(unittest.TestCase):
 
     def test_the_proxy_writes_forwarded_frames_and_finalises_on_stop(self):
         route = self._route_source()
-        self.assertIn('sample_writer.write(message["bytes"])', route,
+        self.assertIn("payload = highpass.process_frame(payload)", route,
+                      msg="the recogniser must hear the conditioned audio")
+        self.assertIn("await upstream.send(payload)", route)
+        self.assertIn("sample_writer.write(payload)", route,
                       msg="the WAV must store what was forwarded upstream")
         self.assertIn("await asyncio.to_thread(sample_writer.close)", route,
                       msg="without close the header keeps zero sizes and the "
                           "file does not play")
+
+
+class HighPassFilterTests(unittest.TestCase):
+    """The conditioner must remove rumble without touching speech band.
+
+    Silero's gate rejects a bass-heavy capture even when a human calls it
+    clear, so the filter is what makes the recogniser accept it. Being wrong
+    in either direction matters: too weak and the recording is still
+    rejected, too strong and the voice itself is filtered away.
+    """
+
+    @staticmethod
+    def _tone(freq, seconds=1.0, amplitude=20000):
+        import math
+        import struct
+        count = int(ln.LIVE_ASR_SAMPLE_RATE * seconds)
+        samples = [int(amplitude * math.sin(
+            2.0 * math.pi * freq * index / ln.LIVE_ASR_SAMPLE_RATE))
+            for index in range(count)]
+        return struct.pack(f"<{count}h", *samples)
+
+    @staticmethod
+    def _rms(pcm):
+        import struct
+        count = len(pcm) // 2
+        samples = struct.unpack(f"<{count}h", pcm)
+        return (sum(sample * sample for sample in samples) / count) ** 0.5
+
+    def _gain_at(self, freq):
+        ip = ln.HighPassFilter(200.0)
+        pcm = self._tone(freq)
+        # Skip the settling transient, measure the steady state.
+        out = ip.process(pcm[: 1600]) + ip.process(pcm[1600:])
+        return self._rms(out[1600:]) / self._rms(pcm[1600:])
+
+    def test_rumble_is_attenuated(self):
+        gain = self._gain_at(100)
+        self.assertLess(gain, 0.3, msg=f"100 Hz survived at {gain:.3f}")
+
+    def test_the_cutoff_is_minus_three_db(self):
+        gain = self._gain_at(200)
+        self.assertAlmostEqual(gain, 0.7071, delta=0.05)
+
+    def test_speech_band_passes_unchanged(self):
+        gain = self._gain_at(1000)
+        self.assertGreater(gain, 0.95, msg=f"1 kHz was altered to {gain:.3f}")
+
+    def test_state_carries_across_blocks(self):
+        pcm = self._tone(150)
+        whole = ln.HighPassFilter(200.0).process(pcm)
+        split_filter = ln.HighPassFilter(200.0)
+        split = (split_filter.process(pcm[: 1024 * 2])
+                 + split_filter.process(pcm[1024 * 2:]))
+        self.assertEqual(split, whole,
+                         msg="a per-block reset would click at every boundary")
+
+    def test_the_frame_header_is_preserved(self):
+        import struct
+        frame = ln.LIVE_AUDIO_HEADER.pack(0, 7) + struct.pack("<4h", 100, -200, 300, -400)
+        out = ln.HighPassFilter(200.0).process_frame(frame)
+        self.assertEqual(out[:8], frame[:8])
+        self.assertEqual(len(out), len(frame))
+
+    def test_an_impossible_cutoff_is_refused(self):
+        for cutoff in (0, -10, ln.LIVE_ASR_SAMPLE_RATE / 2):
+            with self.subTest(cutoff=cutoff):
+                with self.assertRaises(ValueError):
+                    ln.HighPassFilter(cutoff)
 
 
 class StopCleanupTests(unittest.TestCase):

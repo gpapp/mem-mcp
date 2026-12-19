@@ -71,6 +71,7 @@ from matching_utils import (MergeDraftTooLarge, execute_merge,
 from live_notes import (
     LIVE_LANGUAGE_FALLBACK,
     LIVE_SEGMENT_SEPARATION_SEC,
+    HighPassFilter,
     WavSampleWriter,
     asr_segment,
     merge_segment_slice,
@@ -4687,6 +4688,12 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
             asr_reader(upstream, offset, asr_quiet, asr_drained["event"])
         )
         audio_task = asyncio.create_task(audio_watchdog())
+        # Condition the microphone audio for the recogniser before anything
+        # reads it: Silero's speech gate runs on what we forward, and a
+        # bass-heavy capture chain scores below it while sounding fine to a
+        # human. 0 disables the filter (see MEM_LIVE_HIGHPASS_HZ).
+        highpass = (HighPassFilter(mem.LIVE_HIGHPASS_HZ)
+                    if mem.LIVE_HIGHPASS_HZ > 0 else None)
         if mem.LIVE_SAVE_AUDIO:
             stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
             sample_path = os.path.join(
@@ -4706,8 +4713,17 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
                 break
             if message.get("bytes") is not None:
                 if upstream is not None:
+                    payload = message["bytes"]
+                    if highpass is not None:
+                        try:
+                            payload = highpass.process_frame(payload)
+                        except Exception as exc:  # noqa: BLE001 - audio keeps flowing
+                            mem.logger.warning(
+                                f"live notes: could not condition the microphone "
+                                f"audio for {transcription_id}: {exc}")
+                            highpass = None
                     try:
-                        await upstream.send(message["bytes"])
+                        await upstream.send(payload)
                         audio_blocks["value"] += 1
                     except Exception as exc:  # noqa: BLE001
                         mem.logger.warning(
@@ -4716,7 +4732,7 @@ async def live_stream(websocket: WebSocket, transcription_id: str):
                         )
                     if sample_writer is not None:
                         try:
-                            sample_writer.write(message["bytes"])
+                            sample_writer.write(payload)
                         except Exception as exc:  # noqa: BLE001 - debug aid only
                             mem.logger.warning(
                                 f"live notes: could not write the audio sample "
