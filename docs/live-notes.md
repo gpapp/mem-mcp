@@ -101,9 +101,10 @@ while recording — never continuous note updates.
   A start refusal (no speech, `LiveNoteTooLong`, unexpected error) is logged at
   WARNING rather than raised into the segment writer loop.
 - **No note updates run while recording.** Automatic updates are not triggered
-  by segment storage, and manual `POST .../summarize` / `.../reprocess` are
-  refused with `409` (`RecordingActiveError("Note updates run when the
-  recording is paused.")`) in both background modes; the dashboard disables
+  by segment storage, and manual `POST .../summarize` / `.../reprocess` /
+  `.../regenerate` are refused with `409` (`RecordingActiveError("Note updates
+  run when the recording is paused.")`) in both background modes; the
+  dashboard disables
   **Update now** and **Rebuild note** while recording. A note job already
   running when recording resumes may finish in background mode, as before, but
   it starts no new note pass until paused.
@@ -1181,6 +1182,13 @@ model will not call.
   dirty markers persist in Neo4j, so the next segment/edit/pause retries dirty
   speech. A failed or cancelled window leaves earlier transcript commits intact
   and its input segments dirty.
+- **Update now** calls `POST .../regenerate`: it resets `reconstructedRevision`
+  to 0 on every raw segment with text, then schedules the same
+  reconstruct-then-note pipeline a pause uses (`schedule_note_pipeline(...,
+  "unconsumed")`). The transcript is regenerated from raw evidence before the
+  note is updated, so manual transcript edits are replaced (the confirmation
+  says so). It refuses while the gate is held, and a second press merges into
+  the running pipeline's pending pass.
 - **Rebuild note** calls `reprocess {mode:"all"}`. It releases the old
   consumption markers, resets `notedRevision` on blocks, drops continuation
   history for the linked transcription, and rewrites the same `Fact` id in
@@ -1188,8 +1196,12 @@ model will not call.
   which is what the confirmation says. `mode:"unconsumed"` is the pause
   behaviour. While dirty segments remain, a paused manual action chains
   reconstruction before the note job; an active transcript job answers `409`.
-- Editing or deleting a raw segment while paused removes its speech from the
-  reconstructed text, rederives affected blocks from remaining raw sources, and
+  Every note LLM call - incremental, compaction, re-format and rebuild - uses
+  `MEM_LARGE_MODEL` / `MEM_LARGE_LLM_URL`; transcript reconstruction stays on
+  `MEM_SMALL_MODEL` / `MEM_SMALL_LLM_URL`.
+- Editing or deleting a raw segment whenever no recording is active (any
+  transcription status) removes its speech from the reconstructed text,
+  rederives affected blocks from remaining raw sources, and
   chains an incremental note refresh; while recording it only marks/reconstructs
   in background mode (or stays dirty for pause with the flag off). When the
   affected block had already been noted, invalidation (and a reconstruction pass
