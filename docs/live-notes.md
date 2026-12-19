@@ -366,6 +366,13 @@ indistinguishable from a quiet room.
   is indistinguishable from one that works.
 - **`LiveLevelMeterTests` pins the shape**, including that the level is computed
   after `_sendPcm` and gated on `!this.paused`.
+- **A rejected turn says so.** When asr-mcp's speech gate rejects a turn it
+  answers `empty` with the Silero `speech_score`, and the dashboard shows that
+  score in `#live-state` instead of dropping the message. One rejected turn is
+  ordinary (a cough, a door), but a session where every turn is rejected
+  otherwise looks live -- meter moving, socket open -- and stays empty forever
+  with no explanation. `LiveTranscriptPanelTests` pins the scored and unscored
+  wording and that the recording keeps running.
 
 ### A pause ends the stream; it does not hang up on it
 

@@ -4955,6 +4955,17 @@
           renderLiveControls(liveDetail.transcription);
         } else if (payload.type === 'error') {
           toast('⚠️ ' + (payload.message || 'The transcription service reported an error'));
+        } else if (payload.type === 'empty') {
+          // asr-mcp's speech gate rejected the turn. One rejected turn is
+          // ordinary (a cough, a door), but a session where EVERY turn is
+          // rejected looks live -- meter moving, socket open -- and stays
+          // empty forever. The score is the only evidence the user can act
+          // on: a low one means the microphone is picking up something that
+          // is not speech.
+          const score = typeof payload.speech_score === 'number'
+            ? ' (speech likelihood ' + Math.round(payload.speech_score * 100) + '%)' : '';
+          const state = document.getElementById('live-state');
+          if (state) state.textContent = 'Audio received, no speech detected' + score + ' — still recording';
         }
       },
       pausing: () => {

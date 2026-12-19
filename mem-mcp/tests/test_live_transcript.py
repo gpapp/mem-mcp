@@ -5871,6 +5871,53 @@ class LiveTranscriptPanelTests(unittest.TestCase):
         self.assertTrue(result["pauseDisabled"])
         self.assertFalse(result["resumeDisabled"])
 
+    def test_asr_rejected_turn_says_so_instead_of_looking_idle(self):
+        # asr-mcp's speech gate answers `empty` when Silero rejects a turn.
+        # Dropping that message leaves a moving meter and no transcript with
+        # no explanation, which is exactly the report this pins.
+        result = self._run([("empty", """
+(async () => {
+  const originalStart = LiveCapture.start;
+  let captured = null;
+  try {
+    LiveCapture.start = async function (id, handlers) { captured = handlers; return 777; };
+    activeLiveTranscriptionId = 't1';
+    liveDetail = {
+      transcription: { id: 't1', name: 'Kickoff', status: 'paused', segmentCount: 1,
+                       clientId: null, contextId: null, language: 'auto' },
+      segments: [],
+      transcript: { text: '', revision: 0 },
+      note: null,
+      job: null,
+    };
+    liveRecording = false;
+    livePaused = false;
+    liveGatePending = false;
+    liveTranscriptJob = null;
+    liveJob = null;
+    liveSessions = [liveDetail.transcription];
+    asrTokenSet = true;
+    await startLiveRecording();
+    if (!captured) return { fatal: 'startLiveRecording did not start capture' };
+    captured.message({ type: 'empty', skipped: 'no_speech_low_prob', speech_score: 0.04,
+                       start: 1, end: 2, duration: 1 });
+    const scored = document.getElementById('live-state').textContent;
+    captured.message({ type: 'empty', skipped: 'no_speech_low_ratio' });
+    const unscored = document.getElementById('live-state').textContent;
+    return { scored: scored, unscored: unscored, recording: liveRecording };
+  } finally {
+    LiveCapture.start = originalStart;
+  }
+})()
+""")])["empty"]
+        self.assertNotIsInstance(result, str, msg=result)
+        self.assertIn("no speech detected", result["scored"].lower())
+        self.assertIn("4%", result["scored"])
+        self.assertIn("no speech detected", result["unscored"].lower())
+        self.assertNotIn("%", result["unscored"])
+        self.assertTrue(result["recording"],
+                        msg="a rejected turn must not stop the recording")
+
     def test_note_actions_disabled_while_recording_in_both_background_modes(self):
         result = self._run([("controls", """
 (() => {
