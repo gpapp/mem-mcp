@@ -1223,6 +1223,13 @@
             <option value="es">Spanish</option>
             <option value="it">Italian</option>
           </select>
+          <select id="live-template" onchange="updateLiveTemplate()"
+                  title="Note template — the model selects automatically when Auto">
+            <option value="">Auto (model selects)</option>
+            <option value="general">General notes</option>
+            <option value="todo_list">To-do list</option>
+            <option value="presentation_prep">Presentation prep</option>
+          </select>
           <div class="live-controls">
             <button id="live-start-btn" class="btn btn-primary btn-sm" onclick="startLiveRecording()">● Start</button>
             <button id="live-pause-btn" class="btn btn-sm" onclick="pauseLiveRecording()" disabled>⏸ Pause &amp; summarise</button>
@@ -4223,6 +4230,8 @@
     if (contextSel) contextSel.disabled = locked || !contexts.length;
     const lang = document.getElementById('live-language');
     if (lang) { lang.value = t.language || 'auto'; lang.disabled = locked; }
+    const tmpl = document.getElementById('live-template');
+    if (tmpl) { tmpl.value = t.noteTemplate || ''; tmpl.disabled = locked; }
   }
 
   function renderLiveControls(t) {
@@ -4673,6 +4682,21 @@
       toast('Language set to ' + lang);
     } catch (e) {
       toastApiError(e, 'Could not update the language');
+      renderLiveWorkspace();
+    }
+  }
+
+  async function updateLiveTemplate() {
+    if (!liveDetail || !liveDetail.transcription) return;
+    const el = document.getElementById('live-template');
+    const noteTemplate = (el && el.value) ? el.value : null;
+    try {
+      const detail = await api.patch('live/transcriptions/' + encodeURIComponent(liveDetail.transcription.id), {noteTemplate: noteTemplate});
+      liveDetail = detail;
+      const label = (el && el.options[el.selectedIndex]) ? el.options[el.selectedIndex].text : (noteTemplate || 'Auto');
+      toast('Note template: ' + label);
+    } catch (e) {
+      toastApiError(e, 'Could not update the note template');
       renderLiveWorkspace();
     }
   }

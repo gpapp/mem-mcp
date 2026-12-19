@@ -335,10 +335,13 @@ class PromptTests(unittest.TestCase):
         self.assertIn('"title"', prompt)
         self.assertNotIn("lookup_fact", prompt)
         self.assertNotIn("get_note_block", prompt)
+        self.assertIn("load_note_template", ln.note_system_prompt("", ""))
         self.assertEqual(
-            ln.note_system_prompt("", ""), ln.GENERAL_NOTE_SYSTEM_PROMPT)
+            ln.note_system_prompt("", ""),
+            ln.GENERAL_NOTE_SYSTEM_PROMPT + ln.NOTE_TEMPLATE_INSTRUCTION)
         self.assertEqual(
-            ln.note_system_prompt("EPAM", "PPC"), ln.LIVE_SYSTEM_PROMPT)
+            ln.note_system_prompt("EPAM", "PPC"),
+            ln.LIVE_SYSTEM_PROMPT + ln.NOTE_TEMPLATE_INSTRUCTION)
 
     def test_general_note_prompt_headings_are_themes_not_why_what_how(self):
         prompt = ln.GENERAL_NOTE_SYSTEM_PROMPT
@@ -2512,7 +2515,8 @@ class JobContractTests(unittest.TestCase):
         body = self._segment("_refresh_note")
         self.assertIn("len(prompt) + len(system_prompt)", body)
         self.assertIn("note_system_prompt(", body)
-        self.assertIn("tools=None if general_note else LIVE_TOOLS", body)
+        self.assertIn("note_tools(include_fact_tools=not general_note,", body)
+        self.assertIn("include_template_tool=True", body)
         self.assertIn("total_chars <= max(int(LIVE_WINDOW) * 2, 12000)", body)
         self.assertIn("windows = [segments]", body)
         self.assertIn("history_chars=live_history_chars(history)", body)
@@ -5966,5 +5970,83 @@ class ContinuousConfigTests(unittest.TestCase):
         )
 
 
+
+class NoteTemplateCatalogTests(unittest.TestCase):
+    """Built-in note templates: fixed list, model-selected via tool."""
+
+    def test_catalog_has_fixed_v1_templates(self):
+        self.assertEqual(
+            set(ln.NOTE_TEMPLATES.keys()),
+            {"general", "todo_list", "presentation_prep"},
+        )
+        for tid, spec in ln.NOTE_TEMPLATES.items():
+            self.assertTrue(spec.get("label"), tid)
+            self.assertTrue(spec.get("description"), tid)
+            self.assertTrue(spec.get("instructions"), tid)
+
+    def test_default_template_is_general(self):
+        self.assertEqual(ln.DEFAULT_NOTE_TEMPLATE, "general")
+
+    def test_load_note_template_returns_instructions(self):
+        out = ln.load_note_template("todo_list")
+        self.assertEqual(out["templateId"], "todo_list")
+        self.assertIn("check", out["instructions"].lower())
+        self.assertIn("do not invent", out["instructions"].lower())
+
+    def test_load_note_template_rejects_unknown(self):
+        with self.assertRaises(Exception):
+            ln.load_note_template("nope")
+
+    def test_tool_definition_lists_fixed_templates(self):
+        tool = ln.LOAD_NOTE_TEMPLATE_TOOL
+        self.assertEqual(tool["type"], "function")
+        fn = tool["function"]
+        self.assertEqual(fn["name"], "load_note_template")
+        enum = fn["parameters"]["properties"]["templateId"]["enum"]
+        self.assertEqual(set(enum), set(ln.NOTE_TEMPLATES.keys()))
+        # the model must see which template is which
+        desc = fn["description"].lower()
+        self.assertIn("todo", desc)
+        self.assertIn("presentation", desc)
+        self.assertIn("general", desc)
+
+    def test_template_tools_compose_with_live_tools(self):
+        tools = ln.note_tools(include_fact_tools=True, include_template_tool=True)
+        names = [t["function"]["name"] for t in tools]
+        self.assertIn("load_note_template", names)
+        self.assertIn("lookup_fact", names)
+        tools2 = ln.note_tools(include_fact_tools=False, include_template_tool=True)
+        names2 = [t["function"]["name"] for t in tools2]
+        self.assertEqual(names2, ["load_note_template"])
+
+
+class NoteTemplatePromptTests(unittest.TestCase):
+    """Template controls structure; safety invariants remain."""
+
+    def test_system_prompt_requires_template_load(self):
+        prompt = ln.note_system_prompt("", "")
+        self.assertIn("load_note_template", prompt)
+        self.assertIn("MUST", prompt.upper())
+
+    def test_build_live_prompt_includes_template_instructions(self):
+        prompt = ln.build_live_prompt(
+            {"name": "N", "text": ""},
+            [seg(0, "hello")],
+            [], [],
+            template_instructions="Use checklist format. Do not invent facts.",
+        )
+        self.assertIn("Use checklist format", prompt)
+        self.assertIn("NOTE TEMPLATE", prompt.upper())
+
+    def test_build_live_prompt_without_template_still_works(self):
+        prompt = ln.build_live_prompt({"name": "N", "text": ""}, [seg(0, "hello")], [], [])
+        self.assertIn("EXISTING NOTE", prompt)
+
+    def test_general_template_keeps_no_invention_rule(self):
+        text = ln.NOTE_TEMPLATES["general"]["instructions"].lower()
+        self.assertTrue(
+            "do not invent" in text or "never invent" in text,
+            text,
+        )
 if __name__ == "__main__":
     unittest.main()

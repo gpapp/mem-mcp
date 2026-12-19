@@ -55,6 +55,7 @@ from live_manager import (
     NOTE_CATEGORY, TRANSCRIPTION_STATUSES, LIVE_GATE,
     db_create_transcription, db_list_transcriptions, db_get_transcription,
     db_update_transcription, db_set_transcription_scope,
+    db_set_transcription_note_template,
     db_delete_transcription,
     db_append_segment, db_update_open_segment, db_mark_segment_dirty,
     db_list_segments, db_transcription_state,

@@ -1403,6 +1403,20 @@ Two consequences worth keeping:
   the rest of the suites. The template script must pass the extraction +
   `node --check` harness after any edit; `py_compile` cannot see a JS syntax
   error.
+### Note templates (model-selected, built-in)
+
+Note structure is chosen by the model, not hardcoded per situation. The
+built-in catalog is fixed in code (`mem-mcp/src/mem_mcp/api/live_notes.py`,
+`NOTE_TEMPLATES` / `LOAD_NOTE_TEMPLATE_TOOL`): `general` (major themes with
+why/what/how), `todo_list` (grouped actionable checkboxes), and
+`presentation_prep` (goal/audience, key messages, outline, evidence/examples,
+risks/next steps as stated). The model MUST call `load_note_template` to select
+the appropriate template before rewriting the note; the selected id is stored on
+`:Transcription.noteTemplate` and reused for later windows/rebuilds (fallback
+`general` if the model does not select). Templates control structure only; the
+base rules still apply: use only stated information and do not invent facts,
+names, dates, owners, numbers, or tasks.
+
 - E2E expectations after deployment: a full sample recording yields a
   reconstructed transcript covering all audio including the final tail (all ASR
   batches), streams `live_transcript_updated` during background mode, and runs

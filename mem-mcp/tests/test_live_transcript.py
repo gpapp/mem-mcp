@@ -2988,8 +2988,8 @@ class LiveApiRouteTests(unittest.TestCase):
             return {"deleted": True, "noteId": None, "noteDeleted": False}
 
         mem = types.SimpleNamespace(
-            db_create_transcription=lambda uid, name, language, cid, ctx: {
-                "id": "tr-new", "name": name, "language": language},
+            db_create_transcription=lambda uid, name, language, cid, ctx, note_template=None: {
+                "id": "tr-new", "name": name, "language": language, "noteTemplate": note_template},
             db_update_transcription=lambda tid, uid, name, language, status: True,
             db_get_transcription=lambda tid, uid: {
                 "id": tid, "name": "Old"} if uid == "alice" else None,
@@ -4364,6 +4364,7 @@ class _NoteJobHarness:
                  background=False, transcription_status="paused",
                  llm_reply=None, fail_note_write=False, language=""):
         self.language = language
+        self.note_template = None
         self.blocks = copy.deepcopy(blocks)
         self.segments = copy.deepcopy(segments or [])
         self.note = copy.deepcopy(note) if note is not None else None
@@ -4428,6 +4429,7 @@ class _NoteJobHarness:
             "contextName": "Project",
             "noteId": self.note["id"] if self.note else None,
             "language": self.language,
+            "noteTemplate": self.note_template,
         }
 
     def get_note(self, transcription_id, user_id):
@@ -4497,6 +4499,10 @@ class _NoteJobHarness:
         for item in self.blocks:
             item["notedRevision"] = 0
         return cleared
+
+    def set_note_template(self, transcription_id, user_id, template_id):
+        self.note_template = template_id
+        return True
 
     def set_note_references(self, note_id, fact_ids, user_id):
         self.events.append(("refs", note_id, list(fact_ids)))
@@ -4591,6 +4597,10 @@ class _NoteJobHarness:
             note_system_prompt=ln.note_system_prompt,
             LIVE_NOTE_MAX_CHARS=ln.LIVE_NOTE_MAX_CHARS,
             LIVE_TOOLS=ln.LIVE_TOOLS,
+            DEFAULT_NOTE_TEMPLATE=ln.DEFAULT_NOTE_TEMPLATE,
+            note_tools=ln.note_tools,
+            load_note_template=ln.load_note_template,
+            note_template_instructions=ln.template_instructions,
             NOTE_CATEGORY="Notes",
             LiveNoteError=ln.LiveNoteError,
             LiveNoteTooLong=ln.LiveNoteTooLong,
@@ -4617,6 +4627,7 @@ class _NoteJobHarness:
             db_get_note_references=self.get_references,
             db_set_note_transcription=self.set_note_transcription,
             db_set_note_references=self.set_note_references,
+            db_set_transcription_note_template=self.set_note_template,
             db_mark_segments_consumed=self.mark_segments_consumed,
             db_mark_transcript_blocks_noted=self.mark_blocks_noted,
             db_list_reconstructable_segments=self.list_reconstructable,

@@ -3189,6 +3189,7 @@ class LiveTranscriptionCreate(BaseModel):
     clientId: Optional[str] = None
     contextId: Optional[str] = None
     language: Optional[str] = "auto"
+    noteTemplate: Optional[str] = None
 
 
 class LiveTranscriptionUpdate(BaseModel):
@@ -3196,6 +3197,7 @@ class LiveTranscriptionUpdate(BaseModel):
     clientId: Optional[str] = None
     contextId: Optional[str] = None
     language: Optional[str] = None
+    noteTemplate: Optional[str] = None
 
 
 class LiveReprocessRequest(BaseModel):
@@ -3419,7 +3421,7 @@ async def api_create_live_transcription(request: Request,
     try:
         record = await asyncio.to_thread(
             mem.db_create_transcription, user_id, body.name, body.language,
-            body.clientId, body.contextId,
+            body.clientId, body.contextId, getattr(body, "noteTemplate", None),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -3478,6 +3480,18 @@ async def api_update_live_transcription(request: Request,
             mem.db_update_transcription, transcription_id, user_id, None,
             language, None,
         )
+    if "noteTemplate" in fields:
+        raw = fields.get("noteTemplate")
+        template_id = (raw or "").strip() or None
+        try:
+            updated = await asyncio.to_thread(
+                mem.db_set_transcription_note_template,
+                transcription_id, user_id, template_id,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        if not updated:
+            raise HTTPException(status_code=404, detail="Transcription not found.")
 
     if "clientId" in fields or "contextId" in fields:
         # A running job is reading the current scope to choose candidates and

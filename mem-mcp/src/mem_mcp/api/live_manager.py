@@ -47,6 +47,7 @@ from client_manager import _resolve_client_by_id, _resolve_context_by_id
 from live_notes import (
     COMPACT_SYSTEM_PROMPT,
     STRUCTURE_SYSTEM_PROMPT,
+    DEFAULT_NOTE_TEMPLATE,
     LIVE_FACT_LIMIT,
     LIVE_NOTE_MAX_CHARS,
     LIVE_SAMPLING,
@@ -55,6 +56,7 @@ from live_notes import (
     LIVE_SYSTEM_PROMPT,
     GENERAL_NOTE_SYSTEM_PROMPT,
     note_system_prompt,
+    note_tools,
     LIVE_TOOL_ROUNDS,
     LIVE_TOOLS,
     LIVE_WINDOW,
@@ -72,6 +74,7 @@ from live_notes import (
     is_repeat_abort,
     live_history_chars,
     live_output_budget,
+    load_note_template,
     note_blocks,
     note_reference_fallback,
     note_structure_problem,
@@ -79,6 +82,7 @@ from live_notes import (
     rank_fact_candidates,
     replace_note_block,
     segment_windows,
+    template_instructions as note_template_instructions,
 )
 from live_transcript import (
     RECONSTRUCT_RESPONSE_FORMAT,
@@ -155,6 +159,7 @@ def _transcription_dict(row) -> dict:
         "name": node.get("name"),
         "status": node.get("status") or "idle",
         "language": node.get("language") or "auto",
+        "noteTemplate": node.get("noteTemplate"),
         "createdAt": _stamp(node.get("createdAt")),
         "updatedAt": _stamp(node.get("updatedAt")),
         "clientId": node.get("clientId"),
@@ -255,7 +260,8 @@ def _resolve_scope(client_id: Optional[str], context_id: Optional[str],
 def db_create_transcription(user_id: str, name: Optional[str] = None,
                             language: str = "auto",
                             client_id: Optional[str] = None,
-                            context_id: Optional[str] = None) -> dict:
+                            context_id: Optional[str] = None,
+                            note_template: Optional[str] = None) -> dict:
     """Create a transcription session. Returns the stored record."""
     if not (user_id or "").strip():
         raise ValueError("user_id is required.")
@@ -266,12 +272,16 @@ def db_create_transcription(user_id: str, name: Optional[str] = None,
     title = (name or "").strip() or (
         "Live notes — " + datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M")
     )
+    template_id = str(note_template or "").strip() or None
+    if template_id is not None:
+        load_note_template(template_id)  # validates
     with driver.session() as s:
         row = s.run(
             """
             CREATE (t:Transcription {
                 id: $id, userId: $userId, name: $name,
                 status: 'idle', language: $language,
+                noteTemplate: $noteTemplate,
                 createdAt: datetime(), updatedAt: datetime()
             })
             SET t.clientId = $clientId, t.clientName = $clientName,
@@ -279,7 +289,8 @@ def db_create_transcription(user_id: str, name: Optional[str] = None,
             RETURN t
             """,
             id=transcription_id, userId=user_id, name=title,
-            language=(language or "auto"), clientId=client["id"] if client else None,
+            language=(language or "auto"), noteTemplate=template_id,
+            clientId=client["id"] if client else None,
             clientName=client["name"] if client else None,
             contextId=ctx["id"] if ctx else None,
             contextName=ctx["name"] if ctx else None,
@@ -326,6 +337,25 @@ def db_get_transcription(transcription_id: str, user_id: str) -> Optional[dict]:
             id=transcription_id, userId=user_id,
         ).single()
     return _transcription_dict(row) if row else None
+
+
+def db_set_transcription_note_template(transcription_id: str, user_id: str,
+                                       template_id: Optional[str]) -> bool:
+    """Persist the model-selected (or user-set) note template."""
+    driver = _require_driver()
+    tid = str(template_id or "").strip() or None
+    if tid is not None:
+        load_note_template(tid)  # validates / normalises
+    with driver.session() as s:
+        row = s.run(
+            """
+            MATCH (t:Transcription {id: $id, userId: $userId})
+            SET t.noteTemplate = $template, t.updatedAt = datetime()
+            RETURN t.id AS id
+            """,
+            id=transcription_id, userId=user_id, template=tid,
+        ).single()
+    return bool(row)
 
 
 def db_update_transcription(transcription_id: str, user_id: str,
@@ -2334,11 +2364,14 @@ def _preflight_prompt(transcription: dict, note, segments: list,
     if rebuilding:
         working = {"name": (note or {}).get("name") or "",
                    "text": ""}
+    template_id = str(transcription.get("noteTemplate") or "").strip() or None
+    template_text = note_template_instructions(template_id) if template_id else ""
     prompt = build_live_prompt(
         working, segments, referenced, candidates,
         client=transcription.get("clientName") or "",
         context=transcription.get("contextName") or "",
         language=transcription.get("language") or "",
+        template_instructions=template_text,
     )
     budget = live_output_budget(len(prompt))
     if not budget["ok"]:
@@ -3888,6 +3921,11 @@ async def _refresh_note(job: dict) -> None:
     context_name = transcription.get("contextName") or ""
     general_note = not (str(client_name).strip() or str(context_name).strip())
     system_prompt = note_system_prompt(client_name, context_name)
+    template_id = str(transcription.get("noteTemplate") or "").strip() or None
+    template_text = note_template_instructions(template_id) if template_id else ""
+    if template_id and not template_text:
+        template_id = None  # unknown stored value -> fall back to model selection
+    template_state = {"id": template_id, "text": template_text}
     existing = db_get_note_for_transcription(transcription_id, user_id)
     rebuilding = job["mode"] == "all"
     note_id = existing["id"] if existing else None
@@ -3977,6 +4015,7 @@ async def _refresh_note(job: dict) -> None:
             client=transcription.get("clientName") or "",
             context=transcription.get("contextName") or "",
             language=transcription.get("language") or "",
+            template_instructions=template_state["text"],
         )
         budget = live_output_budget(
             len(prompt) + len(system_prompt),
@@ -4013,6 +4052,30 @@ async def _refresh_note(job: dict) -> None:
         note_before_tools = note_state["text"]
 
         async def run_tool(name, args, _allowed=allowed_ids):
+            if name == "load_note_template":
+                try:
+                    spec = load_note_template(args.get("templateId"))
+                except Exception as exc:
+                    return str(exc)
+                tid = spec["templateId"]
+                template_state["id"] = tid
+                template_state["text"] = spec.get("instructions") or ""
+                try:
+                    await asyncio.to_thread(
+                        db_set_transcription_note_template,
+                        transcription_id, user_id, tid,
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "live notes: could not persist template %s for %s: %s",
+                        tid, transcription_id, exc,
+                    )
+                return (
+                    f"Template loaded: {spec.get('label') or tid}. "
+                    "Follow these structure instructions (and keep all note "
+                    "safety rules: do not invent facts):\n\n"
+                    + template_state["text"]
+                )
             if name == "lookup_fact":
                 fact_id = str(args.get("factId") or "").strip()
                 if fact_id not in _allowed:
@@ -4063,6 +4126,7 @@ async def _refresh_note(job: dict) -> None:
                 client=transcription.get("clientName") or "",
                 context=transcription.get("contextName") or "",
                 language=transcription.get("language") or "",
+                template_instructions=template_state["text"],
             )
 
         def parse_answer(text, _allowed=allowed_ids, _refs=referenced):
@@ -4075,15 +4139,34 @@ async def _refresh_note(job: dict) -> None:
                 max_chars=max(LIVE_NOTE_MAX_CHARS, len(text) + 1),
             )
 
+        tools = note_tools(include_fact_tools=not general_note,
+                           include_template_tool=True)
         result = await _call_live_llm(
             job, prompt, system_prompt, budget["budget"],
             parse=parse_answer,
-            tools=None if general_note else LIVE_TOOLS,
-            run_tool=None if general_note else run_tool,
-            refresh_prompt=None if general_note else refresh_prompt,
+            tools=tools or None,
+            run_tool=run_tool if tools else None,
+            refresh_prompt=refresh_prompt if tools else None,
             history_seed=history,
             label=f"live_note {transcription_id} w{window_index}/{len(windows)}",
         )
+        if not template_state["id"]:
+            template_state["id"] = DEFAULT_NOTE_TEMPLATE
+            template_state["text"] = note_template_instructions(DEFAULT_NOTE_TEMPLATE)
+            try:
+                await asyncio.to_thread(
+                    db_set_transcription_note_template,
+                    transcription_id, user_id, DEFAULT_NOTE_TEMPLATE,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "live notes: could not persist default template for %s: %s",
+                    transcription_id, exc,
+                )
+            logger.warning(
+                "live notes: model did not select a template for %s; defaulted to %s",
+                transcription_id, DEFAULT_NOTE_TEMPLATE,
+            )
         if (note_state["edited"]
                 and result["text"].strip() == note_before_tools.strip()):
             # The model changed a paragraph with a tool and then answered with

@@ -224,11 +224,20 @@ GENERAL_NOTE_SYSTEM_PROMPT = (
 )
 
 
+NOTE_TEMPLATE_INSTRUCTION = (
+    "\n\nBefore rewriting the note, you MUST call `load_note_template` to "
+    "select the most appropriate built-in template for this recording (for "
+    "example general, todo_list, or presentation_prep). Then follow the loaded "
+    "template's structure. The template controls structure only: never invent "
+    "facts, names, dates, owners, numbers, or tasks."
+)
+
+
 def note_system_prompt(client="", context="") -> str:
     """System prompt for a note call: scoped meeting vs general recording."""
     if str(client or "").strip() or str(context or "").strip():
-        return LIVE_SYSTEM_PROMPT
-    return GENERAL_NOTE_SYSTEM_PROMPT
+        return LIVE_SYSTEM_PROMPT + NOTE_TEMPLATE_INSTRUCTION
+    return GENERAL_NOTE_SYSTEM_PROMPT + NOTE_TEMPLATE_INSTRUCTION
 
 
 # Headings are constants so a test can assert the block boundary rather than
@@ -685,6 +694,131 @@ def append_note_block(text, markdown) -> str:
     return "\n\n".join(note_blocks(text) + [body])
 
 
+# Built-in note templates. The model selects one via `load_note_template`;
+# the list is fixed here (and mirrored in the tool enum) so selection is
+# explicit and auditable. Templates control STRUCTURE only -- the safety
+# invariants (no invention, no dropped spoken points, preserve language/scope,
+# summarise not transcribe) remain in the system prompt.
+DEFAULT_NOTE_TEMPLATE = "general"
+
+NOTE_TEMPLATES = {
+    "general": {
+        "label": "General notes",
+        "description": "General meeting/talk/recording notes organised by major themes.",
+        "instructions": (
+            "Structure: one `## ` section per major theme mentioned in the "
+            "recording. Within each theme, cover why / what / how explicitly "
+            "and in that order when the transcript provides them: why the "
+            "theme matters or came up (problem, motivation, context), what "
+            "was said or proposed (facts, claims, examples, numbers), and how "
+            "it works or what follows (mechanism, implications, next steps; "
+            "action items only when actually stated). Use short labeled "
+            "paragraphs or bullets for those levels; omit an empty level "
+            "rather than inventing content. Do not force the note into an "
+            "action-item list. Use only information stated in the transcript; "
+            "do not invent facts, names, dates, owners, numbers, or decisions."
+        ),
+    },
+    "todo_list": {
+        "label": "To-do list",
+        "description": "Action/task list when the recording is about things to do.",
+        "instructions": (
+            "Structure: group related items under `## ` topic/area headings "
+            "(create only headings justified by the transcript). Under each "
+            "heading list actionable items as Markdown checkboxes: `- [ ] ...` "
+            "(use `- [x] ...` only when completion was explicitly stated). "
+            "Keep each item concrete and based on spoken content; include an "
+            "owner or date only when it was stated. If the transcript contains "
+            "open questions or blockers, put them under `## Open questions` "
+            "only when they were spoken. Non-linear mentions of the same task "
+            "must be merged into one item, not duplicated. Use only information "
+            "stated in the transcript; do not invent tasks, owners, dates, "
+            "facts, or status."
+        ),
+    },
+    "presentation_prep": {
+        "label": "Presentation preparation",
+        "description": "Presentation/talk preparation outline from spoken planning.",
+        "instructions": (
+            "Structure: organize as a presentation outline with `## ` sections "
+            "such as `## Goal and audience` (only if stated), `## Key messages`, "
+            "`## Outline` (ordered sections/bullets for the talk), "
+            "`## Evidence / examples` (only if stated), `## Risks / open "
+            "questions` (only if stated), and `## Next steps` (only if stated). "
+            "Within the outline, keep points in a clear order but include every "
+            "substantive point mentioned, even if spoken non-linearly (group by "
+            "topic, do not drop). Use only information stated in the transcript; "
+            "do not invent claims, examples, numbers, audience, timing, or facts."
+        ),
+    },
+}
+
+
+def load_note_template(template_id):
+    """Return the built-in template spec for `template_id`.
+
+    Raises `LiveNoteError` for unknown ids so the tool handler can report a
+    clean error back to the model instead of crashing the job.
+    """
+    tid = str(template_id or "").strip()
+    spec = NOTE_TEMPLATES.get(tid)
+    if not spec:
+        known = ", ".join(sorted(NOTE_TEMPLATES))
+        raise LiveNoteError(
+            f"unknown note template {tid!r}; choose one of: {known}")
+    return {"templateId": tid, **spec}
+
+
+def template_instructions(template_id) -> str:
+    """Structure instructions for a template id, or '' when unknown/empty."""
+    tid = str(template_id or "").strip()
+    spec = NOTE_TEMPLATES.get(tid)
+    return str(spec.get("instructions") or "") if spec else ""
+
+
+LOAD_NOTE_TEMPLATE_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "load_note_template",
+        "description": (
+            "Load the structure template for this note. You MUST call this "
+            "before rewriting the note so you use the right structure. "
+            "Available templates (fixed): "
+            "general = general meeting/talk/recording notes by major themes; "
+            "todo_list = action/task checklist when the recording is about things to do; "
+            "presentation_prep = presentation/talk preparation outline. "
+            "Pick the single best template from the transcript; do not invent facts."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "templateId": {
+                    "type": "string",
+                    "enum": list(NOTE_TEMPLATES.keys()),
+                    "description": "Template id to load.",
+                },
+            },
+            "required": ["templateId"],
+        },
+    },
+}
+
+
+def note_tools(include_fact_tools=True, include_template_tool=True):
+    """Tool list for a live-note model call.
+
+    The template tool is available in every mode (including general notes with
+    no client scope). Fact/block tools are only useful when fact candidates are
+    present.
+    """
+    tools = []
+    if include_template_tool:
+        tools.append(LOAD_NOTE_TEMPLATE_TOOL)
+    if include_fact_tools:
+        tools.extend(LIVE_TOOLS)
+    return tools
+
+
 # The tool surface the note model is given. Defined here, executed in
 # `live_manager.py` -- this module stays dependency-free, and a schema is text.
 # Four tools, all of them about the two things the model genuinely cannot do
@@ -782,11 +916,15 @@ LIVE_TOOLS = [
 ]
 
 
+BLOCK_TEMPLATE = "NOTE TEMPLATE"
+
+
 def build_live_prompt(note, segments, referenced, candidates,
-                      client="", context="", language="") -> str:
+                      client="", context="", language="",
+                      template_instructions="") -> str:
     """The exact user prompt for one summarise call.
 
-    Only the four blocks above (and a one-line client/project header) are
+    Only the content blocks below (and a one-line client/project header) are
     included. `segments` is whatever the caller has already narrowed to
     *unconsumed* rows -- this function does not look at consumed state, because
     that is graph state and this module stays dependency-free. Candidate and
@@ -814,13 +952,22 @@ def build_live_prompt(note, segments, referenced, candidates,
     if directive:
         header += "\n\n" + directive
 
-    return "\n\n".join([
+    blocks = [
         header,
         f"### {BLOCK_NOTE}\n{note_block}",
         f"### {BLOCK_TRANSCRIPT}\n{transcript_block}",
         f"### {BLOCK_REFERENCES}\n" + ("\n".join(reference_lines) or "(none)"),
         f"### {BLOCK_CANDIDATES}\n" + ("\n".join(candidate_lines) or "(none)"),
-    ])
+    ]
+    template_text = str(template_instructions or "").strip()
+    if template_text:
+        blocks.append(
+            f"### {BLOCK_TEMPLATE}\n{template_text}\n\n"
+            "Follow this template's structure. Use only information stated in "
+            "the transcript/note; do not invent facts, names, dates, owners, "
+            "numbers, or tasks."
+        )
+    return "\n\n".join(blocks)
 
 
 def _json_object(raw) -> dict:
