@@ -1,0 +1,1 @@
+TASK: extract the full names of people explicitly mentioned in the diary excerpt above. Return ONLY a JSON array: ["Alice Smith", "Bob Jones"]. Return [] if none. No explanations. Ignore: speaker labels (SPEAKER1, SPEAKER 2, SPEAKER#3). Ignore: anything in parentheses — it is a role, not part of the name. Example: 'Alice Smith (host)' → 'Alice Smith'.

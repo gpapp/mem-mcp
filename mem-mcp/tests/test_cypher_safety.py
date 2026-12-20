@@ -20,6 +20,7 @@ import sys
 import unittest
 
 from matching_utils import MergeDraftTooLarge
+from prompts import load_prompt
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -1004,6 +1005,8 @@ class MergeDraftEndpointTests(unittest.TestCase):
             "MERGE_CONTEXT_TOKENS": self.CONTEXT_TOKENS,
             "MERGE_DRAFT_MIN_NUM_PREDICT": self.MIN_NUM_PREDICT,
             "MERGE_PROMPT_CHARS_PER_TOKEN": self.CHARS_PER_TOKEN,
+            "MERGE_DRAFT_PEOPLE_SYSTEM": load_prompt("merge/draft-people-system"),
+            "MERGE_DRAFT_SYSTEM": load_prompt("merge/draft-system"),
             "_require_user": lambda request: "test-user",
             "_require_admin": lambda request: "test-user",
             "_service_unavailable": lambda exc: exc,

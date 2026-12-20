@@ -67,6 +67,15 @@ import urllib.error
 import urllib.request
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# `prompts` lives with the app sources. Tests already put that directory on
+# sys.path, but a plain `python3 scripts/model_bench.py` does not, so resolve it
+# the way the shipped sources are read: relative to this file.
+_CORE_DIR = os.path.join(HERE, "src", "mem_mcp", "core")
+if _CORE_DIR not in sys.path:
+    sys.path.insert(0, _CORE_DIR)
+from prompts import load_prompt  # noqa: E402
+
 DEFAULT_URL = os.getenv("MEM_LLM_URL", "http://ollama:11434")
 
 # nomic-embed-text is an embedding model. Pointing a chat-role benchmark at it
@@ -446,19 +455,25 @@ def shipping_prompts() -> dict:
     # a window is a prompt-cache hit on the keyword call's evaluated prefix.
     # The bench measures the pair as the app sends it: the preamble as the
     # system, the instruction appended after the fixture text (build_cases).
-    preamble = _module_string("src/mem_mcp/domain/diary_manager.py", "_EXTRACT_PREAMBLE")
+    #
+    # Everything here but the people-bind sentence is read from the same
+    # shipped prompt files the app loads (load_prompt is stdlib-only, so this
+    # script still runs on a host without the DB drivers). matching_utils
+    # keeps its sentence as a literal -- its import guard is load-bearing --
+    # so that one is still lifted from source.
+    preamble = load_prompt("extract/asr-preamble")
     return {
-        "scope": _module_string("src/mem_mcp/domain/migrate_client_context.py", "_SCOPE_SYSTEM"),
+        "scope": load_prompt("scope/classify-system"),
         "keywords": preamble,
-        "keywords_task": _module_string("src/mem_mcp/domain/diary_manager.py", "_KEYWORD_EXTRACT_TASK"),
+        "keywords_task": load_prompt("extract/diary-keywords-task"),
         "people": preamble,
-        "people_task": _module_string("src/mem_mcp/domain/diary_manager.py", "_PEOPLE_EXTRACT_TASK"),
+        "people_task": load_prompt("extract/diary-people-task"),
         # The only role that runs on LLM_QUERY_MODEL: `_bind_people_llm` is the
         # single call site left that is not an explicit SCOPE/EXTRACT/MERGE
         # override, so a benchmark without this role never measures the query
         # model at all.
         "people_bind": _local_string("src/mem_mcp/core/matching_utils.py", "resolve_people_candidates", "system"),
-        "search_rewrite": _local_string("src/mem_mcp/domain/fact_manager.py", "rewrite_search_query", "system"),
+        "search_rewrite": load_prompt("search/rewrite-system"),
     }
 
 

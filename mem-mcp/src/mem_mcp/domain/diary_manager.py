@@ -38,6 +38,7 @@ from chunking import (
     parent_of,
     strip_chunk_meta,
 )
+from prompts import load_prompt
 from client_manager import (
     link_diary_to_client, link_diary_to_context,
     _resolve_client_by_id, _resolve_context_by_id, _stamp_manual_scope,
@@ -193,19 +194,9 @@ async def _delete_diary_chunks(entry_id: str) -> None:
 # tail. Task-specific rules stay whole in their own instruction — the two
 # fields are never asked for in one call, because a model asked for two fields
 # fills both.
-_EXTRACT_PREAMBLE = (
-    "You are reading one window of a meeting diary entry. "
-    "The text may be machine speech recognition: it can lack punctuation, "
-    "repeat itself and mishear proper nouns. Read past that."
-)
+_EXTRACT_PREAMBLE = load_prompt("extract/asr-preamble")
 
-_KEYWORD_EXTRACT_TASK = (
-    "TASK: extract searchable keywords from the diary excerpt above. "
-    "Return ONLY JSON: {\"keywords\": [\"kw1\", \"kw2\", ...]}. "
-    "Up to 10 items per excerpt, lowercase, 1-3 words each. "
-    "Include: people names, places, projects, technologies, topics. "
-    "Exclude generic words like 'meeting', 'today', 'discussed', 'update'."
-)
+_KEYWORD_EXTRACT_TASK = load_prompt("extract/diary-keywords-task")
 
 # Ollama native JSON-schema mode for the three structured diary answers.
 # Shapes match what the prompts ask for and the parsers below accept (the
@@ -359,15 +350,7 @@ async def extract_diary_keywords(name: str, content: str) -> list:
 # People auto-linking: extract person names from diary content and create
 # MENTIONS edges to matching People facts.
 # ---------------------------------------------------------------------------
-_PEOPLE_EXTRACT_TASK = (
-    "TASK: extract the full names of people explicitly mentioned in the diary "
-    "excerpt above. "
-    "Return ONLY a JSON array: [\"Alice Smith\", \"Bob Jones\"]. "
-    "Return [] if none. No explanations. "
-    "Ignore: speaker labels (SPEAKER1, SPEAKER 2, SPEAKER#3). "
-    "Ignore: anything in parentheses — it is a role, not part of the name. "
-    "Example: 'Alice Smith (host)' → 'Alice Smith'."
-)
+_PEOPLE_EXTRACT_TASK = load_prompt("extract/diary-people-task")
 
 # Name extraction runs per window, so these control both the coverage of a long
 # entry and the cost of scanning it. The window must fit the extractor's context

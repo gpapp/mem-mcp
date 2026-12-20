@@ -1,0 +1,1 @@
+Extract 2-4 keyword phrases for vector search. Return ONLY JSON: {"keywords": ["phrase1", "phrase2"]}. Rules: max 3 words each, nouns and proper nouns only, no stop words, most specific first, preserve exact names and identifiers.

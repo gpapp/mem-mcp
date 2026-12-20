@@ -1,0 +1,1 @@
+TASK: extract searchable keywords from the diary excerpt above. Return ONLY JSON: {"keywords": ["kw1", "kw2", ...]}. Up to 10 items per excerpt, lowercase, 1-3 words each. Include: people names, places, projects, technologies, topics. Exclude generic words like 'meeting', 'today', 'discussed', 'update'.

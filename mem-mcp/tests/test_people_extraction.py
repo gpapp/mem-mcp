@@ -31,6 +31,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from chunking import normalize_text
 from matching_utils import parse_people_name_array, plan_search_scope, text_windows
+from prompts import load_prompt
 
 MCP_TOOLS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/mem_mcp/api/mcp_tools.py")
 DIARY_MANAGER = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/mem_mcp/domain/diary_manager.py")
@@ -1919,6 +1920,7 @@ def _lift_scope_resolver(**stubs):
     namespace = {
         "asyncio": asyncio, "json": json, "re": re, "Optional": Optional,
         "plan_search_scope": plan_search_scope,
+        "load_prompt": load_prompt,
         "get_llm_response": stubs.pop("get_llm_response", None),
         "logger": stubs.pop("logger", None),
         "db_list_clients": stubs.pop("db_list_clients", None),

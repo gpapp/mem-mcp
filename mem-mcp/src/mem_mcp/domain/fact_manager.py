@@ -13,6 +13,7 @@ from qdrant_client.models import (PointStruct, Filter, FieldCondition, MatchValu
                                   MatchAny, PointIdsList)
 import sharing
 from asr_corrections import apply_corrections
+from prompts import load_prompt
 
 from common import (
     get_qdrant, get_neo4j, logger, get_embedding, get_llm_response, publish_db_event,
@@ -1184,6 +1185,10 @@ REWRITE_FILTER_ECHO_STEMS = ("categor", "client", "context", "scope")
 # it; an operator-set lower MEM_SEARCH_LLM_TIMEOUT still wins.
 REWRITE_LLM_TIMEOUT_CAP_S = 15.0
 
+# The rewriter's base instruction; the no-dates suffix is appended at the call
+# site because it depends on whether a real time filter is already applied.
+SEARCH_REWRITE_SYSTEM = load_prompt("search/rewrite-system")
+
 
 def _is_filter_echo(keyword: str) -> bool:
     """Whether a rewritten keyword is just the filter line read back.
@@ -1249,12 +1254,7 @@ async def rewrite_search_query(query: str, category: Optional[str] = None,
             f"context={context}" if context else "",
         ) if value
     ) or "none"
-    system = (
-        "Extract 2-4 keyword phrases for vector search. "
-        "Return ONLY JSON: {\"keywords\": [\"phrase1\", \"phrase2\"]}. "
-        "Rules: max 3 words each, nouns and proper nouns only, no stop words, "
-        "most specific first, preserve exact names and identifiers."
-    )
+    system = SEARCH_REWRITE_SYSTEM
     if no_dates:
         # The caller already expressed the time range as a real filter. A date
         # phrase in the variants embeds words that the window has already

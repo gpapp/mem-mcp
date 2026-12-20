@@ -43,6 +43,7 @@ from matching_utils import (
     validate_merge_records,
     vector_confidence,
 )
+from prompts import load_prompt
 from matching_utils import (
     SCOPE_ASSIGNED,
     SCOPE_CONTEXT_WEIGHT,
@@ -1010,41 +1011,62 @@ class RelatedClientSelectionTests(unittest.TestCase):
                     sorted(self._run(text, related, primary)), sorted(expected))
 
 
-class ScopePromptTests(unittest.TestCase):
+class _ScopePromptWiring:
+    """Both properties after the move: the file holds the text, and the source
+    still loads it into `_SCOPE_SYSTEM` and hands that constant to the model.
+
+    `migrate_client_context` cannot be imported here (DB drivers), so the
+    assignment and the call site are read from the AST. A test of the prompt
+    file alone would keep passing after the call site stopped using it.
+    """
+
+    def test_the_module_assigns_the_constant_from_the_prompt_file(self):
+        for node in ast.parse(self.source).body:
+            targets = getattr(node, "targets", [])
+            if any(isinstance(t, ast.Name) and t.id == "_SCOPE_SYSTEM"
+                   for t in targets):
+                self.assertIsInstance(node.value, ast.Call)
+                self.assertEqual(node.value.func.id, "load_prompt")
+                self.assertEqual(ast.literal_eval(node.value.args[0]),
+                                 "scope/classify-system")
+                return
+        raise AssertionError("_SCOPE_SYSTEM is missing from migrate_client_context.py")
+
+    def test_the_classifier_call_site_uses_the_scope_system(self):
+        for node in ast.parse(self.source).body:
+            if (isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and node.name == "_classify_scope"):
+                segment = ast.get_source_segment(self.source, node)
+                self.assertIn("system=_SCOPE_SYSTEM", segment)
+                return
+        raise AssertionError("migrate_client_context no longer defines _classify_scope()")
+
+
+class ScopePromptTests(_ScopePromptWiring, unittest.TestCase):
     """The prompt is where the cross-company mistake was actually made.
 
     The classifier was told a neighbour's `[client: X]` tag was "the strongest
     signal available". That is a sentence, not code, and nothing else in the
     suite would have noticed it changing.
+
+    The prose now lives in templates/prompts/scope/classify-system.md, so the
+    text pins read that file while the wiring pins below keep the module's
+    assignment and call site honest.
     """
 
     @classmethod
     def setUpClass(cls):
-        import ast
         path = os.path.join(
             os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/mem_mcp/domain/migrate_client_context.py"
         )
         with open(path, "r", encoding="utf-8") as handle:
             cls.source = handle.read()
-        tree = ast.parse(cls.source)
-        for node in tree.body:
-            targets = getattr(node, "targets", [])
-            if any(
-                isinstance(t, ast.Name) and t.id == "_SCOPE_SYSTEM" for t in targets
-            ):
-                cls.system = ast.get_source_segment(cls.source, node)
-                # The source is a chain of adjacent string literals, so a
-                # sentence is split across them and a substring test over the
-                # source cannot see a phrase that IS present. Assert prose
-                # against the assembled prompt instead.
-                cls.prompt = ast.literal_eval(node.value)
-                return
-        raise AssertionError("_SCOPE_SYSTEM is missing from migrate_client_context.py")
+        cls.prompt = load_prompt("scope/classify-system")
 
     def test_it_still_instructs_the_model_to_prefer_a_scope_tag(self):
         """The regression this whole change exists to prevent."""
         self.assertFalse(
-            "strongly prefer that client" in self.system,
+            "strongly prefer that client" in self.prompt,
             msg="the prompt still says a neighbour's scope tag overrides the text",
         )
 
@@ -1070,19 +1092,19 @@ class ScopePromptTests(unittest.TestCase):
         )
 
     def test_it_still_says_to_decide_by_what_the_work_is_for(self):
-        self.assertIn("what the work is FOR", self.system)
+        self.assertIn("what the work is FOR", self.prompt)
 
     def test_the_related_field_is_part_of_the_contract(self):
         # The prose assertions read the assembled prompt, not the source: a
         # sentence split across two adjacent string literals is invisible to a
         # substring search over the raw text, which is a property of how the
         # literal is wrapped rather than of the prompt.
-        self.assertIn('\\"related\\"', self.system)
+        self.assertIn('"related"', self.prompt)
         self.assertIn("second subject", self.prompt)
 
     def test_the_context_list_order_is_not_a_ranking(self):
         """It answered EPAM/PPC, and PPC is simply first in EPAM's list."""
-        self.assertIn("not a ranking", self.system)
+        self.assertIn("not a ranking", self.prompt)
 
     def test_a_client_header_is_evidence_but_not_an_answer(self):
         """The header rule was inverted, and deliberately.
@@ -1100,7 +1122,7 @@ class ScopePromptTests(unittest.TestCase):
         re-edit cannot quietly restore the rule that lost the scope.
         """
         self.assertFalse(
-            "authoritative" in self.system,
+            "authoritative" in self.prompt,
             msg="the header is evidence, not an answer; calling it authoritative "
                 "made every customer-named document resolve to no client at all",
         )
@@ -1265,7 +1287,7 @@ class OwnClientTagTests(unittest.TestCase):
         self.assertIn("own client", self.scope_tag(True, "X"))
 
 
-class NullableScopePromptTests(unittest.TestCase):
+class NullableScopePromptTests(_ScopePromptWiring, unittest.TestCase):
     """The user-facing ask: empty has to be a real option, not a failure.
 
     A 4420-char handover meeting about another organisation's SAP estate came
@@ -1276,27 +1298,13 @@ class NullableScopePromptTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        import ast
         path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
                             "src/mem_mcp/domain/migrate_client_context.py")
         with open(path, "r", encoding="utf-8") as handle:
             source = handle.read()
-        tree = ast.parse(source)
-        for node in tree.body:
-            # _SCOPE_SYSTEM is a module-level Assign, so the name lives on
-            # a target, not on the node itself. A getattr(node, "name")
-            # lookup finds nothing and the guard below would misreport this
-            # as the constant having been deleted.
-            targets = getattr(node, "targets", [])
-            names = [t.id for t in targets if isinstance(t, ast.Name)]
-            if "_SCOPE_SYSTEM" in names:
-                cls.prompt = ast.literal_eval(node.value)
-                break
-        else:
-            raise AssertionError("migrate_client_context no longer defines _SCOPE_SYSTEM")
-
+        cls.prompt = load_prompt("scope/classify-system")
         cls.source = source
-        cls.tree = tree
+        cls.tree = ast.parse(source)
 
     @classmethod
     def _fn(cls, name):
@@ -1553,7 +1561,8 @@ _REWRITE = "rewrite_search_query"
 # swallows its own exception -- so a missing global reads as "the model
 # returned something unusable" and the tests keep passing against the heuristic
 # fallback. That is how the first version of this list shipped wrong.
-_REWRITE_CONSTANTS = ("REWRITE_FILTER_ECHO_STEMS", "REWRITE_LLM_TIMEOUT_CAP_S")
+_REWRITE_CONSTANTS = ("REWRITE_FILTER_ECHO_STEMS", "REWRITE_LLM_TIMEOUT_CAP_S",
+                      "SEARCH_REWRITE_SYSTEM")
 _REWRITE_HELPERS = ("_expand_query", "_is_filter_echo")
 
 
@@ -1612,6 +1621,7 @@ def _load_rewrite(cache, responder):
         "QUERY_REWRITE_CACHE": cache,
         "get_llm_response": responder,
         "strip_date_variants": strip_date_variants,
+        "load_prompt": load_prompt,
         "SEARCH_LLM_TIMEOUT": 45.0,
         # rewrite_search_query names the extraction model explicitly now. A
         # NameError on this name is swallowed by the function's own except and

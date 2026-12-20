@@ -27,6 +27,8 @@ meetings recorded, no commitments captured, a project with no facts — because
 "the vault knows nothing about this" is a finding, and an absent heading is not.
 """
 
+from prompts import load_prompt
+
 # Rendered when a section has nothing in it. A named absence is a fact about
 # the engagement; a missing heading is indistinguishable from a rendering bug.
 EMPTY = "_Nothing recorded._"
@@ -222,26 +224,7 @@ def render(brief: dict, gaps_list: list = None) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-SYSTEM_PROMPT = (
-    "You write a one-page briefing for a technology consultant who is about to "
-    "walk into a meeting about one engagement.\n"
-    "You are given material that has already been gathered from their notes: "
-    "the engagement, the open commitments, the recent meetings, and the facts "
-    "recorded about the client, its people, its technology and its projects.\n"
-    "Write the brief they would want to read in the lift on the way up.\n"
-    "Rules:\n"
-    "- Use only the material supplied and the results of your lookup tools. "
-    "Never add a person, date, number, decision or commitment that is not in "
-    "it. An invented detail in a briefing is worse than a missing one, because "
-    "the reader will repeat it to a client.\n"
-    "- Keep every owner and every date exactly as given.\n"
-    "- Lead with what is overdue or due next, then what changed recently, then "
-    "the context needed to discuss it.\n"
-    "- Say plainly when something is missing, rather than smoothing over it.\n"
-    "- Keep the headings: {headings}.\n"
-    "- Four hundred words or fewer. Prose and short bullets, no preamble, no "
-    "closing offer to help."
-)
+SYSTEM_PROMPT = load_prompt("brief/system")
 
 
 # The brief's lookups are read-only and scope-bound: the runner in

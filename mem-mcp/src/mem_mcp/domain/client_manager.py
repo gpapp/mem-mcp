@@ -12,6 +12,7 @@ from typing import Optional
 
 from common import get_neo4j, get_qdrant, get_llm_response, logger, COLLECTION_NAME, DIARY_COLLECTION
 from matching_utils import plan_search_scope
+from prompts import load_prompt
 from scoped_ids import client_id_for, context_id_for
 import sharing
 
@@ -1074,18 +1075,7 @@ def db_resolve_context(name: str, client_id: str, user_id: str) -> Optional[dict
     return None
 
 
-_SCOPE_MATCH_SYSTEM = (
-    "You map a caller's client and project onto names that already exist in "
-    "their vault. Answer with a single JSON object.\n"
-    "- Pick a client ONLY from the given list, spelled exactly as stored.\n"
-    "- Pick a project ONLY from that client's own project list, spelled "
-    "exactly as stored. A project listed under another client is not this "
-    "client's project, so never return it.\n"
-    "- Use null when nothing in the list is what the caller meant. A null is a "
-    "real, correct answer; a wrong guess is not recoverable, so never fill the "
-    "field to avoid leaving it empty.\n"
-    "Reply with only the JSON object, no commentary."
-)
+_SCOPE_MATCH_SYSTEM = load_prompt("scope/match-system")
 
 
 def _scope_match_payload(requested: str, candidates: list) -> str:
