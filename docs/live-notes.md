@@ -264,8 +264,9 @@ the serialized jobs; `live_notes.py` remains stdlib-only.
   `boundary=True`), and commits `notedRevision = modifiedRevision` (guarded to
   the revision actually used) plus source-segment `consumedBy`/`consumedAt`
   markers only after the note write succeeds. Rebuild `mode="all"` resets the
-  markers and notes all blocks. Note schema, references, compaction, tools and
-  continuation history are unchanged.
+  markers and notes all blocks, unless the note is already up to date and the
+  request is not forced (see "Status, rebuilds and restarts"). Note schema,
+  references, compaction, tools and continuation history are unchanged.
 - **First reconstruction migration.** Existing transcriptions can have raw
   segments already `consumedBy` an old note but no blocks. When a block is first
   created, `notedRevision = modifiedRevision` only if **every** raw source
@@ -1202,8 +1203,17 @@ model will not call.
   history for the linked transcription, and rewrites the same `Fact` id in
   place, so links, references and search history survive; manual edits are lost,
   which is what the confirmation says. `mode:"unconsumed"` is the pause
-  behaviour. While dirty segments remain, a paused manual action chains
-  reconstruction before the note job; an active transcript job answers `409`.
+  behaviour. An up-to-date rebuild skips the model: when a note with text
+  exists and every block is noted (`notedRevision == modifiedRevision > 0`),
+  the job comes back with `status: "up_to_date"` and the route answers `200`
+  (a started job is `202`); `force: true` in the request body bypasses the
+  check, and the dashboard's Rebuild button confirms ("The note is already up
+  to date. Rebuild it anyway?") and re-posts with it. The recording refusal and
+  the running-job check both run before this one, so a rebuild while recording
+  is still `409` even when it would be a no-op, and a second click joins the
+  running job instead of skipping it. While dirty segments remain, a paused
+  manual action chains reconstruction before the note job; an active transcript
+  job answers `409`.
   Every note LLM call — incremental, compaction, re-format and rebuild — uses
   `MEM_LARGE_MODEL` / `MEM_LARGE_LLM_URL`; transcript reconstruction stays on
   `MEM_SMALL_MODEL` / `MEM_SMALL_LLM_URL`.
@@ -1214,12 +1224,21 @@ model will not call.
   because every block already ends on one, and a block is never split. It
   carries no window turns as
   history and clears the continuation history when it starts, so a later
-  window cannot inherit an earlier one's conversation. Every note-window call
+  window cannot inherit an earlier one's conversation. It also carries no
+  tools: template selection already ran once before the windows, so there are
+  no tool rounds, and the request prefix (system message and tools field) is
+  identical across windows, which is what lets the server reuse its KV cache.
+  Its `num_predict` is capped at `note_predict_cap()` (`MEM_LIVE_NOTE_MAX_CHARS`
+  at `LIVE_PROMPT_CHARS_PER_TOKEN` plus the `MEM_LIVE_MIN_NUM_PREDICT` margin,
+  and never above the context-derived budget), so the worst case is a maximal
+  note. The job publishes `window`/`windows` on `live_note_job` as each window
+  starts (the dashboard renders `window 2/3`), so a multi-minute rebuild is
+  legible while it runs. Every note-window call
   passes the JSON response format, and the note structure is repaired at most
   once, at the end, riding the last window's commit rather than each window's.
   **Incremental updates are unchanged**: `mode:"unconsumed"` keeps the
-  pause-based windows, the continuation history and the per-window structure
-  repair.
+  pause-based windows, the continuation history, the tools and the per-window
+  structure repair.
 - Editing or deleting a raw segment whenever no recording is active (any
   transcription status) removes its speech from the reconstructed text,
   rederives affected blocks from remaining raw sources, and

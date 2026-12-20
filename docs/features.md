@@ -1447,3 +1447,24 @@ The prefix form is the one to avoid. It sent `content[:2000]`, so on a 40k-char 
 - Each window is wrapped in its own `try/except` inside the loop, so one bad window cannot discard the names the other windows found. `clean_extracted_people_names(found)` dedupes the union, since a name spanning the overlap is found twice — the driver relies on that, and a stub that does not dedupe makes the overlap window report the same person twice.
 - **That failure is logged at WARNING, and it goes through the extraction decode guard.** Both halves were DEBUG-only, which is why a third of one day's windows producing nothing surfaced as "granite is unresponsive on name extraction" while the log held the HTTP 500 that caused it — see "LLM Chat Reliability" for `get_extraction_response`, `EXTRACT_SAMPLING` and the retry. The two shapes here are different and both matter: `names is None` is "the answer did not parse" (reported, and no names from this window), while an exception is "the call failed" (reported, and the other windows still apply). A genuine `[]` is neither — it means no people in that window, and the guard is told so via `is_good`.
 - **The task instruction is part of the user message, not the system one.** `_PEOPLE_EXTRACT_TASK` is appended after the window text by `_extract_names_for_window`; both extractors share `_EXTRACT_PREAMBLE` as their system message so the pair of calls per window shares its prefix. A helper lifted in a test needs both constants in its namespace — without the task constant the lifted copy raises `NameError` inside the per-window `try/except`, which is *swallowed*, so the test records zero prompts and an empty result instead of failing loudly.
+
+
+### Live Notes Rebuild
+
+**Rebuild note** (`POST /api/live/transcriptions/{id}/reprocess` with
+`{mode: "all"}`) rewrites the whole note from every reconstructed block. It
+skips the model when nothing is pending: if the note has text and every block
+already carries `notedRevision == modifiedRevision > 0`, the route answers
+`200` with `job.status == "up_to_date"` instead of `202` with a started job.
+`force: true` in the request body bypasses that check; the dashboard's Rebuild
+button asks "The note is already up to date. Rebuild it anyway?" and re-posts
+with force. The recording refusal and the already-running-job check both run
+before the up-to-date check, so a rebuild while recording is still `409` even
+when it would be a no-op, and a second click joins the running job rather than
+skipping it.
+
+A started rebuild runs as size-packed windows with no note tools (template
+selection happened once beforehand), a `note_predict_cap()` answer limit and
+per-window progress on `live_note_job`. Incremental updates
+(`mode: "unconsumed"`) are unchanged. The full contract is in
+`docs/live-notes.md` under "Status, rebuilds and restarts".
