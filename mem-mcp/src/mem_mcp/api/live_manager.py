@@ -2642,10 +2642,15 @@ def start_note_job(transcription_id: str, user_id: str,
 
     # After the dirty-block check above: a dirty block means reconstruction may
     # still change the transcript, so "every block noted" is not trustworthy
-    # yet. A note-less transcription never skips: there is nothing to keep.
-    if (mode == "all" and not force and note and blocks
-            and all(int(b.get("notedRevision") or 0)
-                    == int(b.get("modifiedRevision") or 0) for b in blocks)):
+    # yet. A note-less (or textless) transcription never skips: there is
+    # nothing to keep. A positive noted revision is required because a legacy
+    # block with both revisions absent reads as 0 == 0 without ever being noted.
+    if (mode == "all" and not force and note
+            and (note.get("text") or "").strip() and blocks
+            and all(int(b.get("notedRevision") or 0) > 0
+                    and int(b.get("notedRevision") or 0)
+                    == int(b.get("modifiedRevision") or 0)
+                    for b in blocks)):
         return _job_public({
             "transcriptionId": transcription_id,
             "userId": user_id,

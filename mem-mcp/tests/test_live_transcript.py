@@ -5307,6 +5307,34 @@ class NoteFromTranscriptTests(unittest.TestCase):
         harness.run_job(harness.namespace(), mode="all")
         self.assertTrue(harness.calls)
 
+    def test_rebuild_with_an_empty_note_text_does_not_skip(self):
+        # A note row can exist with no text (a half-written creation); every
+        # block noted must not make that empty note count as up to date.
+        harness = _NoteJobHarness(
+            [block("b1", 1, 0, "hello", source_ids=["s1"],
+                   notedRevision=2, modifiedRevision=2)],
+            note={"id": "note-1", "name": "Live notes", "text": ""})
+        job = harness.run_job(harness.namespace(), mode="all")
+        self.assertNotEqual(job["status"], "up_to_date",
+                            msg="an empty note is not up to date")
+        self.assertTrue(harness.calls)
+
+    def test_rebuild_with_unrevisioned_legacy_blocks_runs(self):
+        # Both revisions absent reads as 0 == 0; a block that was never noted
+        # must not count as up to date.
+        for noted, modified in ((0, 0), (None, None)):
+            with self.subTest(notedRevision=noted, modifiedRevision=modified):
+                harness = _NoteJobHarness(
+                    [{**block("b1", 1, 0, "hello", source_ids=["s1"]),
+                      "notedRevision": noted,
+                      "modifiedRevision": modified}],
+                    note={"id": "note-1", "name": "Live notes",
+                          "text": "Old"})
+                job = harness.run_job(harness.namespace(), mode="all")
+                self.assertNotEqual(job["status"], "up_to_date",
+                                    msg="a never-noted block is not up to date")
+                self.assertTrue(harness.calls)
+
     def test_a_second_rebuild_sees_up_to_date_instead_of_colliding(self):
         harness = _NoteJobHarness(
             [{**block("b1", 1, 0, "hello", source_ids=["s1"]),
