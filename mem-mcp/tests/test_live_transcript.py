@@ -5099,10 +5099,27 @@ class NoteFromTranscriptTests(unittest.TestCase):
         harness.run_job(namespace, mode="all")
         self.assertEqual(harness.calls[0]["num_predict"], 1234)
 
+    def test_incremental_window_answer_keeps_the_context_budget(self):
+        # The cap belongs to rebuilds only: an incremental window must still be
+        # allowed the whole context-derived budget, not the note-size cap.
+        harness = _NoteJobHarness(
+            [block("b1", 1, 0, "hello", source_ids=["s1"])],
+            note={"id": "note-1", "name": "Live notes", "text": ""})
+        namespace = harness.namespace()
+        namespace["note_predict_cap"] = lambda: 1234
+        namespace["live_output_budget"] = lambda *args, **kwargs: {
+            "ok": True, "prompt_tokens": 0, "budget": 4321,
+            "floor": 1500, "reason": None,
+        }
+        harness.run_job(namespace)
+        self.assertEqual(harness.calls[0]["num_predict"], 4321)
+
     def _two_window_blocks(self, unnoted=False):
-        """Two blocks that cannot share one pinned rebuild window."""
-        # 10000 chars each: one fits a 12000-char rebuild window, two do not,
-        # so a rebuild runs exactly two windows.
+        """Two blocks that cannot share one pinned rebuild window.
+
+        Callers pin `rebuild_window_chars` to 12000: one 10000-char block
+        fits, two do not, so a rebuild runs exactly two windows.
+        """
         noted = 0 if unnoted else 1
         modified = 2 if unnoted else 1
         return [
@@ -5116,7 +5133,9 @@ class NoteFromTranscriptTests(unittest.TestCase):
         harness = _NoteJobHarness(
             self._two_window_blocks(),
             note={"id": "note-1", "name": "Live notes", "text": ""})
-        harness.run_job(harness.namespace(), mode="all")
+        namespace = harness.namespace()
+        namespace["rebuild_window_chars"] = lambda: 12000
+        harness.run_job(namespace, mode="all")
         self.assertGreaterEqual(len(harness.calls), 2)
         first, second = harness.calls[0], harness.calls[1]
         self.assertEqual(first["system"], second["system"])
