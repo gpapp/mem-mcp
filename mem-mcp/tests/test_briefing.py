@@ -349,6 +349,24 @@ class ManagerSourceTests(unittest.TestCase):
         self.assertIn("allowed_diary_ids", body)
         self.assertLess(body.index("allowed_fact_ids"), body.index("_window_entries("))
 
+    def test_cached_brief_reads_the_cache_without_asking_the_model(self):
+        body = _function_body(self.manager, "cached_brief")
+        self.assertIn("_fingerprint()", body)
+        self.assertIn("_CACHE.get(", body)
+        self.assertIn('"cached": True', body)
+        self.assertNotIn("LLMCall(", body)
+        self.assertNotIn("db_build_brief(", body)
+
+    def test_cached_brief_resolves_the_same_scope_as_the_builder(self):
+        body = _function_body(self.manager, "cached_brief")
+        self.assertIn("_find_client(", body)
+        self.assertIn("_find_context(", body)
+        self.assertIn("raise ValueError", body)
+
+    def test_the_job_registry_lives_in_the_api_layer(self):
+        # brief_manager is pure: it may not own tasks, locks or the registry.
+        self.assertNotIn("_BRIEF_JOBS", self.manager)
+
 
 class MaterialWindowTests(unittest.TestCase):
     """The brief's material is a window, plus what hangs off it.
@@ -491,6 +509,29 @@ class RouteWiringTests(unittest.TestCase):
         source = _source("src/mem_mcp/api/gui.py")
         self.assertIn('@web_app.get("/api/clients/{client_id}/brief"', source)
         self.assertIn('@web_app.get("/api/contexts/{context_id}/brief"', source)
+
+    def test_the_brief_routes_accept_post_and_get(self):
+        gui = _source("src/mem_mcp/api/gui.py")
+        for decorator in ('@web_app.post("/api/clients/{client_id}/brief"',
+                          '@web_app.post("/api/contexts/{context_id}/brief"',
+                          '@web_app.get("/api/clients/{client_id}/brief"',
+                          '@web_app.get("/api/contexts/{context_id}/brief"'):
+            self.assertIn(decorator, gui)
+
+    def test_the_get_routes_read_brief_state_without_starting_work(self):
+        gui = _source("src/mem_mcp/api/gui.py")
+        for name in ("api_client_brief", "api_context_brief"):
+            body = _function_body(gui, name)
+            self.assertIn("brief_resync", body)
+            self.assertNotIn("db_build_brief", body,
+                             msg="GET is the state read; the POST starts work")
+
+    def test_the_post_routes_start_or_join_the_job(self):
+        gui = _source("src/mem_mcp/api/gui.py")
+        for name in ("api_client_brief_start", "api_context_brief_start"):
+            body = _function_body(gui, name)
+            self.assertIn("start_brief_job", body)
+            self.assertNotIn("db_build_brief", body)
 
     def test_the_mcp_tool_was_retired_from_the_surface(self):
         # client_brief was removed from MCP (zero-use context diet); GUI/API remains.

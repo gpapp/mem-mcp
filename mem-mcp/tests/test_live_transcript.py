@@ -13,10 +13,13 @@ import copy
 import json
 from pathlib import Path
 import re
+import sys
 import types
 import unittest
+from unittest import mock
 import uuid
 
+import brief_jobs as bj
 import live_notes as ln
 import live_transcript as lt
 from test_live_notes import (
@@ -6790,5 +6793,326 @@ class NoteTemplateSelectionTests(unittest.TestCase):
         self.assertEqual(internal["status"], "done")
         self.assertEqual(harness.note_template, "todo_list")
         self.assertGreaterEqual(harness.template_tool_calls, 1)
+
+
+class _FakeGate:
+    """The slice of LivePriorityGate that `_guarded` touches, scripted.
+
+    `blocked` answers `blocks_work` in order (then False), `register_answers`
+    answers `register_llm_cancel` in order (then True), and every hook handed to
+    the gate is kept so a test can assert it was cleared by identity.
+    """
+
+    def __init__(self, blocked=(), register_answers=()):
+        self.blocked = list(blocked)
+        self.register_answers = list(register_answers)
+        self.registered = []
+        self.cleared = []
+
+    def blocks_work(self, user_id):
+        return self.blocked.pop(0) if self.blocked else False
+
+    def register_llm_cancel(self, user_id, callback):
+        answer = self.register_answers.pop(0) if self.register_answers else True
+        if answer:
+            self.registered.append(callback)
+        return answer
+
+    def clear_llm_cancel(self, user_id, callback=None):
+        self.cleared.append(callback)
+
+
+class BriefJobsTests(unittest.TestCase):
+    """The brief's in-memory job registry and its audio-priority wrapper.
+
+    `brief_jobs` is imported directly: it is stdlib-only at import time and
+    resolves `brief_manager` and `LIVE_GATE` inside its functions, so this
+    suite runs on a box with no fastapi, no httpx and no graph driver. The
+    manager's `cached_brief` is pinned in `test_briefing.py` for the same
+    reason.
+    """
+
+    def setUp(self):
+        bj._BRIEF_JOBS.clear()
+        self._wait = bj._WAIT_SECONDS
+        bj._WAIT_SECONDS = 0
+
+    def tearDown(self):
+        bj._BRIEF_JOBS.clear()
+        bj._WAIT_SECONDS = self._wait
+
+    def _job(self, **extra):
+        job = {"jobId": "j1", "userId": "u1", "kind": "client",
+               "clientId": "c1", "contextId": "", "scopeId": "c1",
+               "status": "queued", "phase": "", "detail": "", "rounds": 0,
+               "degraded": False, "error": "", "startedAt": "",
+               "updatedAt": "", "finishedAt": "", "task": None,
+               "result": None}
+        job.update(extra)
+        return job
+
+    # -- registry ---------------------------------------------------------
+
+    def test_a_second_start_joins_the_running_job(self):
+        fake = {"jobId": "j1", "userId": "u1", "status": "running"}
+        bj._BRIEF_JOBS[("u1", "client", "c1")] = fake
+        self.assertEqual(bj._running_job_for("u1", "client", "c1"), fake)
+
+    def test_a_finished_job_is_not_joined(self):
+        bj._BRIEF_JOBS[("u1", "client", "c1")] = {
+            "jobId": "j1", "userId": "u1", "status": "done"}
+        self.assertIsNone(bj._running_job_for("u1", "client", "c1"))
+
+    def test_start_joins_a_running_job_instead_of_starting_a_second(self):
+        fake = {"jobId": "j1", "userId": "u1", "kind": "client",
+                "clientId": "c1", "contextId": "", "scopeId": "c1",
+                "status": "running", "phase": "writing"}
+        bj._BRIEF_JOBS[("u1", "client", "c1")] = fake
+        kind, payload = asyncio.run(bj.start_brief_job("c1", "u1", refresh=True))
+        self.assertEqual(kind, "job")
+        self.assertEqual(payload["jobId"], "j1")
+        self.assertEqual(len(bj._BRIEF_JOBS), 1)
+
+    def test_a_fresh_cached_brief_returns_without_starting_a_job(self):
+        cached = {"markdown": "# Brief", "degraded": False, "cached": True,
+                  "scope": {"name": "C1"}, "name": "C1"}
+
+        async def fake_cached(*args, **kwargs):
+            return cached
+
+        fake_manager = types.SimpleNamespace(cached_brief=fake_cached)
+        with mock.patch.dict(sys.modules, {"brief_manager": fake_manager}):
+            kind, payload = asyncio.run(bj.start_brief_job("c1", "u1"))
+        self.assertEqual((kind, payload), ("result", cached))
+        self.assertEqual(bj._BRIEF_JOBS, {})
+
+    def test_start_creates_one_job_and_the_next_call_joins_it(self):
+        async def fake_cached(*args, **kwargs):
+            return None
+
+        async def fake_run(job):
+            return None
+
+        fake_manager = types.SimpleNamespace(cached_brief=fake_cached)
+        with mock.patch.dict(sys.modules, {"brief_manager": fake_manager}), \
+                mock.patch.object(bj, "_run_brief_job", fake_run), \
+                mock.patch.object(bj, "_announce", lambda job: None):
+            async def scenario():
+                first = await bj.start_brief_job("c1", "u1")
+                second = await bj.start_brief_job("c1", "u1")
+                return first, second
+
+            first, second = asyncio.run(scenario())
+        self.assertEqual(first[0], "job")
+        self.assertEqual(first[1]["status"], "queued")
+        self.assertEqual(second[1]["jobId"], first[1]["jobId"])
+        self.assertEqual(len(bj._BRIEF_JOBS), 1)
+
+    def test_refresh_skips_the_cache_but_still_joins(self):
+        calls = []
+
+        async def fake_cached(*args, **kwargs):
+            calls.append(1)
+            return {"markdown": "# old", "cached": True}
+
+        fake_manager = types.SimpleNamespace(cached_brief=fake_cached)
+        running = {"jobId": "j1", "userId": "u1", "kind": "client",
+                   "clientId": "c1", "contextId": "", "scopeId": "c1",
+                   "status": "running"}
+        bj._BRIEF_JOBS[("u1", "client", "c1")] = running
+        with mock.patch.dict(sys.modules, {"brief_manager": fake_manager}):
+            kind, payload = asyncio.run(
+                bj.start_brief_job("c1", "u1", refresh=True))
+        self.assertEqual(calls, [], msg="refresh must not read the cache")
+        self.assertEqual((kind, payload["jobId"]), ("job", "j1"))
+
+    def test_pruning_drops_finished_jobs_first(self):
+        for index in range(bj._BRIEF_JOBS_MAX - 2):
+            bj._BRIEF_JOBS[("u1", "client", f"done-{index}")] = {
+                "jobId": f"done-{index}", "status": "done",
+                "finishedAt": f"2026-12-20T00:00:{index:02d}+00:00"}
+        old_running = {"jobId": "run-old", "status": "running"}
+        new_running = {"jobId": "run-new", "status": "running"}
+        bj._BRIEF_JOBS[("u1", "client", "run-old")] = old_running
+        bj._BRIEF_JOBS[("u1", "client", "run-new")] = new_running
+        self.assertEqual(len(bj._BRIEF_JOBS), bj._BRIEF_JOBS_MAX)
+
+        bj._prune()
+
+        self.assertEqual(len(bj._BRIEF_JOBS), bj._BRIEF_JOBS_MAX - 1)
+        self.assertIs(bj._BRIEF_JOBS[("u1", "client", "run-old")], old_running)
+        self.assertIs(bj._BRIEF_JOBS[("u1", "client", "run-new")], new_running)
+        self.assertNotIn(("u1", "client", "done-0"), bj._BRIEF_JOBS)
+
+    def test_pruning_never_drops_a_running_job(self):
+        for index in range(bj._BRIEF_JOBS_MAX):
+            bj._BRIEF_JOBS[("u1", "client", f"run-{index}")] = {
+                "jobId": f"run-{index}", "status": "running"}
+        bj._prune()
+        self.assertEqual(len(bj._BRIEF_JOBS), bj._BRIEF_JOBS_MAX)
+
+    def test_resync_reads_a_running_job_without_starting_work(self):
+        fake = {"jobId": "j1", "userId": "u1", "kind": "client",
+                "clientId": "c1", "contextId": "", "scopeId": "c1",
+                "status": "running", "phase": "gathering"}
+        bj._BRIEF_JOBS[("u1", "client", "c1")] = fake
+        kind, payload = asyncio.run(bj.brief_resync("c1", "u1"))
+        self.assertEqual(kind, "job")
+        self.assertEqual(payload["jobId"], "j1")
+
+    def test_resync_returns_the_cached_brief_when_no_job_runs(self):
+        cached = {"markdown": "# Brief", "cached": True}
+
+        async def fake_cached(*args, **kwargs):
+            return cached
+
+        fake_manager = types.SimpleNamespace(cached_brief=fake_cached)
+        with mock.patch.dict(sys.modules, {"brief_manager": fake_manager}):
+            self.assertEqual(asyncio.run(bj.brief_resync("c1", "u1")),
+                             ("result", cached))
+
+    def test_resync_is_none_without_a_job_or_a_cached_brief(self):
+        async def fake_cached(*args, **kwargs):
+            return None
+
+        fake_manager = types.SimpleNamespace(cached_brief=fake_cached)
+        with mock.patch.dict(sys.modules, {"brief_manager": fake_manager}):
+            self.assertEqual(asyncio.run(bj.brief_resync("c1", "u1")),
+                             ("none", None))
+
+    # -- public payload ---------------------------------------------------
+
+    def test_public_payload_hides_the_task_and_user(self):
+        payload = bj.brief_job_public(self._job(
+            status="running", phase="writing", task=object()))
+        self.assertNotIn("userId", payload)
+        self.assertNotIn("task", payload)
+        self.assertEqual(payload["phase"], "writing")
+        self.assertNotIn("result", payload)
+
+    def test_a_done_payload_carries_the_result_as_uncached(self):
+        job = self._job(status="done", phase="done", result={
+            "markdown": "# Brief", "degraded": True,
+            "scope": {"name": "C1"}, "name": "C1", "cached": True})
+        payload = bj.brief_job_public(job)
+        self.assertEqual(payload["result"]["markdown"], "# Brief")
+        self.assertTrue(payload["result"]["degraded"])
+        self.assertFalse(payload["result"]["cached"],
+                         msg="a job result is fresh by definition")
+
+    # -- the job run ------------------------------------------------------
+
+    def test_a_finished_job_announces_its_phases(self):
+        seen = []
+
+        async def fake_build(client_id, user_id, context_id=None, **kwargs):
+            self.assertEqual((client_id, user_id), ("c1", "u1"))
+            self.assertIsNone(context_id)
+            self.assertTrue(kwargs["force"], msg="the job always rebuilds")
+            kwargs["on_phase"]("gathering")
+            kwargs["on_phase"]("writing")
+            kwargs["on_phase"]("continuing")
+            return {"markdown": "# Brief", "degraded": False,
+                    "scope": {"name": "C1"}, "name": "C1"}
+
+        fake_manager = types.SimpleNamespace(db_build_brief=fake_build)
+        with mock.patch.dict(sys.modules, {"brief_manager": fake_manager}), \
+                mock.patch.object(
+                    bj, "_announce",
+                    lambda job: seen.append((job.get("status"),
+                                             job.get("phase")))):
+            job = self._job()
+            asyncio.run(bj._run_brief_job(job))
+
+        self.assertEqual(job["status"], "done")
+        self.assertEqual(job["phase"], "done")
+        self.assertFalse(job["degraded"])
+        self.assertEqual(job["rounds"], 1, msg="one 'continuing' is one round")
+        self.assertTrue(job["startedAt"] and job["finishedAt"])
+        self.assertIn(("running", ""), seen)
+        self.assertIn(("running", "gathering"), seen)
+        self.assertEqual(bj.brief_job_public(job)["result"]["markdown"], "# Brief")
+
+    def test_an_unexpected_error_ends_the_job_and_caches_nothing(self):
+        async def boom(*args, **kwargs):
+            raise RuntimeError("graph exploded")
+
+        fake_manager = types.SimpleNamespace(db_build_brief=boom)
+        with mock.patch.dict(sys.modules, {"brief_manager": fake_manager}), \
+                mock.patch.object(bj, "_announce", lambda job: None):
+            job = self._job()
+            asyncio.run(bj._run_brief_job(job))
+
+        self.assertEqual(job["status"], "error")
+        self.assertIn("graph exploded", job["error"])
+        self.assertIsNone(job["result"])
+        self.assertTrue(job["finishedAt"])
+        self.assertNotIn("result", bj.brief_job_public(job))
+
+    # -- the audio-priority wrapper --------------------------------------
+
+    def test_a_cancelled_call_waits_and_is_redone(self):
+        gate = _FakeGate(blocked=[True, True])
+        runs = []
+
+        async def work():
+            runs.append(1)
+            if len(runs) == 1:
+                gate.registered[-1]()  # a recording begins mid-call
+                raise asyncio.CancelledError()
+            return "ok"
+
+        job = self._job(phase="writing", detail="brief")
+        phases = []
+        with mock.patch.object(bj, "_gate", lambda: gate), \
+                mock.patch.object(
+                    bj, "_announce",
+                    lambda job: phases.append(job.get("phase"))):
+            result = asyncio.run(bj._guarded(job, work))
+
+        self.assertEqual(result, "ok")
+        self.assertEqual(len(runs), 2, msg="the cancelled call is redone")
+        self.assertIn("waiting", phases)
+        self.assertEqual(job["phase"], "writing",
+                         msg="the previous non-waiting phase is restored")
+        self.assertEqual(job["error"], "")
+        self.assertIs(gate.cleared[0], gate.registered[0],
+                      msg="the hook must be cleared by the same object it was "
+                          "registered with")
+
+    def test_a_cancellation_without_a_recording_is_raised(self):
+        gate = _FakeGate()
+
+        async def work():
+            raise asyncio.CancelledError()
+
+        job = self._job(phase="writing")
+        with mock.patch.object(bj, "_gate", lambda: gate), \
+                mock.patch.object(bj, "_announce", lambda job: None):
+            with self.assertRaises(asyncio.CancelledError):
+                asyncio.run(bj._guarded(job, work))
+
+        self.assertIs(gate.cleared[0], gate.registered[0])
+
+    def test_a_refused_registration_waits_instead_of_running(self):
+        # register_llm_cancel says False when audio started before the call;
+        # the callable must not run until the gate lets it.
+        gate = _FakeGate(blocked=[False, True], register_answers=[False, True])
+        runs = []
+
+        async def work():
+            runs.append(1)
+            return "ok"
+
+        job = self._job(phase="writing")
+        with mock.patch.object(bj, "_gate", lambda: gate), \
+                mock.patch.object(bj, "_announce", lambda job: None):
+            result = asyncio.run(bj._guarded(job, work))
+
+        self.assertEqual(result, "ok")
+        self.assertEqual(runs, [1])
+        self.assertEqual(job["phase"], "writing")
+
+
 if __name__ == "__main__":
     unittest.main()

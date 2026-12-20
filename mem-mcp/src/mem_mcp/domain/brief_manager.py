@@ -518,3 +518,36 @@ async def db_build_brief(client_id: str, user_id: str, context_id: str = None,
         on_phase("done")
     return {"markdown": markdown, "degraded": degraded, "cached": False,
             "scope": scope, "name": summary.get("name")}
+
+
+async def cached_brief(client_id: str, user_id: str,
+                       context_id: str = None) -> dict | None:
+    """The cached brief for one scope, if the vault has not moved since.
+
+    The read half of ``db_build_brief``'s cache: the same scope resolution,
+    the same fingerprint test, no model call and no writes. ``GET .../brief``
+    answers from here so it can resync a browser without ever starting work,
+    and ``POST`` asks it first so a fresh brief comes back as a 200 rather
+    than a job that would rebuild an identical page.
+
+    Returns ``None`` when the scope has no cached brief or the vault moved
+    (an unreadable fingerprint never matches). Raises ``ValueError`` for a
+    scope this user cannot read, exactly like ``db_build_brief``.
+    """
+    import client_manager
+
+    clients = client_manager.db_list_clients(user_id)
+    client = _find_client(clients, client_id)
+    if client is None:
+        raise ValueError(f"no client with id {client_id!r}")
+    if context_id and _find_context(client, context_id) is None:
+        raise ValueError(f"no project with id {context_id!r} under this client")
+
+    kind = "context" if context_id else "client"
+    scope_id = context_id or client_id
+    fingerprint = await _fingerprint()
+    cached = _CACHE.get(_cache_key(user_id, kind, scope_id))
+    if cached and fingerprint and cached[0] == fingerprint:
+        return {"markdown": cached[1], "degraded": cached[2], "cached": True,
+                "scope": cached[3], "name": cached[3].get("name")}
+    return None

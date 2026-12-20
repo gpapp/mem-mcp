@@ -216,7 +216,7 @@ the round count), and when finished. The sync (non-job) path passes none.
 
 ### 4. Job registry and routes
 
-- `_BRIEF_JOBS: dict[(user_id, kind, scope_id), job]` in `brief_manager`, a
+- `_BRIEF_JOBS: dict[(user_id, kind, scope_id), job]` in `api/brief_jobs.py`, a
   module lock, bounded pruning of finished entries (max 64). A job dict
   carries an id (`uuid4`), scope identifiers, status (`queued|running|done|
   error`), phase, detail, rounds, degraded, error, timestamps, the final
