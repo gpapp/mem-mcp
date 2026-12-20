@@ -41,7 +41,7 @@ from common import (
     ASR_WS_URL,
     LARGE_MODEL, LARGE_LLM_URL, LIVE_BACKGROUND_SUMMARIZE,
     SMALL_MODEL, SMALL_LLM_URL,
-    get_llm_response, get_neo4j, logger, publish_db_event,
+    get_neo4j, logger, publish_db_event,
 )
 from asr_corrections import apply_corrections, normalise_rule
 from client_manager import _resolve_client_by_id, _resolve_context_by_id
@@ -100,6 +100,7 @@ from live_transcript import (
     parse_reconstruction_result,
     render_reconstructed_text,
 )
+from llm_harness import LLMCall
 
 NOTE_CATEGORY = "Notes"
 
@@ -3866,98 +3867,17 @@ async def _call_live_llm(job: dict, prompt: str, system: str,
     if not LIVE_GATE.register_llm_cancel(job["userId"], _cancel):
         raise NoteJobDeferred("recording started before the model call")
 
-    def _log_tool(name, args, result):
-        """One line per tool round: the tool, its arguments, its response."""
-        try:
-            shown_args = json.dumps(args, ensure_ascii=False, default=str)
-        except (TypeError, ValueError):
-            shown_args = str(args)
-        if len(shown_args) > 200:
-            shown_args = shown_args[:200] + "..."
-        shown = result
-        # Tool responses can be whole fact bodies; the line keeps the head and
-        # always states the true size, so a long response stays identifiable.
-        if len(shown) > 500:
-            shown = shown[:500] + "..."
-        logger.info("live notes: tool %s args=%s response=%d chars: %s",
-                    name, shown_args, len(result), shown)
-
-    async def _run_tool_call(call) -> str:
-        """Execute one tool call and render its result for the model.
-
-        A failing tool is reported *to the model* rather than raised: it asked
-        for something that did not work, and the note still has to be written.
-        The only exception that stops this is the job being torn down.
-        """
-        function = (call or {}).get("function") or {}
-        name = str(function.get("name") or "").strip()
-        raw = function.get("arguments")
-        if isinstance(raw, str):
-            try:
-                args = json.loads(raw) if raw.strip() else {}
-            except (ValueError, TypeError):
-                result = f"{name}: the arguments were not valid JSON"
-                _log_tool(name, raw, result)
-                return result
-        elif isinstance(raw, dict):
-            args = raw
-        else:
-            args = {}
-        if not isinstance(args, dict):
-            args = {}
-        try:
-            result = await run_tool(name, args)
-        except (NoteJobDeferred, LiveNoteError):
-            raise
-        except Exception as exc:  # noqa: BLE001 -- the model is told, not crashed
-            logger.warning(f"live notes: tool {name} failed: {exc}")
-            result = f"{name} failed: {exc}"
-        _log_tool(name, args, result)
-        return result
-
-    async def _turns(history, sampling, budget_tokens):
-        """Run the model until it answers instead of calling a tool.
-
-        Bounded by `LIVE_TOOL_ROUNDS` because a small model can otherwise ask
-        for a lookup forever, and each round is a full prompt evaluation. The
-        prompt is rebuilt after every round: a `replace_note_block` changes the
-        paragraph numbering, and answering against stale numbering would put an
-        edit on the wrong thought.
-        """
-        rounds = max(0, LIVE_TOOL_ROUNDS)
-        current_user_index = len(history) - 1
-        for round_index in range(rounds + 1):
-            resolved_model = model or SMALL_MODEL
-            resolved_base = SMALL_LLM_URL if base_url is None else base_url
-            message = await get_llm_response(
-                prompt,
-                model=resolved_model,
-                base_url=resolved_base,
-                num_predict=budget_tokens,
-                options={**sampling, "num_ctx": LIVE_CONTEXT_TOKENS},
-                tools=tools or None,
-                history=history,
-                return_message=True,
-                **({"label": label} if label else {}),
-                **({"format": response_format}
-                   if response_format is not None else {}),
-            )
-            calls = message.get("tool_calls") or []
-            if calls and run_tool is not None and round_index < rounds:
-                history.append({
-                    "role": "assistant",
-                    "content": message.get("content") or "",
-                    "tool_calls": calls,
-                })
-                for call in calls:
-                    history.append({"role": "tool",
-                                    "content": await _run_tool_call(call)})
-                if refresh_prompt is not None:
-                    history[current_user_index] = {
-                        "role": "user", "content": refresh_prompt()}
-                continue
-            return message.get("content") or "", history
-        return "", history
+    call = LLMCall(
+        prompt, system=system, model=model or SMALL_MODEL,
+        base_url=SMALL_LLM_URL if base_url is None else base_url,
+        options={"num_ctx": LIVE_CONTEXT_TOKENS},
+        num_predict=max(1, int(num_predict)),
+        tools=tools or None, run_tool=run_tool, refresh_prompt=refresh_prompt,
+        response_format=response_format,
+        history_seed=history_seed, label=label,
+        max_rounds=max(0, LIVE_TOOL_ROUNDS),
+        raise_tool_errors=(NoteJobDeferred, LiveNoteError),
+    )
 
     last_error = None
     # What the messages below name: the model this call actually resolved to,
@@ -3984,17 +3904,12 @@ async def _call_live_llm(job: dict, prompt: str, system: str,
                 # A fresh conversation per attempt, rebuilt from the same
                 # continuation seed: a retry that inherited the failed
                 # attempt's tool turns would answer against a transcript of a
-                # call that is not the one being judged. Each message is
-                # copied so the caller's cached history is never mutated.
-                history = []
-                if system:
-                    history.append({"role": "system", "content": system})
-                for seeded in (history_seed or ()):
-                    history.append(dict(seeded))
-                history.append({"role": "user", "content": prompt})
-                answer, _history = await _turns(
-                    history, sampling, max(1, int(num_predict)),
-                )
+                # call that is not the one being judged. The harness keeps the
+                # seed separate and copies it, so the caller's cached history
+                # is never mutated - and the conversation id survives reset(),
+                # which is what ties the retry to the call it replaces.
+                call.reset()
+                answer = await call.run(sampling)
             except RuntimeError as exc:
                 if attempt or not is_repeat_abort(exc):
                     raise
@@ -4556,16 +4471,22 @@ async def _refresh_note(job: dict) -> None:
                            _superseded=window_superseded):
             # Rebuilt rather than patched: a block edit renumbers the note, and
             # answering `replace_note_block(3, ...)` against the old numbering
-            # would put the text on the wrong thought.
-            return build_live_prompt(
-                {"name": (working or {}).get("name") or "",
-                 "text": note_state["text"]},
-                _window, _refs, _cands,
-                client=transcription.get("clientName") or "",
-                context=transcription.get("contextName") or "",
-                language=transcription.get("language") or "",
-                template_instructions=template_state["text"],
-                superseded=_superseded,
+            # would put the text on the wrong thought. It is appended as a new
+            # user message (the harness never rewrites the prefix), so it says
+            # it supersedes the prompt it follows.
+            return (
+                "The note changed while you worked. This is its current state "
+                "and it supersedes the earlier prompt.\n\n"
+                + build_live_prompt(
+                    {"name": (working or {}).get("name") or "",
+                     "text": note_state["text"]},
+                    _window, _refs, _cands,
+                    client=transcription.get("clientName") or "",
+                    context=transcription.get("contextName") or "",
+                    language=transcription.get("language") or "",
+                    template_instructions=template_state["text"],
+                    superseded=_superseded,
+                )
             )
 
         def parse_answer(text, _allowed=allowed_ids, _refs=referenced):

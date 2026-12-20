@@ -24,6 +24,49 @@ def seg(start, text, speaker="Ana", end=None):
     }
 
 
+def _import_llm_harness():
+    """Import `llm_harness` without the database drivers `common` pulls in.
+
+    `llm_harness` imports `common`, which imports qdrant and neo4j, so a stub
+    `common` is installed for the import and removed again afterwards - the
+    same trick `test_llm_harness.py` uses. The transport is patched per test.
+    """
+    import sys
+    if "llm_harness" not in sys.modules:
+        stub = types.ModuleType("common")
+
+        async def _unpatched(*args, **kwargs):  # pragma: no cover - guard
+            raise AssertionError("the transport must be patched in every test")
+
+        stub.get_llm_response = _unpatched
+        previous = sys.modules.get("common")
+        sys.modules["common"] = stub
+        try:
+            import llm_harness
+        finally:
+            if previous is not None:
+                sys.modules["common"] = previous
+            else:
+                sys.modules.pop("common", None)
+    return sys.modules["llm_harness"]
+
+
+def harness_call_class(transport):
+    """`LLMCall` whose run() uses `transport` as the model transport.
+
+    The harness resolves `get_llm_response` from its module at call time, so
+    the patch is scoped to the run instead of leaking into the next test.
+    """
+    harness = _import_llm_harness()
+
+    class _TransportBoundCall(harness.LLMCall):
+        async def run(self, sampling=None):
+            with mock.patch.object(harness, "get_llm_response", transport):
+                return await super().run(sampling)
+
+    return _TransportBoundCall
+
+
 def gui_functions(names, namespace):
     """Exec selected top-level functions out of gui.py into `namespace`.
 
@@ -4305,17 +4348,21 @@ class RepeatAbortTests(unittest.TestCase):
     def test_the_note_call_passes_them_and_retries_only_the_abort(self):
         start = self.source.index("async def _call_live_llm")
         body = self.source[start:self.source.index("async def _compact_note")]
-        self.assertIn('options={**sampling, "num_ctx": LIVE_CONTEXT_TOKENS}',
-                      body,
-                      msg="the sampling sets are useless unless they are sent, "
-                          "and the served context must match the budget")
+        self.assertIn('"num_ctx": LIVE_CONTEXT_TOKENS', body,
+                      msg="the served context must match the budget the "
+                          "window sizing assumes")
         self.assertIn("for attempt, sampling in enumerate((LIVE_SAMPLING, "
                       "LIVE_SAMPLING_RETRY))", body)
+        self.assertIn("await call.run(sampling)", body,
+                      msg="the sampling sets are useless unless the retry is "
+                          "the run that sends them")
         # Exactly one retry, and only when the abort is the repetition one:
         # `attempt or not is_repeat_abort(exc)` is the whole policy.
         self.assertIn("if attempt or not is_repeat_abort(exc):", body)
-        self.assertEqual(body.count("get_llm_response("), 1,
-                         msg="the call must happen once, inside the loop")
+        self.assertEqual(body.count("LLMCall("), 1,
+                         msg="the conversation harness owns the transport")
+        self.assertNotIn("get_llm_response(", body,
+                         msg="the note call must not reach around the harness")
         # The second failure must name the remedy rather than the raw 500.
         self.assertIn("MEM_LARGE_MODEL", body)
         self.assertIn("ollama ps", body,
@@ -4369,7 +4416,7 @@ class NoteCallRetryTests(unittest.TestCase):
             "LiveNoteError": ln.LiveNoteError,
             "LiveNoteTooLong": ln.LiveNoteTooLong,
             "NoteJobDeferred": NoteJobDeferred,
-            "get_llm_response": fake_llm,
+            "LLMCall": harness_call_class(fake_llm),
             "LIVE_GATE": types.SimpleNamespace(
                 register_llm_cancel=lambda user, cb: True,
                 clear_llm_cancel=lambda user, cb=None: None,
@@ -4393,6 +4440,7 @@ class NoteCallRetryTests(unittest.TestCase):
         calls = CallLog()
         calls.histories = []
         calls.labels = []
+        calls.conversation_ids = []
 
         async def fake_llm(prompt, system="", model="", num_predict=0,
                            timeout=0.0, options=None, tools=None,
@@ -4401,6 +4449,7 @@ class NoteCallRetryTests(unittest.TestCase):
             calls.append(dict(options or {}))
             calls.histories.append([dict(message) for message in (history or [])])
             calls.labels.append(label)
+            calls.conversation_ids.append(kwargs.get("conversation_id"))
             if not scripted:
                 # A missing retry must read as the property under test, not as
                 # an IndexError from the harness.
@@ -4575,7 +4624,7 @@ class NoteCallRetryTests(unittest.TestCase):
             "LiveNoteError": ln.LiveNoteError,
             "LiveNoteTooLong": ln.LiveNoteTooLong,
             "NoteJobDeferred": type("NoteJobDeferred", (RuntimeError,), {}),
-            "get_llm_response": fake_llm,
+            "LLMCall": harness_call_class(fake_llm),
             "LIVE_GATE": types.SimpleNamespace(
                 register_llm_cancel=lambda user, cb: True,
                 clear_llm_cancel=lambda user, cb=None: None,
@@ -4708,8 +4757,13 @@ class NoteCallRetryTests(unittest.TestCase):
         ], msg="a retry starts from the same seed, not the failed attempt")
         self.assertFalse(any(m.get("role") == "tool"
                              for m in calls.histories[2]))
+        self.assertTrue(calls.conversation_ids[0],
+                        msg="every call must carry a conversation id")
+        self.assertEqual(len(set(calls.conversation_ids)), 1,
+                         msg="one id per logical call: the retry keeps the "
+                             "conversation id of the attempt it replaces")
 
-    def test_a_tool_refresh_replaces_the_newest_user_message_in_seeded_history(self):
+    def test_a_tool_refresh_appends_the_newest_user_message(self):
         import asyncio
         seed = [
             {"role": "user", "content": "seed prompt 1"},
@@ -4736,9 +4790,12 @@ class NoteCallRetryTests(unittest.TestCase):
         self.assertEqual(second[:5],
                          [{"role": "system", "content": "system"}, *seed],
                          msg="seeded turns must stay byte-identical")
-        self.assertEqual(second[5], {"role": "user", "content": "refreshed"},
-                         msg="only the newest user message is replaced")
-        self.assertNotIn("new prompt", [m.get("content") for m in second])
+        self.assertEqual(second[5], {"role": "user", "content": "new prompt"},
+                         msg="the prefix is append-only: the original prompt "
+                             "stays exactly where it was sent")
+        self.assertEqual(second[-1], {"role": "user", "content": "refreshed"},
+                         msg="refreshed state is appended as a superseding "
+                             "user message, never substituted into the prefix")
 
     def test_label_is_forwarded_only_when_present(self):
         import asyncio
@@ -4751,7 +4808,8 @@ class NoteCallRetryTests(unittest.TestCase):
         async def strict_fake_llm(prompt, system="", model="", num_predict=0,
                                   timeout=0.0, options=None, tools=None,
                                   history=None, return_message=False,
-                                  base_url="", label="", format=None):
+                                  base_url="", label="", format=None,
+                                  conversation_id=""):
             return {"role": "assistant", "content": "ok", "tool_calls": []}
 
         strict_call = self._exec_with_fake(strict_fake_llm)

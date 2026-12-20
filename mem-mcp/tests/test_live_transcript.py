@@ -24,6 +24,7 @@ from test_live_notes import (
     _FakeResult,
     _lift_manager_function,
     gui_functions,
+    harness_call_class,
 )
 from asr_corrections import apply_corrections
 
@@ -1837,6 +1838,10 @@ class _TranscriptJobHarness:
             "NoteJobDeferred": self.NoteJobDeferred,
             "RecordingActiveError": ln.RecordingActiveError,
             "get_llm_response": self.fake_llm,
+            # `_call_live_llm` drives the model through the conversation
+            # harness now; the bound class keeps this fake as its transport
+            # while the other lifted functions still call get_llm_response.
+            "LLMCall": harness_call_class(self.fake_llm),
             "vault_sessions": types.SimpleNamespace(
                 get_asr_token=lambda user_id: None),
             "ASR_WS_URL": "",
@@ -3003,6 +3008,7 @@ class LiveToolLoggingTests(unittest.TestCase):
 
         return harness.namespace(extra={
             "get_llm_response": fake_llm,
+            "LLMCall": harness_call_class(fake_llm),
             "LIVE_TOOL_ROUNDS": 1,
         })
 
@@ -3020,15 +3026,18 @@ class LiveToolLoggingTests(unittest.TestCase):
             return "R" * 700
 
         namespace = self._namespace(harness, replies)
-        answer = asyncio.run(namespace["_call_live_llm"](
-            {"userId": "alice"}, "prompt", "system", 100,
-            tools=[{"type": "function",
-                    "function": {"name": "lookup_fact"}}],
-            run_tool=run_tool))
+        # The harness logs its tool rounds on its own logger now (`mem.llm`),
+        # not through the logger injected into live_manager's namespace.
+        with self.assertLogs("mem.llm", "INFO") as captured:
+            answer = asyncio.run(namespace["_call_live_llm"](
+                {"userId": "alice"}, "prompt", "system", 100,
+                tools=[{"type": "function",
+                        "function": {"name": "lookup_fact"}}],
+                run_tool=run_tool))
 
         self.assertEqual(answer, "done")
-        tool_lines = [message for level, message in harness.logs
-                      if level == "info" and "tool lookup_fact" in message]
+        tool_lines = [line for line in captured.output
+                      if "tool lookup_fact" in line]
         self.assertEqual(len(tool_lines), 1)
         self.assertIn('args={"id": "f1"}', tool_lines[0])
         self.assertIn("response=700 chars", tool_lines[0])
@@ -3051,14 +3060,15 @@ class LiveToolLoggingTests(unittest.TestCase):
             raise ValueError("boom")
 
         namespace = self._namespace(harness, replies)
-        asyncio.run(namespace["_call_live_llm"](
-            {"userId": "alice"}, "prompt", "system", 100,
-            tools=[{"type": "function",
-                    "function": {"name": "lookup_fact"}}],
-            run_tool=run_tool))
+        with self.assertLogs("mem.llm", "INFO") as captured:
+            asyncio.run(namespace["_call_live_llm"](
+                {"userId": "alice"}, "prompt", "system", 100,
+                tools=[{"type": "function",
+                        "function": {"name": "lookup_fact"}}],
+                run_tool=run_tool))
 
-        tool_lines = [message for level, message in harness.logs
-                      if level == "info" and "tool lookup_fact" in message]
+        tool_lines = [line for line in captured.output
+                      if line.startswith("INFO:") and "tool lookup_fact" in line]
         self.assertEqual(len(tool_lines), 1)
         self.assertIn("lookup_fact failed: boom", tool_lines[0])
         self.assertIn("response=", tool_lines[0])

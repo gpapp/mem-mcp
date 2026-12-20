@@ -186,17 +186,14 @@ class ModelRoleRoutingTests(unittest.TestCase):
 
     def test_merge_uses_large_and_live_uses_small_model(self):
         gui = self._call_sites("src/mem_mcp/api/gui.py")
-        live = self._call_sites("src/mem_mcp/api/live_manager.py")
         mcp = self._call_sites("src/mem_mcp/api/mcp_tools.py")
         self.assertTrue(any("model=mem.LARGE_MODEL" in c or "model=LARGE_MODEL" in c for c in gui),
                         msg="merge draft must use LARGE_MODEL")
-        # Live calls go through _call_live_llm, so the get_llm_response call
-        # site only ever names the resolved tier. Pin the resolution chain
-        # instead of looking for a literal the code cannot contain.
-        self.assertTrue(any("model=resolved_model" in c for c in live),
-                        msg="the live LLM call must pass the resolved tier model")
+        # Live calls go through _call_live_llm, which now hands the conversation
+        # to the LLM harness: there is no direct get_llm_response call left to
+        # inspect, so pin the resolution chain the harness is built with.
         live_source = _read(os.path.join(_HERE, "src/mem_mcp/api/live_manager.py"))
-        self.assertIn("resolved_model = model or SMALL_MODEL", live_source,
+        self.assertIn("model=model or SMALL_MODEL", live_source,
                       msg="live calls must default to SMALL_MODEL")
         self.assertIn("model=SMALL_MODEL, base_url=SMALL_LLM_URL", live_source,
                       msg="transcript reconstruction must name SMALL_MODEL explicitly")
