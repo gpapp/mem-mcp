@@ -76,3 +76,81 @@ class RegistryTests(unittest.TestCase):
         result = asyncio.run(chat_manager.dispatch_tool(
             "search_facts", {"query": "q"}, chat_manager.Scope(), {"search_facts": broken}))
         self.assertIn("neo4j down", result)
+
+
+class AdapterTests(unittest.TestCase):
+    def test_roster_and_timeline_without_a_client_return_guidance(self):
+        for name in ("stakeholder_roster", "client_timeline"):
+            result = asyncio.run(chat_manager.dispatch_tool(name, {}, chat_manager.Scope(), {}))
+            self.assertEqual(result, chat_manager.NO_CLIENT_GUIDANCE)
+
+    def test_search_injects_scope_and_hides_tuning(self):
+        captured = {}
+
+        async def fake_search(**kwargs):
+            captured.update(kwargs)
+            return "ok"
+
+        scope = chat_manager.Scope(client="Acme", context="Web")
+        asyncio.run(chat_manager.dispatch_tool("search_facts", {"query": "q"}, scope,
+                                              {"search_facts": fake_search}))
+        self.assertEqual((captured["client"], captured["context"]), ("Acme", "Web"))
+        self.assertEqual((captured["limit"], captured["top_p"]), (5, 0.5))
+
+    def test_search_without_a_scope_passes_none(self):
+        captured = {}
+
+        async def fake_search(**kwargs):
+            captured.update(kwargs)
+            return "ok"
+
+        asyncio.run(chat_manager.dispatch_tool("search_facts", {"query": "q"},
+                                              chat_manager.Scope(), {"search_facts": fake_search}))
+        self.assertIsNone(captured["client"])
+        self.assertIsNone(captured["context"])
+
+    def test_list_diary_entries_filters_out_of_scope_rows(self):
+        entries = [
+            {"id": "in-1", "timestamp": "2026-12-01", "name": "A", "client": "Acme", "context": "Web"},
+            {"id": "out-1", "timestamp": "2026-12-02", "name": "B", "client": "Other", "context": None},
+            {"id": "out-2", "timestamp": "2026-12-03", "name": "C", "client": "Acme", "context": "Ops"},
+        ]
+
+        async def fake_list(**kwargs):
+            return entries
+
+        scope = chat_manager.Scope(client="Acme", context="Web")
+        result = asyncio.run(chat_manager.dispatch_tool("list_diary_entries", {}, scope,
+                                                       {"list_diary_entries": fake_list}))
+        self.assertIn("in-1", result)
+        self.assertNotIn("out-1", result)
+        self.assertNotIn("out-2", result)
+
+    def test_neighborhood_refuses_a_root_outside_the_scope(self):
+        async def boom(**kwargs):
+            raise AssertionError("neighborhood must not run for an out-of-scope root")
+
+        scope = chat_manager.Scope(client_id="c1", client="Acme")
+        result = asyncio.run(chat_manager.dispatch_tool("get_fact_neighborhood", {"factId": "f1"}, scope, {
+            "get_fact_by_id": lambda fact_id: {"id": fact_id},
+            "client_items": lambda client_id: {"facts": [{"id": "other"}]},
+            "get_fact_neighborhood": boom,
+        }))
+        self.assertIn("outside", result)
+
+    def test_neighborhood_runs_in_scope_and_clamps_depth(self):
+        captured = {}
+
+        async def fake_neighborhood(**kwargs):
+            captured.update(kwargs)
+            return "neighbours"
+
+        scope = chat_manager.Scope(client_id="c1", client="Acme")
+        result = asyncio.run(chat_manager.dispatch_tool(
+            "get_fact_neighborhood", {"factId": "f1", "depth": 9}, scope, {
+                "get_fact_by_id": lambda fact_id: {"id": fact_id},
+                "client_items": lambda client_id: {"facts": [{"id": "f1"}]},
+                "get_fact_neighborhood": fake_neighborhood,
+            }))
+        self.assertEqual(result, "neighbours")
+        self.assertEqual(captured, {"factId": "f1", "depth": 2})

@@ -12,6 +12,9 @@ PRESETS = (
     ("large", "Large - most capable"),
 )
 
+NO_CLIENT_GUIDANCE = ("No client is selected for this chat. Tell the user to pick a "
+                      "client in the sidebar, then try again.")
+
 
 def _preset_config() -> dict:
     import common
@@ -62,8 +65,86 @@ async def _search_facts(args, scope, fns):
         client=scope.client, context=scope.context, person=args.get("person"))
 
 
-async def _not_implemented(args, scope, fns):
-    raise NotImplementedError("adapter lands in the next task")
+async def _diary_search_entries(args, scope, fns):
+    return await fns["diary_search_entries"](
+        query=args["query"], limit=3, top_p=0.4,
+        client=scope.client, context=scope.context, person=args.get("person"))
+
+
+async def _list_diary_entries(args, scope, fns):
+    entries = await fns["list_diary_entries"](fromTs=args.get("fromTs"), toTs=args.get("toTs"))
+    kept = [entry for entry in entries if _entry_in_scope(entry, scope)]
+    return _format_diary_entries(kept)
+
+
+async def _get_fact_neighborhood(args, scope, fns):
+    fact_id = args["factId"]
+    depth = max(1, min(int(args.get("depth") or 1), 2))
+    root = fns["get_fact_by_id"](fact_id)
+    if not root:
+        return f"Fact {fact_id} was not found."
+    if not _root_in_scope(fact_id, scope, fns):
+        return "That fact is outside the selected client/project scope."
+    return await fns["get_fact_neighborhood"](factId=fact_id, depth=depth)
+
+
+async def _stakeholder_roster(args, scope, fns):
+    if not scope.client:
+        return NO_CLIENT_GUIDANCE
+    return await fns["stakeholder_roster"](client=scope.client, context=scope.context)
+
+
+async def _client_timeline(args, scope, fns):
+    if not scope.client:
+        return NO_CLIENT_GUIDANCE
+    return await fns["client_timeline"](client=scope.client, context=scope.context, limit=60)
+
+
+def _entry_in_scope(entry: dict, scope: Scope) -> bool:
+    if scope.client and entry.get("client") != scope.client:
+        return False
+    if scope.context and entry.get("context") != scope.context:
+        return False
+    return True
+
+
+def _format_diary_entries(entries: list) -> str:
+    if not entries:
+        return "_No diary entries in the selected scope for that range._"
+    lines = []
+    for entry in entries:
+        where = " / ".join(part for part in (entry.get("client"), entry.get("context")) if part)
+        suffix = f" ({where})" if where else ""
+        lines.append(f"- **{entry.get('timestamp', '')}** {entry.get('name') or 'Untitled'} "
+                     f"[{entry.get('id', '')}]{suffix}")
+    return "\n".join(lines)
+
+
+def _root_in_scope(fact_id: str, scope: Scope, fns) -> bool:
+    if scope.context_id:
+        items = fns["context_items"](scope.context_id) or {}
+    elif scope.client_id:
+        items = fns["client_items"](scope.client_id) or {}
+    else:
+        return True
+    return fact_id in {fact.get("id") for fact in items.get("facts") or []}
+
+
+def _tool_functions(user: str) -> dict:
+    import mcp_tools as mt
+    import client_manager as cm
+    import fact_manager as fm
+    return {
+        "search_facts": mt.search_facts,
+        "diary_search_entries": mt.diary_search_entries,
+        "list_diary_entries": mt.list_diary_entries,
+        "get_fact_neighborhood": mt.get_fact_neighborhood,
+        "stakeholder_roster": mt.stakeholder_roster,
+        "client_timeline": mt.client_timeline,
+        "get_fact_by_id": lambda fact_id: fm.db_get_fact_by_id(fact_id, user),
+        "client_items": lambda client_id: cm.db_client_items(client_id, user),
+        "context_items": lambda context_id: cm.db_context_items(context_id, user),
+    }
 
 
 CHAT_TOOLS = {
@@ -93,7 +174,7 @@ CHAT_TOOLS = {
             },
             "required": ["query"],
         },
-        adapter=_not_implemented,
+        adapter=_diary_search_entries,
     ),
     "list_diary_entries": ChatTool(
         name="list_diary_entries",
@@ -107,7 +188,7 @@ CHAT_TOOLS = {
             },
             "required": [],
         },
-        adapter=_not_implemented,
+        adapter=_list_diary_entries,
     ),
     "get_fact_neighborhood": ChatTool(
         name="get_fact_neighborhood",
@@ -120,19 +201,19 @@ CHAT_TOOLS = {
             },
             "required": ["factId"],
         },
-        adapter=_not_implemented,
+        adapter=_get_fact_neighborhood,
     ),
     "stakeholder_roster": ChatTool(
         name="stakeholder_roster",
         description="The stakeholder roster of the selected client. Requires a selected client.",
         parameters={"type": "object", "properties": {}, "required": []},
-        adapter=_not_implemented,
+        adapter=_stakeholder_roster,
     ),
     "client_timeline": ChatTool(
         name="client_timeline",
         description="A chronological timeline of the selected client's activity. Requires a selected client.",
         parameters={"type": "object", "properties": {}, "required": []},
-        adapter=_not_implemented,
+        adapter=_client_timeline,
     ),
 }
 
