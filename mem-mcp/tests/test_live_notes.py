@@ -971,7 +971,7 @@ class PriorityGateTests(unittest.TestCase):
         self.assertTrue(self.gate.register_llm_cancel("u1", lambda: calls.append("a")))
         self.assertTrue(self.gate.register_llm_cancel("u1", lambda: calls.append("b")))
         self.gate.begin_recording("u1")
-        self.assertCountEqual(calls, ["a", "b"])
+        self.assertEqual(calls, ["a", "b"])
 
     def test_clearing_one_hook_keeps_the_other(self):
         calls = []
@@ -979,9 +979,9 @@ class PriorityGateTests(unittest.TestCase):
         b = lambda: calls.append("b")
         self.gate.register_llm_cancel("u1", a)
         self.gate.register_llm_cancel("u1", b)
-        self.gate.clear_llm_cancel("u1", a)
+        self.gate.clear_llm_cancel("u1", b)
         self.gate.begin_recording("u1")
-        self.assertEqual(calls, ["b"])
+        self.assertEqual(calls, ["a"])
 
     def test_begin_clears_all_hooks(self):
         calls = []
@@ -1006,6 +1006,19 @@ class PriorityGateTests(unittest.TestCase):
         self.gate.register_llm_cancel("alice", boom)
         self.gate.begin_recording("alice")
         self.assertTrue(self.gate.is_recording("alice"))
+
+    def test_a_failing_hook_does_not_suppress_a_later_hook(self):
+        calls = []
+
+        def boom():
+            raise RuntimeError("job bug")
+
+        def recorder():
+            calls.append("ran")
+        self.gate.register_llm_cancel("alice", boom)
+        self.gate.register_llm_cancel("alice", recorder)
+        self.gate.begin_recording("alice")
+        self.assertEqual(calls, ["ran"])
 
     def test_users_are_isolated(self):
         self.gate.begin_recording("alice")
