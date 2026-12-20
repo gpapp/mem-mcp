@@ -538,6 +538,11 @@ class LlmStatsLogTests(unittest.TestCase):
         self.assertEqual(len(self.rec.stats), 1, msg=self.rec.stats)
         return self.rec.stats[0]
 
+    def _stats_fields(self):
+        line = self._stats_line()
+        self.assertTrue(line.startswith("llm_stats "), msg=line)
+        return json.loads(line[len("llm_stats "):])
+
     def test_a_successful_chat_writes_one_stats_line_with_the_fields(self):
         ns = _load(self.rec, _ok("hello"), SMALL_MODEL="qwen3.5:2b")
         asyncio.run(ns[_FUNCTION]("prompt", system="sys", label="unit"))
@@ -562,6 +567,22 @@ class LlmStatsLogTests(unittest.TestCase):
         line = self._stats_line()
         self.assertIn('"outcome": "http_error"', line)
         self.assertIn('"status": 500', line)
+
+    def test_conversation_id_lands_in_the_stats_line(self):
+        """The harness stamps one id per conversation, and the stats line is
+        where an LLM call records it -- one line per call, never a second one.
+        """
+        ns = _load(self.rec, _ok("hello"))
+        asyncio.run(ns[_FUNCTION]("hi", conversation_id="conv-123"))
+        self.assertEqual(self._stats_fields().get("conversation_id"), "conv-123")
+
+    def test_an_empty_conversation_id_adds_no_key(self):
+        """The parameter is additive and optional: a caller that passes nothing
+        (every existing call site) must get the stats line it always got.
+        """
+        ns = _load(self.rec, _ok("hello"))
+        asyncio.run(ns[_FUNCTION]("hi"))
+        self.assertNotIn("conversation_id", self._stats_fields())
 
 
 class ContentLoggingTests(unittest.TestCase):

@@ -1058,7 +1058,8 @@ async def get_llm_response(prompt: str, system: str = "", model: str = "",
                            format: Optional[dict] = None,
                            base_url: str = "",
                            provider: str = "",
-                           api_key: str = ""):
+                           api_key: str = "",
+                           conversation_id: str = ""):
     """Call Ollama /api/chat and return the assistant's text response.
 
     Uses SMALL_MODEL by default unless overridden by `model`. `base_url`
@@ -1158,6 +1159,12 @@ async def get_llm_response(prompt: str, system: str = "", model: str = "",
             "system_chars": len(system),
             "elapsed_s": round(time.monotonic() - started, 1),
         }
+        if conversation_id:
+            # The harness generates one id per conversation; on the one stats
+            # line per call it is what lets an LLM call and its tool rounds be
+            # grepped together. Absent (not empty) when no caller passed one,
+            # so the line for every existing call site is unchanged.
+            fields["conversation_id"] = conversation_id
         if used_format_fallback:
             fields["format_fallback"] = True
         fields.update(extra)
