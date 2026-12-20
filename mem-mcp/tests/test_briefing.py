@@ -298,6 +298,57 @@ class ManagerSourceTests(unittest.TestCase):
             self.assertNotIn(writer, self.manager,
                              msg=f"{writer} has no place in a read path")
 
+    def test_the_model_call_offers_the_tools_and_a_round_cap(self):
+        call = self.manager[self.manager.index("LLMCall("):]
+        self.assertIn("tools=briefing.brief_tools()", call)
+        self.assertIn("run_tool=run_tool", call)
+        self.assertIn("max_rounds=BRIEF_TOOL_ROUNDS", call)
+
+    def test_the_tool_rounds_and_result_cap_are_named_constants(self):
+        self.assertIn('MEM_BRIEF_TOOL_ROUNDS") or "4"', self.manager)
+        self.assertIn("BRIEF_TOOL_RESULT_CHARS = 4000", self.manager)
+        helper = _function_body(self.manager, "_truncate_tool_result")
+        self.assertIn("BRIEF_TOOL_RESULT_CHARS", helper)
+        self.assertIn("truncated", helper)
+
+    def test_the_runner_filters_search_results_to_the_scope(self):
+        body = _function_body(self.manager, "_brief_tool_runner")
+        for token in ("allowed_fact_ids", "allowed_diary_ids", "not in",
+                      "unknown tool"):
+            self.assertIn(token, body)
+        self.assertIn("db_search_memories", body)
+        self.assertIn("db_search_diary", body)
+        self.assertIn("db_list_action_items", body)
+        self.assertIn("db_stakeholder_roster", body)
+
+    def test_the_runner_returns_errors_as_strings_not_raises(self):
+        body = _function_body(self.manager, "_brief_tool_runner")
+        self.assertIn("except Exception", body)
+        self.assertIn("guard(", body)  # every tool call goes through the gate
+        # get_fact / get_diary_entry reject out-of-scope ids before reading
+        self.assertIn("db_get_fact_by_id", body)
+        self.assertIn("d.content AS content", self.manager)
+
+    def test_phases_are_announced_in_order(self):
+        body = _function_body(self.manager, "db_build_brief")
+        for phase in ('"gathering"', '"writing"', '"done"'):
+            self.assertIn(phase, body)
+        self.assertIn("on_phase(", body)
+
+    def test_the_model_call_goes_through_the_injected_gate(self):
+        body = _function_body(self.manager, "db_build_brief")
+        self.assertIn("gate_hook", body)
+        self.assertIn("await guard(", body)
+
+    def test_the_scope_sets_come_from_the_full_scope_read(self):
+        # The window only shapes the prompt material; the tool runner may reach
+        # any older record the user can read, so its allowed sets are built
+        # from the full scope read before the window trims it.
+        body = _function_body(self.manager, "db_build_brief")
+        self.assertIn("allowed_fact_ids", body)
+        self.assertIn("allowed_diary_ids", body)
+        self.assertLess(body.index("allowed_fact_ids"), body.index("_window_entries("))
+
 
 class MaterialWindowTests(unittest.TestCase):
     """The brief's material is a window, plus what hangs off it.

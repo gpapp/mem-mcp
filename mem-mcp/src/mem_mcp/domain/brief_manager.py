@@ -16,6 +16,7 @@ a separate module from ``briefing``:
   briefing that 503s on the way into a meeting is worse than a plain list.
 """
 
+import asyncio
 import json
 import os
 from datetime import date, datetime, timedelta, timezone
@@ -49,6 +50,17 @@ BRIEF_WINDOW_DAYS = int(os.getenv("MEM_BRIEF_WINDOW_DAYS") or "60")
 # Cap on the facts attached to the windowed meetings, so a chatty month cannot
 # turn the brief's material back into the whole engagement.
 BRIEF_FACTS = int(os.getenv("MEM_BRIEF_FACTS") or "40")
+
+# Tool rounds the model may run on top of its first answer. One round is an
+# assistant turn full of tool calls plus their results, so this is what bounds
+# a model that keeps asking for lookups inside the brief's one timeout.
+BRIEF_TOOL_ROUNDS = int(os.getenv("MEM_BRIEF_TOOL_ROUNDS") or "4")
+
+# One tool result is a few records, never the archive: a search that lands on a
+# long fact body is cut here so a single round cannot crowd the conversation
+# with the whole vault. The cut is marked, because a silently shortened body
+# would have the model quote a sentence that continues past what it saw.
+BRIEF_TOOL_RESULT_CHARS = 4000
 
 # A brief is rebuilt whenever the vault fingerprint moves, so the cache is
 # bounded by how many engagements a person opens rather than by time. Small on
@@ -204,6 +216,182 @@ def _attached_facts(user_id: str, entry_ids: list, limit: int) -> list:
         return []
 
 
+def _truncate_tool_result(text: str) -> str:
+    """Cut one tool result to ``BRIEF_TOOL_RESULT_CHARS``, saying that it was cut.
+
+    The model has to know the tail is missing: silently shortening a fact body
+    would make it quote a sentence that continues past what it saw.
+    """
+    text = str(text or "")
+    if len(text) <= BRIEF_TOOL_RESULT_CHARS:
+        return text
+    return text[:BRIEF_TOOL_RESULT_CHARS] + "\n…[truncated]"
+
+
+def _brief_tool_runner(user_id, client_id, context_id, client_name, context_name,
+                       allowed_fact_ids, allowed_diary_ids, on_phase, guard):
+    """The model's read-only lookups, bound to one engagement and one gate.
+
+    Every tool reads through the same scope the brief was built for: the two
+    searches pass the client/project names for ranking (which prioritises,
+    never excludes) and their rows are dropped unless the id came from the
+    caller's own scope read; the two by-id tools reject an id outside those
+    sets before touching the graph. ``allowed_*_ids`` are the full scope read's
+    ids -- shared records included -- not the windowed material, because
+    reaching past the window is what the tools exist for.
+
+    ``guard(fn)`` runs ``fn()`` under the audio-priority gate; ``fn`` is a
+    zero-arg callable returning an awaitable, so the sync domain functions are
+    handed over through ``asyncio.to_thread``. Nothing here raises: an error is
+    the tool result, so the model can recover inside the same round.
+    """
+    from action_manager import db_list_action_items
+    from diary_manager import db_search_diary
+    from fact_manager import db_get_fact_by_id, db_search_memories
+    from roster_manager import db_stakeholder_roster
+
+    def announce(phase, detail=""):
+        if on_phase:
+            on_phase(phase, detail)
+
+    def _fact_line(row):
+        return (f"- **{row.get('name') or 'Untitled'}** "
+                f"({row.get('category') or 'fact'}): {row.get('text') or ''}")
+
+    def _entry_line(row):
+        day = row.get("date") or str(row.get("timestamp") or "")[:10] or "undated"
+        line = f"- **{day}** — {row.get('name') or 'Untitled'}"
+        snippet = " ".join(str(row.get("content") or row.get("text") or "").split())
+        if snippet:
+            line += ": " + snippet[:200]
+        return line
+
+    def _read_diary_entry(entry_id):
+        driver = get_neo4j()
+        if not driver:
+            raise RuntimeError("the graph is not reachable")
+        with driver.session() as session:
+            record = session.run(
+                "MATCH (d:DiaryEntry {id: $id}) "
+                "RETURN d.name AS name, d.date AS date, "
+                "d.timestamp AS timestamp, d.content AS content",
+                id=entry_id,
+            ).single()
+            return dict(record) if record else None
+
+    async def dispatch(name, args):
+        if name == "search_facts":
+            query = str(args.get("query") or "").strip()
+            if not query:
+                return "search_facts needs a query"
+            announce("looking_up", f"search_facts({query})")
+            rows = await guard(lambda: db_search_memories(
+                query, user_id, limit=5, client=client_name,
+                context=context_name, after=args.get("after"),
+                before=args.get("before")))
+            rows = [row for row in (rows or [])
+                    if (row or {}).get("id") in allowed_fact_ids]
+            announce("continuing")
+            return _truncate_tool_result(
+                "\n".join(_fact_line(row) for row in rows)
+                or "No matching facts in this engagement.")
+        if name == "get_fact":
+            fid = str(args.get("id") or "").strip()
+            if not fid:
+                return "get_fact needs an id"
+            if fid not in allowed_fact_ids:
+                return f"fact {fid} is not in this brief's scope"
+            announce("looking_up", "get_fact")
+            fact = await guard(lambda: asyncio.to_thread(
+                db_get_fact_by_id, fid, user_id))
+            if not fact:
+                return f"fact {fid} was not found"
+            lines = [f"- **{fact.get('name') or 'Untitled'}** "
+                     f"({fact.get('category') or 'fact'})"]
+            if fact.get("text"):
+                lines.append(str(fact["text"]))
+            announce("continuing")
+            return _truncate_tool_result("\n".join(lines))
+        if name == "search_diary":
+            query = str(args.get("query") or "").strip()
+            if not query:
+                return "search_diary needs a query"
+            announce("looking_up", f"search_diary({query})")
+            rows = await guard(lambda: db_search_diary(
+                query, user_id, limit=5, client=client_name,
+                context=context_name, after=args.get("after"),
+                before=args.get("before")))
+            rows = [row for row in (rows or [])
+                    if (row or {}).get("id") in allowed_diary_ids]
+            announce("continuing")
+            return _truncate_tool_result(
+                "\n".join(_entry_line(row) for row in rows)
+                or "No matching diary entries in this engagement.")
+        if name == "get_diary_entry":
+            did = str(args.get("id") or "").strip()
+            if not did:
+                return "get_diary_entry needs an id"
+            if did not in allowed_diary_ids:
+                return f"diary entry {did} is not in this brief's scope"
+            announce("looking_up", "get_diary_entry")
+            row = await guard(lambda: asyncio.to_thread(_read_diary_entry, did))
+            if not row:
+                return f"diary entry {did} was not found"
+            day = row.get("date") or str(row.get("timestamp") or "")[:10] or "undated"
+            lines = [f"- **{day}** — {row.get('name') or 'Untitled'}"]
+            if row.get("content"):
+                lines.append(str(row["content"]))
+            announce("continuing")
+            return _truncate_tool_result("\n".join(lines))
+        if name == "list_action_items":
+            status = str(args.get("status") or "open").strip().lower()
+            if status not in {"open", "closed", "all"}:
+                return (f"list_action_items: unknown status {status!r} "
+                        "(use open, closed or all)")
+            announce("looking_up", f"list_action_items({status})")
+            today = datetime.now(timezone.utc).date().isoformat()
+
+            def _described():
+                if status == "closed":
+                    # The register stores done/dropped, and db_list_action_items
+                    # would coerce an unknown "closed" to "open" -- the exact
+                    # opposite set. Read every status and drop the open ones.
+                    rows = db_list_action_items(user_id, client_id=client_id,
+                                                context_id=context_id)
+                    rows = [row for row in rows
+                            if str(row.get("status") or "open") != "open"]
+                else:
+                    rows = db_list_action_items(
+                        user_id, client_id=client_id, context_id=context_id,
+                        status=None if status == "all" else status)
+                return _describe_actions(rows, today=today)
+
+            rows = await guard(lambda: asyncio.to_thread(_described))
+            announce("continuing")
+            return _truncate_tool_result(
+                "\n".join(briefing._action_line(row) for row in rows)
+                or "No matching action items.")
+        if name == "stakeholder_roster":
+            announce("looking_up", "stakeholder_roster")
+            roster = await guard(lambda: asyncio.to_thread(
+                db_stakeholder_roster, user_id, client_id=client_id,
+                context_id=context_id or None))
+            announce("continuing")
+            return _truncate_tool_result(
+                (roster or {}).get("markdown") or "No roster available.")
+        return f"unknown tool: {name}"
+
+    async def run_tool(name, args):
+        args = args if isinstance(args, dict) else {}
+        try:
+            return await dispatch(name, args)
+        except Exception as exc:  # noqa: BLE001 - the model is told, not crashed
+            logger.warning("brief: tool %s failed (%s)", name, exc)
+            return f"{name} failed: {exc}"
+
+    return run_tool
+
+
 async def db_build_brief(client_id: str, user_id: str, context_id: str = None,
                          use_llm: bool = True, force: bool = False,
                          on_phase=None, gate_hook=None) -> dict:
@@ -234,11 +422,16 @@ async def db_build_brief(client_id: str, user_id: str, context_id: str = None,
         if context is None:
             raise ValueError(f"no project with id {context_id!r} under this client")
 
+    if on_phase:
+        on_phase("gathering")
+
     fingerprint = await _fingerprint()
     key = _cache_key(user_id, kind, scope_id)
     if not force:
         cached = _CACHE.get(key)
         if cached and fingerprint and cached[0] == fingerprint:
+            if on_phase:
+                on_phase("done")
             return {"markdown": cached[1], "degraded": cached[2], "cached": True,
                     "scope": cached[3], "name": cached[3].get("name")}
 
@@ -246,6 +439,15 @@ async def db_build_brief(client_id: str, user_id: str, context_id: str = None,
         items = client_manager.db_context_items(context_id, user_id) or {}
     else:
         items = client_manager.db_client_items(client_id, user_id) or {}
+
+    # The tools may reach anything in this scope, not only the window: these
+    # sets come from the full scope read (shared records already resolved)
+    # before the material is trimmed to recent entries.
+    scope_diary = items.get("diary") or ()
+    allowed_fact_ids = {fact["id"] for fact in (items.get("facts") or ())
+                        if (fact or {}).get("id")}
+    allowed_diary_ids = {entry["id"] for entry in scope_diary
+                         if (entry or {}).get("id")}
 
     from action_manager import db_list_action_items
 
@@ -256,7 +458,7 @@ async def db_build_brief(client_id: str, user_id: str, context_id: str = None,
         today=today,
     )
 
-    entries, window_start = _window_entries(items.get("diary") or [], today)
+    entries, window_start = _window_entries(scope_diary, today)
     facts = _attached_facts(user_id, [entry["id"] for entry in entries], BRIEF_FACTS)
 
     if context_id:
@@ -276,16 +478,29 @@ async def db_build_brief(client_id: str, user_id: str, context_id: str = None,
     degraded = False
     markdown = fallback
     if use_llm:
+        # With no hook the guard is the identity: the sync path stays a plain
+        # read. The job supplies a guard that waits on the audio gate and redoes
+        # a call a recording cancelled.
+        guard = gate_hook or (lambda fn: fn())
+        run_tool = _brief_tool_runner(
+            user_id, client_id, context_id, client.get("name"),
+            (context or {}).get("name"),
+            allowed_fact_ids, allowed_diary_ids, on_phase, guard)
+        if on_phase:
+            on_phase("writing")
         try:
-            reply = await LLMCall(
-                briefing.build_prompt(summary, gaps_list),
+            reply = await guard(lambda: LLMCall(
+                briefing.build_prompt(summary, gaps_list, window_start),
                 system=briefing.SYSTEM_PROMPT,
                 model=BRIEF_MODEL,
                 base_url=LARGE_LLM_URL,
                 timeout=BRIEF_TIMEOUT,
                 num_predict=BRIEF_MAX_TOKENS,
                 label="brief",
-            ).run()
+                tools=briefing.brief_tools(),
+                run_tool=run_tool,
+                max_rounds=BRIEF_TOOL_ROUNDS,
+            ).run())
             markdown = briefing.polish(reply, fallback)
             # `polish` hands back the fallback when the answer was empty or too
             # short to be a brief, and that is worth reporting as degraded: the
@@ -299,5 +514,7 @@ async def db_build_brief(client_id: str, user_id: str, context_id: str = None,
         _CACHE.pop(next(iter(_CACHE)))
     _CACHE[key] = (fingerprint, markdown, degraded, scope)
 
+    if on_phase:
+        on_phase("done")
     return {"markdown": markdown, "degraded": degraded, "cached": False,
             "scope": scope, "name": summary.get("name")}
