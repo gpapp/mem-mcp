@@ -566,6 +566,33 @@ class RouteWiringTests(unittest.TestCase):
         self.assertIn("briefHtml +", panel,
                       msg="the brief is offered even when the panel has no items")
 
+    def test_the_brief_modal_shows_a_live_status_line(self):
+        dashboard = _source("templates", "dashboard.html")
+        self.assertIn('id="scope-brief-status"', dashboard)
+        self.assertIn("onBriefJobEvent", dashboard)
+        self.assertIn("'brief_job'", dashboard)
+
+    def test_the_brief_modal_posts_and_reads_the_phase_labels(self):
+        # The job answers a POST with 202 and a jobId, but a fresh cache answers
+        # 200 with the markdown: the modal has to tell the two apart by payload,
+        # not by status, because api.post parses any 2xx the same way.
+        import test_auth_guard
+
+        dashboard = _source("templates", "dashboard.html")
+        body = test_auth_guard._js_function_source("templates/dashboard.html",
+                                                   "showScopeBrief")
+        self.assertIn("api.post(url", body)
+        for text in ("Processing events and facts\u2026", "Writing the brief\u2026",
+                     "Waiting for the recording to finish\u2026", "Performing lookups\u2026",
+                     "Continuing\u2026"):
+            self.assertIn(text, dashboard)
+
+    def test_the_brief_modal_resyncs_on_sse_reconnect(self):
+        # A reconnect can miss the terminal brief_job event; the open modal
+        # re-reads the scope state instead of waiting forever on a dead job.
+        dashboard = _source("templates", "dashboard.html")
+        self.assertIn("resyncBrief", dashboard)
+
 
 if __name__ == "__main__":
     unittest.main()

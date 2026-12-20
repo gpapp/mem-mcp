@@ -2693,6 +2693,13 @@
     // event bus is answering, and only fall back to polling when it is not.
     const eventSource = sseSource = new EventSource(`${apiBase}/events`);
 
+    // The brief runs as a job, so its phases and result reach an open modal
+    // here rather than through a polled endpoint.
+    eventSource.addEventListener('brief_job', (e) => {
+      try { onBriefJobEvent(JSON.parse(e.data)); }
+      catch (err) { console.warn('[SSE] bad brief_job payload', err); }
+    });
+
     // A note job runs below the HTTP layer, so it published nothing and the
     // Live panel had to poll `/status` every 1.5 s to see it finish. It now
     // announces each state change; the poll is the fallback for a dead stream.
@@ -2871,6 +2878,9 @@
           force: true, silent: true, background: true,
         });
       }
+      // Same for the brief modal: it holds a job id from the last stream, so
+      // re-read the scope state rather than trusting a stream that dropped.
+      resyncBrief();
     };
 
     eventSource.addEventListener('reclassify_done', async (e) => {
@@ -3438,9 +3448,91 @@
   // It is also a read the server may take seconds over on a cold model, which
   // is why the modal opens with the plain heading already in it: a modal that
   // appears to do nothing for ten seconds gets closed and reported as broken.
+  // The brief is a job now, so the modal also tracks which scope it is showing
+  // and updates its status line from the job's SSE events.
+  let briefJobScope = null;  // {type, id, jobId} while a brief modal is open
+
   function _closeScopeBrief() {
+    briefJobScope = null;
     const el = document.getElementById('scope-brief-modal');
     if (el) el.remove();
+  }
+
+  function setBriefStatus(phase, detail) {
+    const el = document.getElementById('scope-brief-status');
+    if (el) el.textContent = briefPhaseLabel(phase, detail);
+  }
+
+  function briefPhaseLabel(phase, detail) {
+    switch (phase) {
+      case 'gathering': return 'Processing events and facts…';
+      case 'writing': return 'Writing the brief…';
+      case 'waiting': return 'Waiting for the recording to finish…';
+      case 'looking_up': return 'Performing lookups…' + (detail ? ` (${detail})` : '');
+      case 'continuing': return 'Continuing…';
+      default: return '';
+    }
+  }
+
+  function briefUrl(type, id) {
+    return type === 'client'
+      ? 'clients/' + encodeURIComponent(id) + '/brief'
+      : 'contexts/' + encodeURIComponent(id) + '/brief';
+  }
+
+  function renderBriefResult(data) {
+    setBriefStatus('', '');
+    const body = document.getElementById('scope-brief-body');
+    if (!body) return;
+    let html = marked.parse((data && data.markdown) || '');
+    // The server says when it served the unpolished form. Saying so is the
+    // difference between "this is what my notes amount to" and "the product
+    // is broken", and the reader is usually about to walk into a room.
+    if (data && data.degraded) {
+      html = '<p style="color:var(--muted);font-size:.78rem;">Model unavailable — this is the plain brief.</p>' + html;
+    }
+    body.innerHTML = html;
+  }
+
+  function onBriefJobEvent(data) {
+    if (!briefJobScope || !data || !data.jobId) return;
+    if (data.kind !== briefJobScope.type) return;
+    const scopeId = data.scopeId ||
+      (data.kind === 'context' ? data.contextId : data.clientId);
+    if (scopeId !== briefJobScope.id) return;
+    // The first event may beat the POST response, so a null id accepts it.
+    if (briefJobScope.jobId && data.jobId !== briefJobScope.jobId) return;
+    setBriefStatus(data.phase, data.detail);
+    if (data.status === 'done') {
+      renderBriefResult(data.result || data);
+    } else if (data.status === 'error') {
+      const body = document.getElementById('scope-brief-body');
+      if (body) body.textContent = data.error || 'The brief failed.';
+      setBriefStatus('', '');
+    }
+  }
+
+  async function resyncBrief() {
+    const scope = briefJobScope;
+    if (!scope) return;
+    try {
+      const data = await api.get(briefUrl(scope.type, scope.id));
+      if (briefJobScope !== scope) return;  // closed or reopened meanwhile
+      if (data && data.markdown !== undefined) {
+        renderBriefResult(data);
+      } else if (data && data.jobId) {
+        scope.jobId = data.jobId;
+        setBriefStatus(data.phase, data.detail);
+      }
+    } catch (err) {
+      // A reconnect can miss the terminal event, but a 404 means neither a
+      // cached brief nor a job exists any more: reopen, which starts fresh
+      // (the POST answers from the cache if the brief did finish). Any other
+      // error is ignored -- a flaky stream is no reason to wipe the modal.
+      if (err && err.status === 404 && briefJobScope === scope) {
+        showScopeBrief(scope.type, scope.id);
+      }
+    }
   }
 
   async function showScopeBrief(type, id) {
@@ -3453,8 +3545,9 @@
                   padding:1.5rem 2rem;min-width:340px;max-width:820px;width:94%;max-height:90vh;
                   display:flex;flex-direction:column;box-shadow:0 8px 32px rgba(0,0,0,.3);">
         <div style="font-weight:700;font-size:1rem;margin-bottom:1rem;">📋 Brief</div>
+        <div id="scope-brief-status" style="font-size:.8rem;color:var(--muted);margin-bottom:.6rem;"></div>
         <div id="scope-brief-body" class="markdown-body"
-             style="font-size:.875rem;overflow-y:auto;min-height:0;flex:1;">Gathering…</div>
+             style="font-size:.875rem;overflow-y:auto;min-height:0;flex:1;"></div>
         <div style="margin-top:1.2rem;display:flex;gap:.5rem;justify-content:flex-end;">
           <button class="btn btn-ghost btn-sm" onclick="_closeScopeBrief()">Close</button>
         </div>
@@ -3462,22 +3555,24 @@
     overlay.addEventListener('click', e => { if (e.target === overlay) _closeScopeBrief(); });
     document.body.appendChild(overlay);
 
-    const url = type === 'client'
-      ? 'clients/' + encodeURIComponent(id) + '/brief'
-      : 'contexts/' + encodeURIComponent(id) + '/brief';
+    briefJobScope = { type: type, id: id, jobId: null };
+    const scope = briefJobScope;
+    const url = briefUrl(type, id);
     try {
-      const data = await api.get(url);
-      const body = document.getElementById('scope-brief-body');
-      let html = marked.parse(data.markdown || '');
-      // The server says when it served the unpolished form. Saying so is the
-      // difference between "this is what my notes amount to" and "the product
-      // is broken", and the reader is usually about to walk into a room.
-      if (data.degraded) {
-        html = '<p style="color:var(--muted);font-size:.78rem;">Model unavailable — this is the plain brief.</p>' + html;
+      // POST starts the job (202) or answers a fresh cache (200). api.post
+      // parses both the same way, so the payload decides which one it was.
+      const data = await api.post(url, {});
+      if (briefJobScope !== scope) return;  // closed or reopened meanwhile
+      if (data && data.markdown !== undefined) {
+        renderBriefResult(data);
+      } else if (data && data.jobId) {
+        scope.jobId = data.jobId;
+        setBriefStatus(data.phase, data.detail);
       }
-      body.innerHTML = html;
     } catch (err) {
-      document.getElementById('scope-brief-body').textContent =
+      if (briefJobScope !== scope) return;
+      const status = document.getElementById('scope-brief-status');
+      if (status) status.textContent =
         '⚠️ Could not build the brief: ' + (err && err.detail ? err.detail : err);
     }
   }
