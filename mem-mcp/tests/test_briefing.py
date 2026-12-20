@@ -615,6 +615,43 @@ class RouteWiringTests(unittest.TestCase):
         dashboard = _source("templates", "dashboard.html")
         self.assertIn("resyncBrief", dashboard)
 
+    def test_the_banner_labels_the_phase(self):
+        # The job payload always carried `phase`; the banner showed only the
+        # window count, so a template-selection or compaction pass looked
+        # like a stalled update.
+        import test_auth_guard
+
+        dashboard = _source("templates", "dashboard.html")
+        body = test_auth_guard._js_function_source("templates/dashboard.html",
+                                                   "livePhaseLabel")
+        self.assertIn("LIVE_PHASE_LABELS[phase]", body)
+        for label in ("'Queued'", "'Updating the note'", "'Compacting'",
+                      "'Formatting'", "'Saving'", "'Done'", "'Paused'",
+                      "'Failed'"):
+            self.assertIn(label, dashboard)
+
+    def test_the_banner_shows_the_latest_tool_call(self):
+        # A tool round is the slowest, least legible part of a window; the
+        # banner names the call so a long lookup reads as work, not a hang.
+        import test_auth_guard
+
+        body = test_auth_guard._js_function_source("templates/dashboard.html",
+                                                   "renderLiveJob")
+        # The function aliases `const job = liveJob` at its top, so the pin
+        # reads the alias; the behaviour is the same field read.
+        self.assertIn("job.tool", body)
+        self.assertIn("🔧", body)
+        self.assertIn("job.toolCalls", body)
+
+    def test_the_sse_handler_keeps_the_whole_job_payload(self):
+        # `tool`/`toolCalls` reach the banner because the handler stores the
+        # payload whole; a handler that copied selected fields would drop them.
+        import test_auth_guard
+
+        body = test_auth_guard._js_function_source("templates/dashboard.html",
+                                                   "onLiveJobEvent")
+        self.assertIn("liveJob = data", body)
+
 
 if __name__ == "__main__":
     unittest.main()

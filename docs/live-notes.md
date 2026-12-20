@@ -1236,16 +1236,17 @@ model will not call.
   because every block already ends on one, and a block is never split. It
   carries no window turns as
   history and clears the continuation history when it starts, so a later
-  window cannot inherit an earlier one's conversation. It also carries no
-  tools: template selection already ran once before the windows, so there are
-  no tool rounds, and the request prefix (system message and tools field) is
-  identical across windows, which is what lets the server reuse its KV cache.
+  window cannot inherit an earlier one's conversation. It carries the note
+  tools on every window, so a window may run tool rounds (template selection
+  included); the request prefix is still identical across windows, which is
+  what lets the server reuse its KV cache.
   Its `num_predict` is capped at `note_predict_cap()` (`MEM_LIVE_NOTE_MAX_CHARS`
   at `LIVE_PROMPT_CHARS_PER_TOKEN` plus the `MEM_LIVE_MIN_NUM_PREDICT` margin,
   and never above the context-derived budget), so the worst case is a maximal
   note. The job publishes `window`/`windows` on `live_note_job` as each window
-  starts (the dashboard renders `window 2/3`), so a multi-minute rebuild is
-  legible while it runs. Every note-window call
+  starts (the dashboard renders `window 2/3`), plus the job `phase` and the
+  latest tool call (`tool`, `toolCalls`), so the banner names the phase and the
+  lookup in flight; a multi-minute rebuild stays legible while it runs. Every note-window call
   passes the JSON response format, and the note structure is repaired at most
   once, at the end, riding the last window's commit rather than each window's.
   **Incremental updates are unchanged**: `mode:"unconsumed"` keeps the

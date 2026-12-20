@@ -166,7 +166,7 @@
                       border-radius: 999px; padding: .15rem .6rem; font-size: .78rem;
                       cursor: pointer; }
     .live-job-banner { display: none; padding: .45rem .65rem; border-radius: 6px;
-                       font-size: .82rem; margin-bottom: .6rem; }
+                       font-size: .82rem; margin-bottom: .6rem; white-space: pre-line; }
     .live-job-banner.show { display: block; }
     .live-job-banner.warn { background: var(--primary-light); color: var(--text); }
     .live-job-banner.error { background: #fee; color: var(--danger); }
@@ -4534,6 +4534,16 @@
     renderLiveJob();
   }
 
+  // The job payload carries the phase, but the banner used to say only
+  // "Updating the note": a compaction or template-selection pass then looked
+  // like a stalled update. An unknown phase falls back to the raw name.
+  const LIVE_PHASE_LABELS = {
+    queued: 'Queued', summarising: 'Updating the note', compacting: 'Compacting',
+    formatting: 'Formatting', committing: 'Saving', done: 'Done',
+    deferred: 'Paused', error: 'Failed',
+  };
+  function livePhaseLabel(phase) { return LIVE_PHASE_LABELS[phase] || phase || ''; }
+
   function renderLiveJob() {
     const el = document.getElementById('live-job-banner');
     if (!el) return;
@@ -4556,10 +4566,17 @@
         'The transcript is safe; pause again to summarise it.';
       return;
     }
-    el.textContent = '⏳ Updating the note' +
+    let text = '⏳ ' + (livePhaseLabel(job.phase) || 'Updating the note') +
       (job.window && job.windows > 1
         ? ' · window ' + job.window + '/' + job.windows : '') +
       (job.consumedSegments ? ' (' + job.consumedSegments + ' segments so far)' : '') + '…';
+    // A tool round is the slowest, least legible part of a window; naming the
+    // call makes a long lookup read as work instead of a hang.
+    if (job.tool) {
+      text += '\n🔧 ' + job.tool +
+        (job.toolCalls > 1 ? ' · ' + job.toolCalls + ' calls' : '');
+    }
+    el.textContent = text;
   }
 
   function stopLivePoll() {
