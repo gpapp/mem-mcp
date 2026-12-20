@@ -351,16 +351,38 @@ class MaterialWindowTests(unittest.TestCase):
         self.assertIn("ORDER BY f.timestamp DESC", body)
         self.assertIn("BRIEF_FACTS", _function_body(self.manager, "db_build_brief"))
 
+    def _attached_facts_run_call(self):
+        tree = ast.parse(self.manager)
+        node = next(n for n in tree.body
+                    if isinstance(n, ast.FunctionDef) and n.name == "_attached_facts")
+        for sub in ast.walk(node):
+            if (isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute)
+                    and sub.func.attr == "run"):
+                return sub
+        raise AssertionError("_attached_facts does not call session.run")
+
     def test_the_attached_facts_query_does_not_narrow_to_the_caller(self):
         # The shown entries came from the caller's scope read, which already
         # resolved sharing; a caller filter here would drop a shared client's
-        # attached facts while the panel still lists the meetings.
-        body = _function_body(self.manager, "_attached_facts")
-        self.assertNotIn(
-            "userId", body,
-            msg="the scope read already resolved sharing; a caller filter here "
-                "drops a shared client's attached facts while its meetings still "
-                "render")
+        # attached facts while the panel still lists the meetings. Pinned as the
+        # exact WHERE clause, not a substring: a query that also filtered by
+        # owner would still pass a "does it mention d.id" check, and a comment
+        # naming an owner field would fail a whole-body one.
+        call = self._attached_facts_run_call()
+        query = call.args[0]
+        self.assertIsInstance(query, ast.Constant,
+                              msg="the Cypher must stay a literal this pin can read")
+        where = [line.strip() for line in query.value.splitlines()
+                 if line.strip().startswith("WHERE")]
+        self.assertEqual(
+            where, ["WHERE d.id IN $ids"],
+            msg="the scope read already resolved sharing; the only filter on the "
+                "diary/fact side is the shown entry ids")
+        ids = next(kw.value for kw in call.keywords if kw.arg == "ids")
+        self.assertIsInstance(ids, ast.Call)
+        self.assertEqual(getattr(ids.func, "id", None), "list")
+        self.assertEqual(getattr(ids.args[0], "id", None), "entry_ids",
+                         msg="$ids must be bound to the shown entry ids")
 
     def test_build_brief_uses_the_windowed_material_not_all_rows(self):
         body = _function_body(self.manager, "db_build_brief")

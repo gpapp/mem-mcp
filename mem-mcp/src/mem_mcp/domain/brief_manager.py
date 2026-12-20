@@ -155,11 +155,13 @@ def _entry_date(entry: dict) -> str:
 
 
 def _window_entries(entries: list, today: str) -> tuple:
-    """The entries inside the material window, newest first, capped.
+    """The entries inside the material window, in the order given, capped.
 
-    ``today`` is passed in so the whole brief works against one day, and the
-    start it returns is the date the prompt names as the material boundary.
-    The window is inclusive: an entry recorded on the first day is inside it.
+    Nothing is sorted here: the rows arrive newest first from the scope read
+    and ``_trim_entries`` keeps that order. ``today`` is passed in so the whole
+    brief works against one day, and the start it returns is the date the
+    prompt names as the material boundary. The window is inclusive: an entry
+    recorded on the first day is inside it.
     """
     start = (date.fromisoformat(today) - timedelta(days=BRIEF_WINDOW_DAYS)).isoformat()
     kept = [entry for entry in (entries or ()) if _entry_date(entry) >= start]
