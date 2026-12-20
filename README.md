@@ -33,6 +33,7 @@ mem-mcp/
 ├── briefing.py            # Stdlib-only: the meeting-prep brief's layout rules
 ├── chunking.py            # Splitting a long record into several vectors, and searching them
 ├── llm_harness.py         # The generic LLM conversation harness: seeded messages, tool loop, invariable prefix
+├── prompts.py             # The shipped prompt prose (templates/prompts/), read through one loader
 ├── scoped_ids.py          # The one place client/context ids are derived (uuid5)
 ├── sessions.py            # Stdlib-only: sessions, access keys, credential store, registration
 ├── sharing.py             # Stdlib-only: the visibility/permission policy for a grant
@@ -50,7 +51,7 @@ mem-mcp/
 ├── search_diagnostics.py  # CLI: trace one query through Neo4j, Qdrant and the merge, to a jsonl log
 ├── search_batch_test.py   # CLI: run a fixed query suite and print a pass/fail summary table
 ├── search_report.py       # CLI: render that jsonl log as a markdown report
-├── test_*.py              # 32 dependency-light regression suites (see Testing)
+├── test_*.py              # 33 dependency-light regression suites (see Testing)
 ├── skills/                # Markdown skill workflows, loaded at request time
 ├── templates/             # Landing page and dashboard
 ├── requirements.txt
@@ -68,7 +69,7 @@ mem-mcp/
 - **Live Notes** — Point a microphone at a meeting and get a reconstructed continuous transcript plus one growing, enriched note out of it. Audio is transcribed through `asr-mcp`; raw ASR batch segments are kept in Neo4j as editable evidence (never embedded, never rewritten by reconstruction), while background reconstruction turns them into faithful speaker-paragraph speech streamed to the open panel over SSE (`live_transcript_updated` / `live_transcript_job`). Every transition to **Pause** (including Stop) triggers a server-side reconstruct-then-incremental-note pass in the background, folding the new speech into the same `Fact` in category `Notes`, so the note is an ordinary fact — searchable, visible in Memories and Graph, and in every savepoint — and no note update runs while recording (Update now/Rebuild are disabled and refused). Notes are about the meeting's topic: small talk and side conversations are dropped, and the facts a note cites are replaced on each pass so early over-linking can be corrected. By default a hard audio gate keeps every LLM and embedding call off the GPU while a recording socket is open; the startup option `MEM_LIVE_BACKGROUND_SUMMARIZE=1` permits continuous transcript reconstruction while recording continues (debounced, coalesced, and keeping both live and ASR models resident), while the note still updates only on pause. Each committed note snapshot is pushed over SSE (`live_note_updated`), reusing Ollama's prompt cache through bounded continuation history. A pause sends real silence then a flush frame — in that order, because a bare close loses the last utterance. A level meter beside the recording state shows whether audio is actually flowing, computed from the same block that was sent: a recorder that is open but silent is otherwise indistinguishable from a quiet room.
 - **Smart Search** — LLM query rewriting (see `MEM_EXTRACT_MODEL`) decomposes natural language into keyword phrases; multi-query expansion merges results from multiple vector searches.
 - **Memory Deduplication** — Scope-aware multi-signal similarity clustering (vector, name, alias, email) with weighted fuzzy evidence, core-member filtering, and a guided merge workflow.
-- **Model Benchmark** — `model_bench.py` runs every installed chat model against every app role's *real* prompt shape — lifted out of the source with `ast`, so a moved prompt fails loudly instead of silently measuring a stale copy — and reports what a human needs to compare them. It scores only what is objective (JSON validity, name recall, retention, filter echo, degenerate decode) and prints the raw answers for the judgement a regex cannot make. Each model is sent the sampling its own model card specifies, because a harness that pins temperature 0 measures itself rather than a model tuned for 0.7. This is the repeatable version of the hand-measured comparisons behind the four-roles-across-two-models split.
+- **Model Benchmark** — `model_bench.py` runs every installed chat model against every app role's *real* prompt shape — read from the same shipped prompt files the app loads, and lifted out of the source with `ast` only for the one sentence that stays a literal in `matching_utils`, so a moved prompt fails loudly instead of silently measuring a stale copy — and reports what a human needs to compare them. It scores only what is objective (JSON validity, name recall, retention, filter echo, degenerate decode) and prints the raw answers for the judgement a regex cannot make. Each model is sent the sampling its own model card specifies, because a harness that pins temperature 0 measures itself rather than a model tuned for 0.7. This is the repeatable version of the hand-measured comparisons behind the four-roles-across-two-models split.
 - **LLM-Assisted Resolution** — LLMs review bounded People and duplicate candidates with diary, scope, metadata, and record context; returned IDs are validated before use.
 - **Recoverable Merges** — Neo4j/Qdrant merge cleanup records pending Qdrant deletions and retries them through startup orphan reconciliation when a store is temporarily unavailable.
 - **Dashboard Deduplication** — The Service → Data sub-tab scans scope-compatible clusters, lets you select the records to merge, generates an editable consolidated draft with the LLM, and requires confirmation before merging.
@@ -377,7 +378,7 @@ Keep `MEM_EMBEDDER_MODEL` on `nomic-embed-text` regardless of card size.
 ## Testing
 
 Run the focused dependency-light regression suite. Any `python` or `python3` on
-`PATH` runs all thirty-two of them, and none of them needs Neo4j, Qdrant or
+`PATH` runs all thirty-three of them, and none of them needs Neo4j, Qdrant or
 Ollama:
 
 ```bash
@@ -391,7 +392,7 @@ MEM_SESSION_DIR=/tmp/mem-vault-test-sessions python3 -m unittest -v \
   test_registration test_vault_migration test_sharing test_share_endpoints \
   test_sharing_readpaths test_live_notes test_live_transcript test_skill_catalogue \
   test_action_items test_briefing test_roster test_model_bench test_decision_log \
-  test_timeline test_deliverables test_asr_corrections test_docs_trees
+  test_timeline test_deliverables test_asr_corrections test_prompts test_docs_trees
 ```
 
 `MEM_SESSION_DIR` matters: without it the session and PSK tests write a
@@ -400,7 +401,7 @@ MEM_SESSION_DIR=/tmp/mem-vault-test-sessions python3 -m unittest -v \
 The suites cover scope-aware duplicate matching, weighted scoring,
 bridge-cluster rejection, merge target ownership, merge mutation ordering,
 People candidate resolution, scope-name and `Client:`-header resolution, LLM
-prompt contracts, the chunking split, embedding retry/fallback behaviour, the
+prompt contracts, the prompt loader and its shipped files, the chunking split, embedding retry/fallback behaviour, the
 Cypher written in each module, snapshot compression, the diary people/keyword
 extraction windowing, graph scope and capping, the mobile stylesheet, LLM chat
 timeouts and log content, the LLM conversation harness (prefix stability,
@@ -416,7 +417,7 @@ Most suites cannot import their subject — `gui.py`, `common.py` and
 `backup.py` need FastAPI, httpx and the database drivers. Those suites lift the
 real functions out of the source with `ast.get_source_segment` and run them
 against stubs, so they test the shipping code rather than a copy. A growing set
-(`sessions.py`, `matching_utils.py`, `google_auth.py`, `status_monitor.py`,
+(`sessions.py`, `matching_utils.py`, `prompts.py`, `google_auth.py`, `status_monitor.py`,
 `skill_catalogue.py`, `briefing.py`, `roster.py`) is stdlib-only by design
 precisely so it *can* be imported and called directly — the rules worth testing
 are the ones with no database in them.

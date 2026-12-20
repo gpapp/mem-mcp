@@ -7,9 +7,10 @@ Measured live in the ollama container (Ollama 0.40.22 pinned) on a 4 GB
 GTX 1650 shared with ASR at `OLLAMA_CONTEXT_LENGTH=16332`.
 
 **The binding contract is the shipped prompt, not any smoke probe.**
-`model_bench.py` lifts the production prompts (`_SCOPE_SYSTEM`,
-`_EXTRACT_PREAMBLE`, `_KEYWORD_EXTRACT_TASK`, `_PEOPLE_EXTRACT_TASK`) and
-scores against them; the scope classifier's `context_named_in_text` guard
+`model_bench.py` reads the production prompts from the shipped files
+(`scope/classify-system`, `extract/asr-preamble`, `extract/diary-keywords-task`,
+`extract/diary-people-task`, plus the one `matching_utils` sentence it still
+lifts from source) and scores against them; the scope classifier's `context_named_in_text` guard
 (context must be named in the item and belong to the chosen client) is part
 of that contract. Simplified probes are relative indicators only — a wrong
 scope verdict is stamped permanent (`scopeCheckedSig`), a slow one is merely

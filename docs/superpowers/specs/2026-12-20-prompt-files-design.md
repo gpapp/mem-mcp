@@ -1,6 +1,6 @@
 # Prompt Files Design
 
-Status: proposed - 2026-12-20
+Status: approved and shipped
 
 ## Intent and the why
 

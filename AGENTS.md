@@ -40,7 +40,7 @@ The dependency-light regression suites cover matching, scope, auth, sharing, doc
 
 ```bash
 cd mem-mcp
-python3 -m unittest -v tests.test_matching_regressions tests.test_embedding_reliability tests.test_chunking tests.test_cypher_safety tests.test_backup_compression tests.test_people_extraction tests.test_graph_scope tests.test_mobile_layout tests.test_llm_reliability tests.test_llm_harness tests.test_env_wiring tests.test_status_monitor tests.test_sessions tests.test_auth_guard tests.test_google_auth tests.test_registration tests.test_vault_migration tests.test_sharing tests.test_share_endpoints tests.test_sharing_readpaths tests.test_live_notes tests.test_live_transcript tests.test_skill_catalogue tests.test_action_items tests.test_briefing tests.test_roster tests.test_model_bench tests.test_decision_log tests.test_timeline tests.test_deliverables tests.test_asr_corrections tests.test_docs_trees
+python3 -m unittest -v tests.test_matching_regressions tests.test_embedding_reliability tests.test_chunking tests.test_cypher_safety tests.test_backup_compression tests.test_people_extraction tests.test_graph_scope tests.test_mobile_layout tests.test_llm_reliability tests.test_llm_harness tests.test_env_wiring tests.test_status_monitor tests.test_sessions tests.test_auth_guard tests.test_google_auth tests.test_registration tests.test_vault_migration tests.test_sharing tests.test_share_endpoints tests.test_sharing_readpaths tests.test_live_notes tests.test_live_transcript tests.test_skill_catalogue tests.test_action_items tests.test_briefing tests.test_roster tests.test_model_bench tests.test_decision_log tests.test_timeline tests.test_deliverables tests.test_asr_corrections tests.test_docs_trees tests.test_prompts
 ```
 
 Run `git -c core.whitespace=cr-at-eol diff --check` after documentation or code edits (the `cr-at-eol` avoids false positives on the CRLF files). The suites use pure helpers and fake callbacks so they do not require Neo4j, Qdrant, or Ollama, and none imports a DB driver.
@@ -91,7 +91,8 @@ scripts in `scripts/` (model_bench, reindex_*, search_*, migrate_vault_user).
 `server.py` stays at the package root as a shim: it puts the three src subdirs
 on `sys.path` so bare imports keep working -- a new entry point must do the
 same (or imports become package-relative throughout). Put new modules in their
-group's subdir; `templates/` and `skills/` stay at the package root.
+group's subdir; `templates/` (including the prompt prose under
+`templates/prompts/`) and `skills/` stay at the package root.
 
 ## Document Map
 
