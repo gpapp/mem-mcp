@@ -6643,6 +6643,23 @@ class NoteTemplateCatalogTests(unittest.TestCase):
         with self.assertRaises(Exception):
             ln.load_note_template("nope")
 
+    def test_a_preset_template_is_sent_without_the_tool(self):
+        prompt = ln.note_system_prompt("", "", "Use checklist format.")
+        self.assertNotIn("load_note_template", prompt)
+        self.assertIn("Use checklist format.", prompt)
+        self.assertIn("already loaded", prompt.lower())
+
+    def test_the_window_tools_hide_the_template_tool_once_loaded(self):
+        import ast
+        import test_share_endpoints
+        source = test_share_endpoints._read("mem-mcp/src/mem_mcp/api/live_manager.py")
+        tree = ast.parse(source)
+        node = next(n for n in ast.walk(tree)
+                    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and n.name == "_refresh_note")
+        body = ast.get_source_segment(source, node)
+        self.assertIn('include_template_tool=not template_state["id"]', body)
+
     def test_tool_definition_lists_fixed_templates(self):
         tool = ln.LOAD_NOTE_TEMPLATE_TOOL
         self.assertEqual(tool["type"], "function")

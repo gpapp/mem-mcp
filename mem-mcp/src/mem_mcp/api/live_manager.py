@@ -4541,12 +4541,15 @@ async def _refresh_note(job: dict) -> None:
             )
 
         # Every window gets the same tools: a tool call the model makes must be
-        # honored and logged, never silently dropped. Stripping tools on a
-        # rebuild turned the mandated load_note_template call into an answer
-        # with no note text. The tools list is identical across windows, so the
-        # request prefix stays stable and the server can reuse its KV cache.
+        # honored and logged, never silently dropped. The template tool is only
+        # offered while no template is known: a pre-set template (or one the
+        # selection pass just picked) is already in the system prompt, and
+        # offering the tool again would only invite a pointless round. The
+        # tools list is identical across windows, so the request prefix stays
+        # stable and the server can reuse its KV cache.
         tools = note_tools(
-            include_fact_tools=not general_note, include_template_tool=True)
+            include_fact_tools=not general_note,
+            include_template_tool=not template_state["id"])
         window_budget = budget["budget"]
         if rebuilding:
             window_budget = min(window_budget, note_predict_cap())

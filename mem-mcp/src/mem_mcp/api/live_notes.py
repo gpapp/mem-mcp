@@ -230,16 +230,29 @@ NOTE_TEMPLATE_INSTRUCTION = (
     "facts, names, dates, owners, numbers, or tasks."
 )
 
+# Sent instead of NOTE_TEMPLATE_INSTRUCTION when a template is already chosen
+# (pre-set on the transcription, or selected by the selection pass): the tool
+# call has effectively happened, so its result is in the prompt and the tool is
+# not offered. Naming the tool here would invite a call that cannot be made.
+NOTE_TEMPLATE_LOADED_INSTRUCTION = (
+    "\n\nThe note template for this recording is already loaded (its "
+    "instructions follow). Follow its structure. The template controls "
+    "structure only: never invent facts, names, dates, owners, numbers, or "
+    "tasks."
+)
+
 
 def note_system_prompt(client="", context="", template_instructions="") -> str:
     """System prompt for a note call: scoped meeting vs general recording."""
     base = (LIVE_SYSTEM_PROMPT
             if (str(client or "").strip() or str(context or "").strip())
             else GENERAL_NOTE_SYSTEM_PROMPT)
-    extra = NOTE_TEMPLATE_INSTRUCTION
     tpl = str(template_instructions or "").strip()
     if tpl:
+        extra = NOTE_TEMPLATE_LOADED_INSTRUCTION
         extra += "\n\nSelected NOTE TEMPLATE (follow this structure):\n" + tpl
+    else:
+        extra = NOTE_TEMPLATE_INSTRUCTION
     return base + extra
 
 

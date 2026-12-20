@@ -1525,8 +1525,11 @@ message, storyline, evidence/examples, action items), `reading_notes`
 (document/reading takeaways split from the speaker's reflections),
 `doc_draft` (purpose, executive summary, structured outline, gaps), and
 `client_prep` (meeting objective, context, talking points, questions,
-pushback, action items). The model MUST call `load_note_template` to select
-the appropriate template before rewriting the note; the selected id is stored on
+pushback, action items). When no template is set yet, the model MUST call
+`load_note_template` to select the appropriate one before rewriting the note;
+when a template is already set (chosen in the dashboard, or selected earlier),
+its instructions are sent with the prompt and the tool is not offered. The
+selected id is stored on
 `:Transcription.noteTemplate` and reused for later windows/rebuilds (fallback
 `general` if the model does not select). Templates control structure only; the
 base rules still apply: use only stated information and do not invent facts,

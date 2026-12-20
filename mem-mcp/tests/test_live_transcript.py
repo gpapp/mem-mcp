@@ -5238,10 +5238,9 @@ class NoteFromTranscriptTests(unittest.TestCase):
             [{"b1": 2}, {"b2": 3}],
         )
 
-    def test_rebuild_windows_keep_the_template_tool(self):
-        # A call the model makes must be honored, not dropped: stripping tools
-        # turned the mandated load_note_template call into a 44-char answer
-        # with no note text. Every window carries the same tools as incremental.
+    def test_rebuild_windows_hide_the_template_tool_once_loaded(self):
+        # Once a template is known its instructions are in the prompt, so the
+        # tool is not offered; every window still carries the same tools.
         harness = _NoteJobHarness(
             [block("b1", 1, 0, "hello", source_ids=["s1"])],
             note={"id": "note-1", "name": "Live notes", "text": ""})
@@ -5249,20 +5248,19 @@ class NoteFromTranscriptTests(unittest.TestCase):
         self.assertTrue(harness.calls)
         names = [((t or {}).get("function") or {}).get("name")
                  for t in (harness.calls[0]["tools"] or [])]
-        self.assertIn("load_note_template", names)
+        self.assertNotIn("load_note_template", names)
         self.assertTrue(all(call["tools"] == harness.calls[0]["tools"]
                             for call in harness.calls))
 
-    def test_rebuild_window_honours_the_template_tool(self):
+    def test_rebuild_window_uses_the_preset_template(self):
         harness = _NoteJobHarness(
             [block("b1", 1, 0, "hello", source_ids=["s1"])],
             note={"id": "note-1", "name": "Live notes", "text": ""})
         # A template is already selected, so the pre-loop selection pass does
-        # not run; only the window call can honour the tool.
-        harness.simulate_template_selection = "todo_list"
+        # not run and its instructions travel with the window prompt.
         harness.run_job(harness.namespace(), mode="all")
-        self.assertEqual(harness.note_template, "todo_list")
-        self.assertGreaterEqual(harness.template_tool_calls, 1)
+        self.assertEqual(harness.note_template, "general")
+        self.assertIn("Context & Why", harness.prompts[0])
 
     def test_incremental_windows_keep_tools(self):
         harness = _NoteJobHarness(
