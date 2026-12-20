@@ -21,7 +21,7 @@ import os
 from datetime import datetime, timezone
 
 import briefing
-from common import SMALL_MODEL, SMALL_LLM_URL, LLM_TIMEOUT, logger
+from common import SMALL_MODEL, SMALL_LLM_URL, logger
 from llm_harness import LLMCall
 
 # Brief uses the small (classification/formatting) tier.

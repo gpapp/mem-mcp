@@ -236,13 +236,19 @@ class ManagerSourceTests(unittest.TestCase):
 
     def test_the_harness_call_forwards_the_brief_settings(self):
         body = _function_body(self.manager, "db_build_brief")
-        call = body[body.index("LLMCall("):]
+        start = body.index("LLMCall(")
+        # Slice exactly to the call: a pin satisfied by later code in the
+        # function would not prove the call itself carries the setting.
+        call = body[start:body.index(").run()", start) + len(").run()")]
         self.assertIn("system=briefing.SYSTEM_PROMPT", call,
                       msg="the brief's own prompt rules must survive the move")
         self.assertIn("model=BRIEF_MODEL", call,
                       msg="the brief stays on the small tier")
         self.assertIn("base_url=SMALL_LLM_URL", call,
                       msg="the brief must still resolve the small endpoint")
+        self.assertIn("timeout=BRIEF_TIMEOUT", call,
+                      msg="the brief's short bound must survive the move; the "
+                          "transport default is a background pass's budget")
 
     def test_the_brief_is_cached_on_the_vault_fingerprint(self):
         body = _function_body(self.manager, "db_build_brief")
