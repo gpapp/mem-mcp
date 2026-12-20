@@ -18,10 +18,10 @@ a separate module from ``briefing``:
 
 import json
 import os
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import briefing
-from common import LARGE_MODEL, LARGE_LLM_URL, logger
+from common import LARGE_MODEL, LARGE_LLM_URL, get_neo4j, logger
 from llm_harness import LLMCall
 
 # Brief uses the large (reasoning) tier: a meeting-prep brief reads the whole
@@ -41,6 +41,14 @@ BRIEF_MAX_TOKENS = 2500
 # How many recent meetings a brief shows. The section exists to orient the
 # reader, not to be the archive; the diary tab is the archive.
 BRIEF_MEETING_LIMIT = int(os.getenv("MEM_BRIEF_MEETINGS") or "8")
+
+# How far back the brief's own material reaches: the last two months of diary
+# entries, and the facts those entries mention. Older material is what the
+# model's lookup tools are for, so this stays a window and not the archive.
+BRIEF_WINDOW_DAYS = int(os.getenv("MEM_BRIEF_WINDOW_DAYS") or "60")
+# Cap on the facts attached to the windowed meetings, so a chatty month cannot
+# turn the brief's material back into the whole engagement.
+BRIEF_FACTS = int(os.getenv("MEM_BRIEF_FACTS") or "40")
 
 # A brief is rebuilt whenever the vault fingerprint moves, so the cache is
 # bounded by how many engagements a person opens rather than by time. Small on
@@ -132,14 +140,81 @@ def _trim_entries(entries: list, limit: int) -> list:
     return out
 
 
+def _entry_date(entry: dict) -> str:
+    """The day a diary entry belongs to, as ISO text.
+
+    ``date`` is the field the diary writes. ``timestamp`` is the fallback for a
+    row that carries no day, and the empty string when neither exists -- which
+    the window drops rather than guessing a day for it.
+    """
+    entry = entry or {}
+    stamp = entry.get("date")
+    if stamp:
+        return str(stamp)
+    return str(entry.get("timestamp") or "")[:10]
+
+
+def _window_entries(entries: list, today: str) -> tuple:
+    """The entries inside the material window, newest first, capped.
+
+    ``today`` is passed in so the whole brief works against one day, and the
+    start it returns is the date the prompt names as the material boundary.
+    The window is inclusive: an entry recorded on the first day is inside it.
+    """
+    start = (date.fromisoformat(today) - timedelta(days=BRIEF_WINDOW_DAYS)).isoformat()
+    kept = [entry for entry in (entries or ()) if _entry_date(entry) >= start]
+    return _trim_entries(kept, BRIEF_MEETING_LIMIT), start
+
+
+def _attached_facts(user_id: str, entry_ids: list, limit: int) -> list:
+    """The facts the shown diary entries mention, newest first, capped.
+
+    The ids arrive from the caller's own scope read, which has already resolved
+    sharing, so this lookup adds no owner test of its own: narrowing on the
+    caller's id here would drop a shared client's attached facts while the
+    panel above still lists the meetings they came from.
+
+    A lookup failure costs the attached material, not the brief: the meetings
+    and commitments still render and the fallback is still a page.
+    """
+    if not entry_ids:
+        return []
+    neo4j_driver = get_neo4j()
+    if not neo4j_driver:
+        return []
+    try:
+        with neo4j_driver.session() as s:
+            rows = s.run(
+                """
+                MATCH (d:DiaryEntry)-[:MENTIONS]->(f:Fact)
+                WHERE d.id IN $ids
+                OPTIONAL MATCH (f)-[:IN_CATEGORY]->(cat:Category)
+                RETURN DISTINCT f.id AS id, f.name AS name, f.text AS text,
+                       cat.name AS category, f.timestamp AS timestamp
+                ORDER BY f.timestamp DESC
+                LIMIT $limit
+                """,
+                ids=list(entry_ids), limit=int(limit),
+            )
+            return [dict(row) for row in rows]
+    except Exception as exc:  # noqa: BLE001 - the brief is a read
+        logger.warning("brief: attached facts lookup failed for %s (%s)", user_id, exc)
+        return []
+
+
 async def db_build_brief(client_id: str, user_id: str, context_id: str = None,
-                         use_llm: bool = True) -> dict:
+                         use_llm: bool = True, force: bool = False,
+                         on_phase=None, gate_hook=None) -> dict:
     """Build the brief for one client, or one project within it.
 
     Returns ``{"markdown", "degraded", "cached", "scope", "name"}``. Raises
     ``ValueError`` when the scope is not one this vault can read -- the route
     turns that into a 404, because "no such client" and "you may not read it"
     are the same answer to someone who does not own it.
+
+    ``force`` skips the cached answer. ``on_phase`` and ``gate_hook`` are the
+    background job's phase reporter and audio-priority callables; both default
+    to ``None`` so the synchronous path is the plain read it always was.
     """
     import client_manager
 
@@ -159,10 +234,11 @@ async def db_build_brief(client_id: str, user_id: str, context_id: str = None,
 
     fingerprint = await _fingerprint()
     key = _cache_key(user_id, kind, scope_id)
-    cached = _CACHE.get(key)
-    if cached and fingerprint and cached[0] == fingerprint:
-        return {"markdown": cached[1], "degraded": cached[2], "cached": True,
-                "scope": cached[3], "name": cached[3].get("name")}
+    if not force:
+        cached = _CACHE.get(key)
+        if cached and fingerprint and cached[0] == fingerprint:
+            return {"markdown": cached[1], "degraded": cached[2], "cached": True,
+                    "scope": cached[3], "name": cached[3].get("name")}
 
     if context_id:
         items = client_manager.db_context_items(context_id, user_id) or {}
@@ -171,14 +247,15 @@ async def db_build_brief(client_id: str, user_id: str, context_id: str = None,
 
     from action_manager import db_list_action_items
 
+    today = datetime.now(timezone.utc).date().isoformat()
     actions = _describe_actions(
         db_list_action_items(user_id, client_id=client_id,
                              context_id=context_id, status="open"),
-        today=datetime.now(timezone.utc).date().isoformat(),
+        today=today,
     )
 
-    entries = _trim_entries(items.get("diary") or [], BRIEF_MEETING_LIMIT)
-    facts = items.get("facts") or []
+    entries, window_start = _window_entries(items.get("diary") or [], today)
+    facts = _attached_facts(user_id, [entry["id"] for entry in entries], BRIEF_FACTS)
 
     if context_id:
         # The project is the scope, so it belongs in "Where this stands" --

@@ -14,6 +14,7 @@ raised, and that the brief a reader gets when Ollama is down is still a brief.
 import ast
 import os
 import unittest
+from datetime import date, timedelta
 
 import briefing
 
@@ -270,6 +271,120 @@ class ManagerSourceTests(unittest.TestCase):
                        "db_add_memory("):
             self.assertNotIn(writer, self.manager,
                              msg=f"{writer} has no place in a read path")
+
+
+class MaterialWindowTests(unittest.TestCase):
+    """The brief's material is a window, plus what hangs off it.
+
+    ``brief_manager`` cannot be imported here (it pulls ``common``, which pulls
+    ``httpx``), so the helpers are pinned in its source and the pure date
+    arithmetic is lifted out of that same source and executed -- a pin proves
+    the code names ``timedelta``, not that the boundary lands on the right
+    side of the window.
+    """
+
+    PATH = "src/mem_mcp/domain/brief_manager.py"
+
+    def setUp(self):
+        self.manager = _source(self.PATH)
+
+    def _helpers(self):
+        tree = ast.parse(self.manager)
+        namespace = {"date": date, "timedelta": timedelta,
+                     "BRIEF_WINDOW_DAYS": 60, "BRIEF_MEETING_LIMIT": 8}
+        for name in ("_entry_date", "_trim_entries", "_window_entries"):
+            node = next((n for n in tree.body
+                         if isinstance(n, ast.FunctionDef) and n.name == name), None)
+            self.assertIsNotNone(node, msg=f"{name} not found in brief_manager")
+            exec(compile(ast.get_source_segment(self.manager, node), self.PATH, "exec"),
+                 namespace)
+        return namespace
+
+    def test_the_window_knobs_have_their_defaults(self):
+        self.assertIn('MEM_BRIEF_WINDOW_DAYS") or "60"', self.manager)
+        self.assertIn('MEM_BRIEF_FACTS") or "40"', self.manager)
+
+    def test_entries_older_than_the_window_are_dropped(self):
+        body = _function_body(self.manager, "_window_entries")
+        self.assertIn("timedelta(days=BRIEF_WINDOW_DAYS)", body)
+        self.assertIn("_entry_date", body)
+        self.assertIn("_trim_entries", body)
+
+    def test_the_window_helper_keeps_only_recent_entries(self):
+        helpers = self._helpers()
+        shown, start = helpers["_window_entries"](
+            [{"id": "new", "date": "2026-12-01", "name": "Kickoff"},
+             {"id": "old", "date": "2026-01-01", "name": "Last year"},
+             {"id": "undated", "name": "No date at all"}],
+            "2026-12-20")
+        self.assertEqual([e["id"] for e in shown], ["new"])
+        self.assertEqual(start, "2026-10-21")
+
+    def test_the_first_day_of_the_window_is_inside_it(self):
+        helpers = self._helpers()
+        _, start = helpers["_window_entries"]([], "2026-12-20")
+        just_outside = (date.fromisoformat(start) - timedelta(days=1)).isoformat()
+        shown, _ = helpers["_window_entries"](
+            [{"id": "edge", "date": start},
+             {"id": "outside", "date": just_outside}],
+            "2026-12-20")
+        self.assertEqual([e["id"] for e in shown], ["edge"])
+
+    def test_the_meeting_cap_applies_to_the_kept_entries(self):
+        helpers = self._helpers()
+        rows = [{"id": f"d{i}", "date": "2026-12-01"} for i in range(12)]
+        shown, _ = helpers["_window_entries"](rows, "2026-12-20")
+        self.assertEqual(len(shown), 8)
+
+    def test_an_entry_without_a_date_falls_back_to_its_timestamp(self):
+        helpers = self._helpers()
+        entry_date = helpers["_entry_date"]
+        self.assertEqual(entry_date({"timestamp": "2026-12-01T09:30:00Z"}), "2026-12-01")
+        self.assertEqual(entry_date({"date": "2026-11-02", "timestamp": "2026-12-01"}),
+                         "2026-11-02")
+        self.assertEqual(entry_date({}), "")
+
+    def test_attached_facts_follow_the_mentions_edge(self):
+        body = _function_body(self.manager, "_attached_facts")
+        self.assertIn("[:MENTIONS]", body)
+        self.assertIn("d.id IN $ids", body)
+        self.assertIn("ORDER BY f.timestamp DESC", body)
+        self.assertIn("BRIEF_FACTS", _function_body(self.manager, "db_build_brief"))
+
+    def test_the_attached_facts_query_does_not_narrow_to_the_caller(self):
+        # The shown entries came from the caller's scope read, which already
+        # resolved sharing; a caller filter here would drop a shared client's
+        # attached facts while the panel still lists the meetings.
+        body = _function_body(self.manager, "_attached_facts")
+        self.assertNotIn(
+            "userId", body,
+            msg="the scope read already resolved sharing; a caller filter here "
+                "drops a shared client's attached facts while its meetings still "
+                "render")
+
+    def test_build_brief_uses_the_windowed_material_not_all_rows(self):
+        body = _function_body(self.manager, "db_build_brief")
+        self.assertIn("_window_entries(", body)
+        self.assertIn("_attached_facts(", body)
+        self.assertNotIn('items.get("facts") or []', body)
+
+    def test_force_skips_the_cache_read(self):
+        body = _function_body(self.manager, "db_build_brief")
+        self.assertIn("if not force:", body)
+        self.assertLess(body.index("if not force:"), body.index("_CACHE.get(key)"),
+                        msg="the cache read must sit inside the force guard")
+
+    def test_build_brief_signature_takes_force_and_callbacks(self):
+        tree = ast.parse(self.manager)
+        node = next(n for n in tree.body
+                    if isinstance(n, ast.AsyncFunctionDef) and n.name == "db_build_brief")
+        names = [a.arg for a in node.args.args]
+        self.assertEqual(names, ["client_id", "user_id", "context_id", "use_llm",
+                                 "force", "on_phase", "gate_hook"])
+        defaults = dict(zip(names[-len(node.args.defaults):], node.args.defaults))
+        self.assertIs(defaults["force"].value, False)
+        self.assertIsNone(defaults["on_phase"].value)
+        self.assertIsNone(defaults["gate_hook"].value)
 
 
 class RouteWiringTests(unittest.TestCase):
