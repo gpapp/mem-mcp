@@ -230,9 +230,10 @@ SYSTEM_PROMPT = (
     "recorded about the client, its people, its technology and its projects.\n"
     "Write the brief they would want to read in the lift on the way up.\n"
     "Rules:\n"
-    "- Use ONLY the material supplied. Never add a person, date, number, "
-    "decision or commitment that is not in it. An invented detail in a briefing "
-    "is worse than a missing one, because the reader will repeat it to a client.\n"
+    "- Use only the material supplied and the results of your lookup tools. "
+    "Never add a person, date, number, decision or commitment that is not in "
+    "it. An invented detail in a briefing is worse than a missing one, because "
+    "the reader will repeat it to a client.\n"
     "- Keep every owner and every date exactly as given.\n"
     "- Lead with what is overdue or due next, then what changed recently, then "
     "the context needed to discuss it.\n"
@@ -243,7 +244,88 @@ SYSTEM_PROMPT = (
 )
 
 
-def build_prompt(brief: dict, gaps_list: list = None) -> str:
+# The brief's lookups are read-only and scope-bound: the runner in
+# ``brief_manager`` executes them against the caller's own scope, so a schema
+# here describes intent, not permission. Dates are ISO so the model never has
+# to guess a format the search helpers would silently ignore.
+_TOOL_DATE = "an ISO date (YYYY-MM-DD)"
+
+
+def _brief_tool(name: str, description: str, properties: dict,
+                required: list) -> dict:
+    """One OpenAI function schema."""
+    return {
+        "type": "function",
+        "function": {
+            "name": name,
+            "description": description,
+            "parameters": {
+                "type": "object",
+                "properties": properties,
+                "required": required,
+            },
+        },
+    }
+
+
+def _search_properties() -> dict:
+    """Arguments shared by the two search tools."""
+    return {
+        "query": {"type": "string", "description": "What to search for."},
+        "after": {"type": "string",
+                  "description": f"Only rows dated on or after {_TOOL_DATE}."},
+        "before": {"type": "string",
+                   "description": f"Only rows dated on or before {_TOOL_DATE}."},
+    }
+
+
+def brief_tools() -> list[dict]:
+    """The read-only, scope-bound lookups the brief model may call.
+
+    The material is a window, so the model needs a way to reach past it: an
+    older meeting, a fact not attached to a recent entry, an action's history or
+    the roster. Every tool reads what the caller can already see -- none of
+    them can widen the scope, and the runner drops anything out of it.
+    """
+    fact_id = {"type": "string", "description": "A fact id from this engagement."}
+    entry_id = {"type": "string", "description": "A diary entry id from this engagement."}
+    status = {"type": "string", "enum": ["open", "closed", "all"],
+              "description": "Which action items to list; defaults to open."}
+    return [
+        _brief_tool(
+            "search_facts",
+            "Read-only search of facts recorded for this engagement. Returns up "
+            "to five in-scope matches.",
+            _search_properties(), ["query"]),
+        _brief_tool(
+            "get_fact",
+            "Read one fact of this engagement by id, with its full text. Only "
+            "in-scope ids are accepted.",
+            {"id": fact_id}, ["id"]),
+        _brief_tool(
+            "search_diary",
+            "Read-only search of diary entries (meetings and notes) for this "
+            "engagement. Returns up to five in-scope matches.",
+            _search_properties(), ["query"]),
+        _brief_tool(
+            "get_diary_entry",
+            "Read one diary entry of this engagement by id: date, name and "
+            "text. Only in-scope ids are accepted.",
+            {"id": entry_id}, ["id"]),
+        _brief_tool(
+            "list_action_items",
+            "List this engagement's action items, with owner, due date and "
+            "overdue state.",
+            {"status": status}, []),
+        _brief_tool(
+            "stakeholder_roster",
+            "The stakeholder roster for this engagement.",
+            {}, []),
+    ]
+
+
+def build_prompt(brief: dict, gaps_list: list = None,
+                 window_start: str = "") -> str:
     """The user turn: the deterministic render, which is already the material.
 
     The render is handed to the model rather than the raw rows because the
@@ -251,12 +333,28 @@ def build_prompt(brief: dict, gaps_list: list = None) -> str:
     means a failure changes the wording and nothing else — if the prompt were
     assembled separately, the two could describe different engagements and only
     one of them would be the one the reader saw yesterday.
+
+    ``window_start`` names the first day the material covers: without it the
+    model cannot tell a quiet engagement from a windowed one, and would answer
+    "nothing recorded" where a lookup would have found the older record.
     """
     headings = ", ".join([SECTION_WHERE, SECTION_ACTIONS, SECTION_MEETINGS,
                           SECTION_KNOWLEDGE, SECTION_GAPS])
-    body = render(brief, gaps_list)
+    # A caller may hand over only the sections it has: fill the rest with the
+    # same empty shape summarise() produces, so a partial brief still composes
+    # (a missing section is the same finding as an empty one).
+    material = summarise({}, [], [], [])
+    material.update(brief)
+    body = render(material, gaps_list)
+    preamble = ""
+    if window_start:
+        preamble = (
+            f"The material below covers entries dated {window_start} or later. "
+            "For anything older, or for other facts, actions or the roster, "
+            "use the lookup tools.\n\n"
+        )
     return (SYSTEM_PROMPT.replace("{headings}", headings)
-            + "\n\nMATERIAL (gathered from their notes):\n\n" + body)
+            + "\n\nMATERIAL (gathered from their notes):\n\n" + preamble + body)
 
 
 def polish(text: object, fallback: str) -> str:

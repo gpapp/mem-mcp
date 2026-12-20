@@ -212,6 +212,32 @@ class PromptTests(unittest.TestCase):
         # rule is softened. This is the sentence the whole brief rests on.
         self.assertIn("invented detail", briefing.SYSTEM_PROMPT)
 
+    def test_brief_tools_are_the_six_scope_bound_lookups(self):
+        names = [t["function"]["name"] for t in briefing.brief_tools()]
+        self.assertEqual(names, ["search_facts", "get_fact", "search_diary",
+                                 "get_diary_entry", "list_action_items",
+                                 "stakeholder_roster"])
+
+    def test_brief_tool_schemas_declare_their_arguments(self):
+        tools = {t["function"]["name"]: t["function"] for t in briefing.brief_tools()}
+        self.assertEqual(tools["search_facts"]["parameters"]["required"], ["query"])
+        self.assertEqual(tools["get_fact"]["parameters"]["required"], ["id"])
+        self.assertEqual(tools["search_diary"]["parameters"]["required"], ["query"])
+        self.assertEqual(tools["get_diary_entry"]["parameters"]["required"], ["id"])
+        for name in ("search_facts", "search_diary"):
+            props = tools[name]["parameters"]["properties"]
+            self.assertEqual(sorted(props), ["after", "before", "query"])
+
+    def test_the_prompt_names_the_material_window(self):
+        text = briefing.build_prompt({"name": "Acme", "where": "x"}, [],
+                                     window_start="2026-10-21")
+        self.assertIn("2026-10-21", text)
+        self.assertIn("lookup", text.lower())
+
+    def test_the_system_prompt_allows_tool_results(self):
+        self.assertIn("results of your lookup tools", briefing.SYSTEM_PROMPT)
+        self.assertNotIn("Use ONLY the material supplied.", briefing.SYSTEM_PROMPT)
+
 
 class ManagerSourceTests(unittest.TestCase):
     """The wiring, which no behavioural test here can reach."""
