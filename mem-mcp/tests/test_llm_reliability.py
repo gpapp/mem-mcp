@@ -40,6 +40,7 @@ _ASSIGNMENTS = (
     "TINY_PROVIDER", "SMALL_PROVIDER", "LARGE_PROVIDER",
     "TINY_API_KEY", "SMALL_API_KEY", "LARGE_API_KEY",
     "LARGE_TEMPERATURE", "LARGE_TOP_P", "LARGE_MAX_TOKENS",
+    "LARGE_REASONING_EFFORT",
 )
 
 
@@ -464,6 +465,60 @@ class HappyPathTests(unittest.TestCase):
             any("timeout_s=45" in w for w in self.rec.infos),
             msg=f"no timeout_s in the request lines: {self.rec.infos}",
         )
+
+
+# ---------------------------------------------------------------------------
+# The OpenAI-compatible branch: reasoning effort
+# ---------------------------------------------------------------------------
+def _openai_ok(content="ok"):
+    return lambda url, body, n: FakeResponse(
+        200, {"choices": [{"message": {"content": content}}]}
+    )
+
+
+class OpenAIReasoningEffortTests(unittest.TestCase):
+    """The large model is a reasoning model behind an OpenAI-compatible server.
+
+    Its chat template maps `reasoning_effort` (none, minimal, low, medium,
+    high, xhigh, max) to a thinking budget and defaults to 0.9 -- near-max
+    thinking -- when the field is absent. The app used to send no reasoning
+    control on this path at all (`think: False` only exists on the Ollama
+    body), so every large call thought at near-max effort and spent most of
+    its answer budget before writing anything.
+    """
+
+    def setUp(self):
+        self.rec = Recorder()
+        self._saved = os.environ.pop("MEM_LARGE_REASONING_EFFORT", None)
+
+    def tearDown(self):
+        if self._saved is not None:
+            os.environ["MEM_LARGE_REASONING_EFFORT"] = self._saved
+
+    def _run(self, effort=None):
+        overrides = {}
+        if effort is not None:
+            overrides["LARGE_REASONING_EFFORT"] = effort
+        ns = _load(self.rec, _openai_ok(), **overrides)
+        asyncio.run(ns[_FUNCTION]("p", provider="openai",
+                                 base_url="http://strata:8091/v1"))
+        url, body = self.rec.posts[0]
+        return url, body
+
+    def test_reasoning_effort_is_sent_on_the_openai_body(self):
+        url, body = self._run(effort="low")
+        self.assertTrue(url.endswith("/chat/completions"), url)
+        self.assertEqual(body["reasoning_effort"], "low")
+
+    def test_the_shipping_default_is_low(self):
+        """No env var, no override: the real default must reach the body."""
+        _, body = self._run()
+        self.assertEqual(body["reasoning_effort"], "low")
+
+    def test_an_empty_knob_sends_no_reasoning_effort(self):
+        """The off switch: an operator can omit the field entirely."""
+        _, body = self._run(effort="")
+        self.assertNotIn("reasoning_effort", body)
 
 
 class LlmStatsLogTests(unittest.TestCase):

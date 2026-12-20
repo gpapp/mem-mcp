@@ -275,6 +275,12 @@ def _opt_int(name):
 LARGE_TEMPERATURE = _opt_float("MEM_LARGE_TEMPERATURE")
 LARGE_TOP_P = _opt_float("MEM_LARGE_TOP_P")
 LARGE_MAX_TOKENS = _opt_int("MEM_LARGE_MAX_TOKENS")
+# Thinking budget for OpenAI-compatible large models. llama.cpp-style chat
+# templates map reasoning_effort (none, minimal, low, medium, high, xhigh,
+# max) to a thinking budget and default to near-max thinking when the field
+# is absent -- which spends the answer budget before the answer. Empty sends
+# nothing (for servers that reject the field).
+LARGE_REASONING_EFFORT = (os.getenv("MEM_LARGE_REASONING_EFFORT", "low") or "").strip()
 
 EMBED_MODEL = os.getenv("MEM_EMBEDDER_MODEL", "nomic-embed-text")
 # Chat model tiers (see docs/critical-config.md): tiny=extraction,
@@ -1177,6 +1183,10 @@ async def get_llm_response(prompt: str, system: str = "", model: str = "",
         max_tok = num_predict if num_predict > 0 else LARGE_MAX_TOKENS
         if max_tok and max_tok > 0:
             openai_body["max_tokens"] = max_tok
+        if LARGE_REASONING_EFFORT:
+            # Top-level field the server hands to the chat template as
+            # `reasoning_effort`; the template owns what each value means.
+            openai_body["reasoning_effort"] = LARGE_REASONING_EFFORT
         if tools:
             openai_body["tools"] = list(tools)
         if format is not None:
