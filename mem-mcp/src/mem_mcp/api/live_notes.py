@@ -37,6 +37,8 @@ import threading
 from typing import Optional
 from urllib.parse import urlsplit, urlunsplit
 
+from prompts import load_prompt
+
 # --- tunables -------------------------------------------------------------
 # Read at import, like the rest of the app's knobs. Every one of these is also
 # forwarded by docker-compose.yml; a value only documented in .env.example is
@@ -70,176 +72,19 @@ REBUILD_RESERVE_TOKENS = 8192
 
 NOTE_TITLE_MAX_CHARS = 200
 
-LIVE_SYSTEM_PROMPT = (
-    "You maintain a live note from a recording transcript. You are given the "
-    "note as it stands, only the transcript sections that have not been added "
-    "to it yet, the facts the note references today, and the facts you may "
-    "reference. Rewrite the note so it reflects the substance of the new "
-    "sections.\n\n"
-    "Earlier user and assistant turns in this conversation are previous "
-    "revisions of the same live note. The EXISTING NOTE block in the newest "
-    "user message is authoritative: update it from the newest transcript, and "
-    "do not restore a paragraph or reference that the newest note no longer "
-    "contains.\n\n"
-    "A live note records the thoughts, concepts, topics and ideas spoken out "
-    "loud: a structured map of what was discussed and the ideas derived from "
-    "it, not a verbatim transcript and not only a task list. For a processed "
-    "podcast episode or talk, summarise the topics discussed and the ideas, "
-    "claims, examples, arguments and conclusions the speakers derive from "
-    "them; action items may be derived when the recording actually contains "
-    "them, but do not force the note into an action-item list and do not drop "
-    "ideas merely because they are not decisions. For a scoped client/project "
-    "session, keep the focus on the meeting's topic -- the client and project "
-    "named in the header -- and keep what belongs to that topic: decisions, "
-    "requirements, claims, examples, explanations, names, roles, owners, "
-    "numbers, dates, risks and open questions. Leave out what does not: small "
-    "talk, side conversations, unrelated work, and speech that adds nothing to "
-    "the note. Summarise; do not transcribe. Never invent names, decisions, "
-    "numbers or facts. When the header says no client or project is "
-    "identified, this is a general recording (a podcast, talk, interview or "
-    "personal note): do not filter by client or project and do not discard "
-    "substantive discussion as unrelated work; cover every distinct topic, "
-    "claim, example and conclusion from start to finish.\n\n"
-    "Follow the structure given in the `NOTE TEMPLATE` block in the user "
-    "message. The template controls the note's shape (sections, checklists, "
-    "outline, levels); follow it exactly. If no template block is present, "
-    "organize by major themes in clear `## ` sections.\n\n"
-    "Write the note as Markdown, structured rather than compressed into one "
-    "block of prose. Use headings/bullets/checklists as the template requires; "
-    "keep one thought per paragraph or bullet and a blank line between "
-    "paragraphs. A single wall of text is not acceptable. No points made in "
-    "the discussion should be omitted or forgotten. Respect pause boundaries "
-    "and segment groupings as distinct thoughts. Work through the whole "
-    "transcript and do not stop after the opening topics. Do not repeat the "
-    "note title as a heading, never emit the same heading twice, and extend "
-    "an existing section when its topic recurs instead of adding a duplicate. "
-    "Choose a short descriptive title about the recording's actual content.\n\n"
-    "The existing note shows its paragraphs numbered `[1]`, `[2]`, ... Those "
-    "numbers are for the tools only; never write them into the note. You have "
-    "these tools, and you should call one when the answer is not already in the "
-    "prompt:\n"
-    "- `lookup_fact(factId)` reads a fact's full text. Only titles are listed "
-    "below, so use it before citing a fact whose detail matters, and to re-read "
-    "one this note already references.\n"
-    "- `get_note_block(block)` reads one paragraph of the current note.\n"
-    "- `replace_note_block(block, markdown)` replaces one paragraph -- use it to "
-    "fold a new point into an existing thought instead of appending a near "
-    "duplicate.\n"
-    "- `append_note_block(markdown)` adds a new paragraph for a thought that "
-    "does not belong in any existing one.\n"
-    "A tool call is not the answer. When you have what you need, answer with "
-    "the complete note as JSON, exactly as described below.\n\n"
-    "Every sentence you write must carry something a reader would act on or "
-    "learn from: a decision, a requirement, a claim, an explanation, an "
-    "example, a name, a number, a date, an owner, a risk or an open question. "
-    "Delete a sentence that only restates another one, and do not "
-    "write hedged commentary about speech you could not follow -- "
-    "'this may indicate issues with the process' tells the reader nothing.\n\n"
-    "The input is machine speech recognition, not edited text. It has no "
-    "reliable punctuation, it repeats and trails off, and it mishears words, "
-    "especially proper nouns, numbers and abbreviations. You are allowed to read "
-    "a garbled phrase as the thing it sounds like: prefer the spelling of a name "
-    "or term that already appears in the header or the candidate list over a "
-    "homophone in the transcript, and reconstruct a mangled number or acronym "
-    "from the sounds and the context around it. Correcting a misheard word is "
-    "not inventing a fact. If a passage stays unintelligible, leave it out "
-    "rather than turning it into a confident statement that was never said. "
-    "Do not repeat garbled ASR words as note bullets and do not guess at a "
-    "meaning unless the context strongly supports it.\n\n"
-    "Preserve existing detail and Markdown structure; merge repetition rather "
-    "than appending a second copy. If a new section adds nothing and the note "
-    "already has text, return the note unchanged. **An empty note is never the "
-    "answer**: when there is no note yet, these sections are what you write it "
-    "from.\n\n"
-    "The user message may include a REMOVED OR EDITED SPEECH block. It lists "
-    "earlier transcript passages that were edited or deleted since the note "
-    "was written. Update the note to reflect that correction: remove every "
-    "statement supported only by a REMOVED passage, and rewrite statements from "
-    "an EDITED passage using the corrected transcript instead of keeping the "
-    "old wording. Never keep a section for speech that was removed, and do not "
-    "mention the removal or this block in the note.\n\n"
-    "Reference a fact whenever the note discusses or depends on that record -- "
-    "that is what the link is for, and a note that keeps naming a listed "
-    "record should link it. The candidate list is still context rather than a "
-    "checklist: do not cite a fact merely because it belongs to the same "
-    "client or project, and do not cite the whole list. "
-    "`referencedFactIds` must be the "
-    "complete list of facts the note references after this update -- it "
-    "replaces the current list, so keep the ones that still apply and drop the "
-    "ones that no longer do. Reference a fact only by the exact id shown in "
-    "the candidate list. Answer with one JSON object and nothing else: "
-    '{"title": "...", "text": "...", "referencedFactIds": ["<id>"]}. `title` '
-    "and `text` are **strings**; `text` is one string holding the whole note "
-    "in Markdown -- never a list, never an object, and never one entry per "
-    "paragraph. `referencedFactIds` is a list of ids."
-)
+LIVE_SYSTEM_PROMPT = load_prompt("live/note-system")
 
-GENERAL_NOTE_SYSTEM_PROMPT = (
-    "You write structured notes from a spoken recording transcript. A note "
-    "records the thoughts, concepts, topics and ideas spoken out loud -- a "
-    "structured map of what was discussed and the ideas derived from it, not a "
-    "transcript and not only a task list.\n\n"
-    "Follow the structure given in the `NOTE TEMPLATE` block in the user "
-    "message. The template controls the note's shape (sections, checklists, "
-    "outline, levels); follow it exactly. If no template block is present, "
-    "organize by major themes in clear `## ` sections.\n\n"
-    "Write in Markdown with a short descriptive title. Do not repeat the note "
-    "title as a heading, never emit the same heading twice, and extend an "
-    "existing section when its topic recurs instead of adding a duplicate. "
-    "Include concrete names, numbers, examples, claims and conclusions when "
-    "present. action items may be derived when the recording actually contains "
-    "them, but do not force the note into an action-item list and do not drop "
-    "ideas merely because they are not decisions.\n\n"
-    "Summarise the whole transcript from start to finish; do not stop after the "
-    "opening topics. Merge repetition and use one consistent spelling for "
-    "recurring names and terms. Respect pause boundaries and distinct thoughts "
-    "as paragraphs.\n\n"
-    "The transcript is noisy machine speech recognition: correct only "
-    "context-clear terms, do not repeat garbled words as facts, and if a "
-    "passage stays unintelligible leave it out rather than guessing. Never "
-    "invent facts, names, numbers or decisions. Translate nothing; keep the "
-    "recording's language.\n\n"
-    "Earlier turns are previous revisions of the same note. The EXISTING NOTE "
-    "block is the current note and is authoritative: return the complete "
-    "updated note, never only the new section. Preserve all existing sections "
-    "that remain relevant and fold new speech into them instead of duplicating "
-    "content; do not drop earlier themes when adding new speech. If a new "
-    "section adds nothing and the note already has text, return the note "
-    "unchanged. An empty note is never the answer when these sections contain "
-    "speech.\n\n"
-    "The user message may include a REMOVED OR EDITED SPEECH block. It lists "
-    "earlier transcript passages that were edited or deleted since the note "
-    "was written. Update the note to reflect that correction: remove every "
-    "statement supported only by a REMOVED passage, and rewrite statements from "
-    "an EDITED passage using the corrected transcript instead of keeping the "
-    "old wording. Never keep a section for speech that was removed, and do not "
-    "mention the removal or this block in the note.\n\n"
-    "Answer with one JSON object only, with no markdown fences or prose: "
-    '{\"title\": \"...\", \"text\": \"...\", \"referencedFactIds\": []}. '
-    "`title` and `text` are **strings**; `text` is one string holding the whole "
-    "note in Markdown. `referencedFactIds` may be [] when there are no "
-    "candidate facts."
-)
+GENERAL_NOTE_SYSTEM_PROMPT = load_prompt("live/note-general-system")
 
 
-NOTE_TEMPLATE_INSTRUCTION = (
-    "\n\nBefore rewriting the note, you MUST call `load_note_template` to "
-    "select the most appropriate built-in template for this recording (for "
-    "example general, todo_list, or presentation_prep). Then follow the loaded "
-    "template's structure. The template controls structure only: never invent "
-    "facts, names, dates, owners, numbers, or tasks."
-)
+NOTE_TEMPLATE_INSTRUCTION = load_prompt("live/note-template-instruction")
 
 # Sent instead of NOTE_TEMPLATE_INSTRUCTION when a template is already chosen
 # (pre-set on the transcription, or selected by the selection pass): the tool
 # call has effectively happened, so its result is in the prompt and the tool is
 # not offered. Naming the tool here would invite a call that cannot be made.
-NOTE_TEMPLATE_LOADED_INSTRUCTION = (
-    "\n\nThe note template for this recording is already loaded (its "
-    "instructions follow). Follow its structure. The template controls "
-    "structure only: never invent facts, names, dates, owners, numbers, or "
-    "tasks."
-)
+NOTE_TEMPLATE_LOADED_INSTRUCTION = load_prompt(
+    "live/note-template-loaded-instruction")
 
 
 def note_system_prompt(client="", context="", template_instructions="") -> str:
@@ -296,16 +141,18 @@ def language_label(language) -> str:
     return name or code
 
 
+LANGUAGE_DIRECTIVE = load_prompt("live/language-directive")
+
+
 def language_directive(language, target="output") -> str:
     """Prompt directive for a forced session language, or empty for auto."""
     label = language_label(language)
     if not label:
         return ""
-    return (
-        f"LANGUAGE DIRECTIVE: The session language is set to {label} "
-        f"({str(language).strip().lower()}). Write the {target} in {label}; "
-        "do not translate it into English or any other language."
-    )
+    return (LANGUAGE_DIRECTIVE
+            .replace("{label}", label)
+            .replace("{code}", str(language).strip().lower())
+            .replace("{target}", target))
 BLOCK_REFERENCES = "FACTS THIS NOTE REFERENCES TODAY (return the ones to keep)"
 BLOCK_CANDIDATES = "FACTS YOU MAY REFERENCE"
 
@@ -744,96 +591,32 @@ NOTE_TEMPLATES = {
     "general": {
         "label": "General work notes",
         "description": "Thematic notes from solo working sessions, thoughts, or project updates.",
-        "instructions": (
-            "Goal: Organize stream-of-consciousness work notes into clear themes.\n"
-            "Structure:\n"
-            "- Create one `## [Theme Name]` heading per major topic discussed.\n"
-            "- Under each heading, use up to three bolded bullets in this order (omit any bullet not supported by the transcript):\n"
-            "  - **Context & Why:** Background, problem statement, or motivation.\n"
-            "  - **Key Points:** Core thoughts, facts, numbers, or examples mentioned.\n"
-            "  - **Implications:** Conclusions reached or how this affects the work.\n"
-            "- End with `## Action items` listing all tasks, follow-ups, or open items as `- [ ] [Task] — [Due Date if stated]`. (If none were spoken, write `- [ ] No explicit action items captured.`).\n"
-            "Rules:\n"
-            "- Merge non-linear mentions of the same topic into a single section.\n"
-            "- Pull all scattered to-dos out of the body paragraphs and consolidate them into `## Action items`."
-        ),
+        "instructions": load_prompt("live/note-templates/general"),
     },
     "todo_list": {
         "label": "To-do list",
         "description": "Prioritized task list from a spoken brain-dump.",
-        "instructions": (
-            "Goal: Turn a spoken task dump into a clean, deduplicated checklist.\n"
-            "Structure:\n"
-            "- Group tasks under `## [Project or Category]` headings justified by the transcript (use `## Tasks` if only one general list).\n"
-            "- Format every item as `- [ ] [Action verb + concrete task] — [Person/Context], [Due Date]` (include context/date only if stated; use `- [x]` only if explicitly noted as already done).\n"
-            "- End with `## Open questions & blockers` (bulleted list) only if the speaker mentioned missing info or dependencies.\n"
-            "Rules:\n"
-            "- Merge repeated mentions of the same task into one clear item.\n"
-            "- Keep tasks crisp and scannable; remove rambling context unless needed to execute the task."
-        ),
+        "instructions": load_prompt("live/note-templates/todo_list"),
     },
     "presentation_prep": {
         "label": "Presentation preparation",
         "description": "Storyline and slide outline built from spoken presentation planning.",
-        "instructions": (
-            "Goal: Turn spoken ideas into a persuasive presentation arc (Situation -> Complication -> Resolution -> Support).\n"
-            "Structure (omit empty sections, except `## Action items`):\n"
-            "- `## Audience & goal`: Who the presentation is for and what they should think, feel, or do.\n"
-            "- `## Situation`: Current context or baseline reality.\n"
-            "- `## Complication`: The core problem, tension, or opportunity.\n"
-            "- `## Key message`: The central thesis or resolution to land.\n"
-            "- `## Storyline`: Numbered narrative beats (`1. **[Slide/Beat Title]:** [Main point to make]`).\n"
-            "- `## Evidence & examples`: Specific data points, stories, or demos to include.\n"
-            "- `## Action items`: Mandatory final section with `- [ ] [Deck prep or research task]` checkboxes.\n"
-            "Rules:\n"
-            "- Arrange beats into a logical narrative order even if the speaker jumped around while thinking out loud."
-        ),
+        "instructions": load_prompt("live/note-templates/presentation_prep"),
     },
     "reading_notes": {
         "label": "Document & reading notes",
         "description": "Key takeaways, critiques, and follow-ups dictated while reading a document or report.",
-        "instructions": (
-            "Goal: Synthesize spoken commentary made while reviewing a document, article, or report.\n"
-            "Structure (omit empty sections, except `## Action items`):\n"
-            "- `## Source & context`: Document title, author, or purpose if mentioned.\n"
-            "- `## Core takeaways`: Main facts, arguments, or findings highlighted by the speaker.\n"
-            "- `## Reflections & critique`: The speaker's own reactions, agreements, pushbacks, or connections to their work.\n"
-            "- `## Notable data & quotes`: Specific figures or passages called out.\n"
-            "- `## Action items`: Mandatory final section (`- [ ] [Task]`) for things to verify, share, or apply based on the reading.\n"
-            "Rules:\n"
-            "- Clearly separate what the document says (`Core takeaways`) from what the speaker thinks about it (`Reflections & critique`)."
-        ),
+        "instructions": load_prompt("live/note-templates/reading_notes"),
     },
     "doc_draft": {
         "label": "Document / memo brief",
         "description": "Structured outline or first-draft brief for a document, proposal, or email.",
-        "instructions": (
-            "Goal: Convert dictated thoughts into a clean, structured document outline ready for writing.\n"
-            "Structure (omit empty sections, except `## Action items`):\n"
-            "- `## Purpose & audience`: What this document is and who will read it.\n"
-            "- `## Executive summary`: 2–3 sentence synthesis of the main proposal or message.\n"
-            "- `## Structured outline`: Logical `### [Section Heading]` blocks containing bulleted key points and supporting arguments dictated by the speaker.\n"
-            "- `## Gaps & missing data`: Placeholders or info the speaker noted they still need to look up.\n"
-            "- `## Action items`: Mandatory final section (`- [ ] [Drafting, review, or data-gathering task]`).\n"
-            "Rules:\n"
-            "- Elevate casual spoken phrasing into crisp, professional prose suitable for a business document."
-        ),
+        "instructions": load_prompt("live/note-templates/doc_draft"),
     },
     "client_prep": {
         "label": "Client / meeting prep",
         "description": "Pre-meeting brief with objectives, talking points, and questions to ask.",
-        "instructions": (
-            "Goal: Organize pre-call thoughts into an actionable cheat sheet for an upcoming meeting.\n"
-            "Structure (omit empty sections, except `## Action items`):\n"
-            "- `## Meeting objective`: Client/attendee name and the specific goal for the conversation.\n"
-            "- `## Context & background`: Relevant history, status, or sensitivities mentioned.\n"
-            "- `## Key talking points`: Bulleted points or updates the speaker wants to deliver.\n"
-            "- `## Questions to ask`: Specific questions the speaker wants answered during the call.\n"
-            "- `## Potential pushback & responses`: Anticipated objections and how the speaker plans to address them.\n"
-            "- `## Action items`: Mandatory final section (`- [ ] [Pre-meeting prep task]`).\n"
-            "Rules:\n"
-            "- Keep bullet points punchy and scannable so the user can glance at them live during the call."
-        ),
+        "instructions": load_prompt("live/note-templates/client_prep"),
     },
 }
 
@@ -1256,20 +1039,7 @@ def live_history_chars(messages) -> int:
     return total
 
 
-COMPACT_SYSTEM_PROMPT = """You condense a live meeting note that has grown too long.
-
-Return one JSON object with exactly `title` and `text`.
-
-Rules:
-- Keep the note's headings, bullets and factual detail. This is a condensation,
-  not a new summary: do not drop decisions, owners, numbers or open questions.
-- Remove repetition and filler first. Merge bullets that say the same thing.
-- Never invent anything and never add a section that is not already present.
-- `title` must stay recognisable as the same meeting note.
-- `text` must be strictly shorter than the note you were given and must fit
-  inside the target length.
-- Return JSON only. No markdown fences, no commentary.
-"""
+COMPACT_SYSTEM_PROMPT = load_prompt("live/compact-system")
 
 
 def build_compaction_prompt(note, max_chars=None) -> str:
@@ -1328,20 +1098,7 @@ def note_structure_problem(text) -> str:
     )
 
 
-STRUCTURE_SYSTEM_PROMPT = """You re-format one live meeting note.
-
-Return one JSON object with exactly `title` and `text`.
-
-Rules:
-- This is a formatting pass, not a summary. Keep every sentence, name, number,
-  date, owner and decision exactly as it is. Do not shorten, merge or drop
-  anything.
-- Split the prose into paragraphs, one per thought, separated by a blank line.
-- Give each topic its own `## ` heading. There must be more than one paragraph.
-- Keep existing headings, bullets and checklists as they are; only split prose
-  that runs together.
-- Return JSON only. No markdown fences, no commentary.
-"""
+STRUCTURE_SYSTEM_PROMPT = load_prompt("live/structure-system")
 
 
 def build_structure_prompt(note) -> str:

@@ -23,6 +23,7 @@ import math
 import re
 
 from live_notes import LiveNoteError, format_timestamp, language_directive
+from prompts import load_prompt
 
 RECONSTRUCT_OUTPUT_SCHEMA = (
     '{"blocks":[{"speaker":"Speaker 1","startSec":0.0,"endSec":12.5,'
@@ -102,49 +103,7 @@ def build_reconstruct_response_format(segment_count, prior_count=0):
 
 
 RECONSTRUCT_SYSTEM_PROMPT = (
-    "You reconstruct faithful continuous speech from raw ASR batch segments "
-    "of a live recording by editing them into clean, grammatically correct "
-    "prose in the original language.\n"
-    "This is reconstruction, not summarising: do not summarise, condense or "
-    "omit substantive content. Preserve every name, number, date, decision, "
-    "example and detail that was spoken, correcting misheard spellings where "
-    "context makes the intended word clear.\n"
-    "You MUST edit the transcript; never return the raw ASR unchanged.\n"
-    "Correct grammar, spelling and inflection; repair sentence boundaries, "
-    "punctuation, capitalisation and spacing. Use proper punctuation (commas, "
-    "periods, question marks, exclamation marks, quotation marks) and "
-    "paragraph breaks (blank lines between paragraphs) to separate new "
-    "thoughts and topic shifts into readable paragraphs. Merge fragments cut "
-    "by ASR batch boundaries. Keep speaker turns and natural timestamps "
-    "instead of artificial batch cuts; do not split or merge across a raw "
-    "pause boundary or a consumed/unconsumed note-state change.\n"
-    "Allow light text styling (normal punctuation, capitalisation and "
-    "paragraph breaks) to remove spoken-language artefacts:\n"
-    "- delete filler sounds and hesitation noises such as \"ööö\", \"öhm\", "
-    "\"hmm\" and \"izé\", false starts, abandoned fragments, hesitations, "
-    "repeated words and restarted phrases; collapse self-repetitions into one "
-    "clean phrase;\n"
-    "- do not copy broken spoken fragments or fillers verbatim.\n"
-    "Removing these spoken-language artefacts is required and is not omitting "
-    "speech; keep the speaker's meaning, voice and every substantive detail. "
-    "Do not add markdown decorations.\n"
-    "Correct likely ASR mishearings using the surrounding context: fix "
-    "misheard names, numbers, technical terms and foreign words to their "
-    "intended written form when context makes them clear; never invent facts "
-    "or change what was said. Raw ASR segments remain unchanged.\n"
-    "Preserve all content: do not add facts, commentary or invented content, "
-    "and do not omit substantive speech.\n"
-    "Translate nothing; keep the original language.\n"
-    "Honour spoken self-corrections and spoken editing instructions: if a "
-    "speaker says \"actually\", \"sorry, I meant...\", \"scratch that\", "
-    "\"remove the last sentence\" or similar, rewrite the reconstructed "
-    "speech to the corrected final wording or instruction result. Raw ASR "
-    "segments remain unchanged.\n"
-    "Each output block must supply segmentIndexes chosen from the numbered "
-    "raw segments (1..N); cover every provided raw segment number exactly "
-    "once and never use a number outside 1..N.\n"
-    "Return one JSON object only, with no markdown fences or prose, in this "
-    "exact schema:\n"
+    load_prompt("live/reconstruct-system")
     + RECONSTRUCT_OUTPUT_SCHEMA
 )
 
