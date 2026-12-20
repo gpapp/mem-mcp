@@ -4890,8 +4890,13 @@
     }
     if (!confirm('Rebuild the note from the whole transcript? This replaces the current note text and loses any manual edits.')) return;
     const id = liveDetail.transcription.id;
+    const url = 'live/transcriptions/' + encodeURIComponent(id) + '/reprocess';
     try {
-      const data = await api.post('live/transcriptions/' + encodeURIComponent(id) + '/reprocess', {mode: 'all'});
+      let data = await api.post(url, {mode: 'all'});
+      if (data.job && data.job.status === 'up_to_date') {
+        if (!confirm('The note is already up to date. Rebuild it anyway?')) return;
+        data = await api.post(url, {mode: 'all', force: true});
+      }
       liveJob = data.job || liveJob;
       liveTab = 'notes';
       renderLive();

@@ -83,7 +83,7 @@ def raw(seg_id, start, text, speaker="Ana", end=None,
 
 
 def block(block_id, order, start, text, speaker="Ana", end=None,
-          source_ids=None):
+          source_ids=None, notedRevision=1, modifiedRevision=2):
     return {
         "id": block_id,
         "order": order,
@@ -92,8 +92,8 @@ def block(block_id, order, start, text, speaker="Ana", end=None,
         "endSec": start + 5 if end is None else end,
         "text": text,
         "sourceSegmentIds": list(source_ids or []),
-        "modifiedRevision": 2,
-        "notedRevision": 1,
+        "modifiedRevision": modifiedRevision,
+        "notedRevision": notedRevision,
     }
 
 
@@ -3229,7 +3229,7 @@ class LiveApiRouteTests(unittest.TestCase):
             TranscriptReconstructionPending=ln.TranscriptReconstructionPending,
             LiveNoteTooLong=ln.LiveNoteTooLong,
             LIVE_BACKGROUND_SUMMARIZE=False,
-            start_note_job=lambda *a: (_ for _ in ()).throw(
+            start_note_job=lambda *a, **k: (_ for _ in ()).throw(
                 ln.RecordingActiveError("Note updates run when the recording is paused.")),
             transcript_job_active=lambda tid, uid: False,
             schedule_note_pipeline=lambda *a: called.append(a),
@@ -3244,7 +3244,7 @@ class LiveApiRouteTests(unittest.TestCase):
         self.assertIn("paused", caught.exception.detail)
         with self.assertRaises(_HttpError) as caught:
             asyncio.run(ns["api_reprocess_live_transcription"](
-                request, "tr-1", types.SimpleNamespace(mode="all")))
+                request, "tr-1", types.SimpleNamespace(mode="all", force=False)))
         self.assertEqual(caught.exception.status_code, 409)
         self.assertEqual(called, [])
 
@@ -3252,7 +3252,7 @@ class LiveApiRouteTests(unittest.TestCase):
         scheduled = []
 
         def make_mem(active):
-            def start(*a):
+            def start(*a, **k):
                 raise ln.TranscriptReconstructionPending(
                     "Transcript reconstruction is still pending.")
             return types.SimpleNamespace(
@@ -3297,12 +3297,47 @@ class LiveApiRouteTests(unittest.TestCase):
             "startedAt": None, "finishedAt": None, "recording": False,
         })
         response = asyncio.run(queued_ns["api_reprocess_live_transcription"](
-            request, "tr-1", types.SimpleNamespace(mode="all")))
+            request, "tr-1", types.SimpleNamespace(mode="all", force=False)))
         self.assertEqual(response.status_code, 202)
         self.assertEqual(response.content["job"]["mode"], "all")
         self.assertEqual(response.content["job"]["status"], "queued")
         self.assertEqual(scheduled, [
             ("tr-1", "alice", "unconsumed"), ("tr-1", "alice", "all")])
+
+    def test_reprocess_route_forwards_force_and_answers_200_when_up_to_date(self):
+        starts = []
+        jobs = {
+            False: {"status": "queued", "mode": "all"},
+            True: {"status": "up_to_date", "mode": "all", "noteId": "note-1"},
+        }
+
+        def start(tid, uid, mode, force=False):
+            starts.append((tid, uid, mode, force))
+            return dict(jobs[force])
+
+        mem = types.SimpleNamespace(
+            RecordingActiveError=ln.RecordingActiveError,
+            TranscriptReconstructionPending=ln.TranscriptReconstructionPending,
+            LiveNoteTooLong=ln.LiveNoteTooLong,
+            LIVE_BACKGROUND_SUMMARIZE=False,
+            start_note_job=start,
+            transcript_job_active=lambda tid, uid: False,
+            schedule_note_pipeline=lambda *a: None,
+        )
+        namespace = _gui_route_namespace(mem)
+        gui_functions({"api_reprocess_live_transcription"}, namespace)
+        request = types.SimpleNamespace()
+        response = asyncio.run(namespace["api_reprocess_live_transcription"](
+            request, "tr-1", types.SimpleNamespace(mode="all", force=False)))
+        self.assertEqual(response.status_code, 202)
+        response = asyncio.run(namespace["api_reprocess_live_transcription"](
+            request, "tr-1", types.SimpleNamespace(mode="all", force=True)))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content["job"]["status"], "up_to_date")
+        self.assertEqual(starts, [
+            ("tr-1", "alice", "all", False),
+            ("tr-1", "alice", "all", True),
+        ])
 
     def test_raw_segment_edit_delete_refuse_while_transcript_job_active(self):
         mutations = []
@@ -4862,21 +4897,28 @@ class _NoteJobHarness:
     async def _unexpected_compact(self, *args, **kwargs):
         return args[1]
 
-    def run_job(self, namespace, mode="unconsumed", tid="tr-1", uid="alice"):
+    def run_job(self, namespace, mode="unconsumed", force=False,
+                tid="tr-1", uid="alice"):
+        """Start a note job and await its task, returning `start_note_job`'s result.
+
+        An up-to-date rebuild returns before a job exists, so the internal
+        record is only awaited when there is one; callers that need it read
+        ``namespace["_NOTE_JOBS"][tid]``.
+        """
         import sys
 
         harness = self
 
         async def scenario():
-            public = namespace["start_note_job"](tid, uid, mode)
-            internal = namespace["_NOTE_JOBS"][tid]
-            task = internal.get("task")
+            public = namespace["start_note_job"](tid, uid, mode, force=force)
+            internal = namespace["_NOTE_JOBS"].get(tid)
+            task = internal.get("task") if internal else None
             if task is not None:
                 try:
                     await task
                 except asyncio.CancelledError:
                     pass
-            return public, internal
+            return public
 
         saved = sys.modules.get("fact_manager")
         sys.modules["fact_manager"] = self.fake_fact_manager()
@@ -4948,7 +4990,8 @@ class NoteFromTranscriptTests(unittest.TestCase):
                   "text": "## Old\n\nOld body."},
         )
         namespace = harness.namespace()
-        public, internal = harness.run_job(namespace)
+        public = harness.run_job(namespace)
+        internal = namespace["_NOTE_JOBS"]["tr-1"]
 
         self.assertEqual(public["status"], "queued")
         self.assertEqual(internal["status"], "done")
@@ -5022,7 +5065,8 @@ class NoteFromTranscriptTests(unittest.TestCase):
         )
         harness.consumed.update({"s1", "s2"})
         namespace = harness.namespace()
-        public, internal = harness.run_job(namespace, mode="all")
+        public = harness.run_job(namespace, mode="all")
+        internal = namespace["_NOTE_JOBS"]["tr-1"]
 
         self.assertEqual(public["status"], "queued")
         self.assertEqual(internal["status"], "done")
@@ -5070,7 +5114,8 @@ class NoteFromTranscriptTests(unittest.TestCase):
         # dropped `window=rebuild_window_chars()`, the 6000-char default would
         # pack both into one call.
         namespace["rebuild_window_chars"] = lambda: 40
-        public, internal = harness.run_job(namespace, mode="all")
+        public = harness.run_job(namespace, mode="all")
+        internal = namespace["_NOTE_JOBS"]["tr-1"]
 
         self.assertEqual(public["status"], "queued")
         self.assertEqual(internal["status"], "done")
@@ -5141,7 +5186,9 @@ class NoteFromTranscriptTests(unittest.TestCase):
             note={"id": "note-1", "name": "Live notes", "text": ""})
         namespace = harness.namespace()
         namespace["rebuild_window_chars"] = lambda: 12000
-        harness.run_job(namespace, mode="all")
+        # _two_window_blocks() is already noted, so only a forced rebuild
+        # reaches the window loop these tests pin.
+        harness.run_job(namespace, mode="all", force=True)
         self.assertGreaterEqual(len(harness.calls), 2)
         first, second = harness.calls[0], harness.calls[1]
         self.assertEqual(first["system"], second["system"])
@@ -5163,7 +5210,9 @@ class NoteFromTranscriptTests(unittest.TestCase):
             note={"id": "note-1", "name": "Live notes", "text": ""})
         namespace = harness.namespace()
         namespace["rebuild_window_chars"] = lambda: 12000
-        harness.run_job(namespace, mode="all")
+        # _two_window_blocks() is already noted, so only a forced rebuild
+        # reaches the window loop these tests pin.
+        harness.run_job(namespace, mode="all", force=True)
         announced = [(e.get("window"), e.get("windows"))
                      for e in harness.job_events if e.get("window")]
         self.assertIn((1, 2), announced)
@@ -5186,7 +5235,9 @@ class NoteFromTranscriptTests(unittest.TestCase):
             llm_reply=self._wall_reply())
         namespace = harness.namespace()
         namespace["rebuild_window_chars"] = lambda: 12000
-        harness.run_job(namespace, mode="all")
+        # _two_window_blocks() is already noted, so only a forced rebuild
+        # reaches the window loop these tests pin.
+        harness.run_job(namespace, mode="all", force=True)
         self.assertGreaterEqual(len(harness.calls), 2)
         self.assertEqual(harness.calls[1]["history_seed"], [])
 
@@ -5197,7 +5248,9 @@ class NoteFromTranscriptTests(unittest.TestCase):
             llm_reply=self._wall_reply())
         namespace = harness.namespace()
         namespace["rebuild_window_chars"] = lambda: 12000
-        harness.run_job(namespace, mode="all")
+        # _two_window_blocks() is already noted, so only a forced rebuild
+        # reaches the window loop these tests pin.
+        harness.run_job(namespace, mode="all", force=True)
         self.assertEqual(harness.cleared_history, ["tr-1"])
         # the cache is dropped before the first window turn, not after it
         self.assertEqual(harness.order[0], ("clear", "tr-1"))
@@ -5212,11 +5265,73 @@ class NoteFromTranscriptTests(unittest.TestCase):
             llm_reply=self._wall_reply())
         namespace = harness.namespace()
         namespace["rebuild_window_chars"] = lambda: 12000
-        harness.run_job(namespace, mode="all")
+        # _two_window_blocks() is already noted, so only a forced rebuild
+        # reaches the window loop these tests pin.
+        harness.run_job(namespace, mode="all", force=True)
         self.assertEqual(len(harness.reformats), 1)
         # the repaired text has to reach the committed note: a repair whose
         # result is thrown away still satisfies the count above
         self.assertIn(_NoteJobHarness.REFORMAT_MARKER, harness.note["text"])
+
+    def test_rebuild_skips_when_every_block_is_noted(self):
+        harness = _NoteJobHarness(
+            [block("b1", 1, 0, "hello", source_ids=["s1"],
+                   notedRevision=2, modifiedRevision=2)],
+            note={"id": "note-1", "name": "Live notes", "text": "Old"})
+        job = harness.run_job(harness.namespace(), mode="all")
+        self.assertEqual(job["status"], "up_to_date")
+        self.assertEqual(job["noteId"], "note-1")
+        self.assertFalse(job["changed"])
+        self.assertEqual(harness.calls, [])
+
+    def test_forced_rebuild_still_runs(self):
+        harness = _NoteJobHarness(
+            [block("b1", 1, 0, "hello", source_ids=["s1"],
+                   notedRevision=2, modifiedRevision=2)],
+            note={"id": "note-1", "name": "Live notes", "text": "Old"})
+        harness.run_job(harness.namespace(), mode="all", force=True)
+        self.assertTrue(harness.calls)
+
+    def test_rebuild_with_a_pending_block_runs(self):
+        harness = _NoteJobHarness(
+            [block("b1", 1, 0, "hello", source_ids=["s1"])],
+            note={"id": "note-1", "name": "Live notes", "text": ""})
+        harness.run_job(harness.namespace(), mode="all")
+        self.assertTrue(harness.calls)
+
+    def test_rebuild_without_a_note_does_not_skip(self):
+        harness = _NoteJobHarness(
+            [block("b1", 1, 0, "hello", source_ids=["s1"],
+                   notedRevision=2, modifiedRevision=2)],
+            note=None)
+        harness.run_job(harness.namespace(), mode="all")
+        self.assertTrue(harness.calls)
+
+    def test_a_second_rebuild_sees_up_to_date_instead_of_colliding(self):
+        harness = _NoteJobHarness(
+            [{**block("b1", 1, 0, "hello", source_ids=["s1"]),
+              "notedRevision": 0, "modifiedRevision": 2}],
+            note={"id": "note-1", "name": "Live notes", "text": ""})
+        namespace = harness.namespace()
+        first = harness.run_job(namespace, mode="all")
+        self.assertEqual(first["status"], "queued")
+        calls_after_first = len(harness.calls)
+        self.assertTrue(calls_after_first)
+        second = harness.run_job(namespace, mode="all")
+        self.assertEqual(second["status"], "up_to_date")
+        self.assertEqual(len(harness.calls), calls_after_first,
+                         msg="the second click must not call the model again")
+
+    def test_an_up_to_date_rebuild_still_refuses_while_recording(self):
+        harness = _NoteJobHarness(
+            [block("b1", 1, 0, "Speech.", source_ids=["s1"],
+                   notedRevision=2, modifiedRevision=2)],
+            note={"id": "note-1", "name": "Live notes", "text": "Old"})
+        namespace = harness.namespace()
+        harness.gate.begin_recording("alice")
+        with self.assertRaises(ln.RecordingActiveError):
+            namespace["start_note_job"]("tr-1", "alice", "all")
+        self.assertEqual(namespace["_NOTE_JOBS"], {})
 
     def test_incremental_still_carries_history_and_reformats_per_window(self):
         harness = _NoteJobHarness(
@@ -5238,7 +5353,8 @@ class NoteFromTranscriptTests(unittest.TestCase):
                   "text": "## Old\n\nOld body."},
         )
         namespace = harness.namespace()
-        public, internal = harness.run_job(namespace)
+        public = harness.run_job(namespace)
+        internal = namespace["_NOTE_JOBS"]["tr-1"]
         self.assertEqual(public["status"], "queued")
         self.assertEqual(internal["status"], "done")
         self.assertEqual(harness.mark_block_calls, [{"b1": 4}])
@@ -5265,7 +5381,8 @@ class NoteFromTranscriptTests(unittest.TestCase):
             fail_note_write=True,
         )
         failed_namespace = failed.namespace()
-        public, internal = failed.run_job(failed_namespace)
+        public = failed.run_job(failed_namespace)
+        internal = failed_namespace["_NOTE_JOBS"]["tr-1"]
         self.assertEqual(public["status"], "queued")
         self.assertEqual(internal["status"], "error")
         self.assertEqual(failed.mark_calls, [])
@@ -5296,7 +5413,8 @@ class NoteFromTranscriptTests(unittest.TestCase):
             llm_reply=reply,
         )
         namespace = harness.namespace()
-        public, internal = harness.run_job(namespace)
+        public = harness.run_job(namespace)
+        internal = namespace["_NOTE_JOBS"]["tr-1"]
         self.assertEqual(public["status"], "queued")
         self.assertEqual(internal["status"], "error")
         self.assertEqual(harness.mark_block_calls, [{"b1": 2}])
@@ -5343,7 +5461,8 @@ class NoteFromTranscriptTests(unittest.TestCase):
         )
         harness.note_changes = [removal]
         namespace = harness.namespace()
-        public, internal = harness.run_job(namespace)
+        public = harness.run_job(namespace)
+        internal = namespace["_NOTE_JOBS"]["tr-1"]
 
         self.assertEqual(public["status"], "queued")
         self.assertEqual(internal["status"], "done")
@@ -5368,7 +5487,8 @@ class NoteFromTranscriptTests(unittest.TestCase):
             "sourceSegmentIds": ["s9"], "action": "removed",
         }]
         namespace = harness.namespace()
-        _public, internal = harness.run_job(namespace)
+        _public = harness.run_job(namespace)
+        internal = namespace["_NOTE_JOBS"]["tr-1"]
         self.assertEqual(internal["status"], "error")
         self.assertEqual(harness.clear_changes_calls, [])
         self.assertEqual(len(harness.note_changes), 1)
@@ -6024,6 +6144,62 @@ class LiveTranscriptPanelTests(unittest.TestCase):
             "live/transcriptions/t1/summarize",
         ])
 
+    def test_rebuild_reposts_with_force_after_an_up_to_date_answer(self):
+        result = self._run([("force", """
+(async () => {
+  const originalPost = api.post;
+  const originalConfirm = global.confirm;
+  const originalToast = toast;
+  const posts = [];
+  const toasts = [];
+  let confirms = 0;
+  try {
+    api.post = async function (url, body) {
+      posts.push([String(url), body]);
+      // The first request of every rebuild is up to date; a forced re-post runs.
+      const first = posts.length % 2 === 1;
+      return { job: { status: first ? 'up_to_date' : 'queued' } };
+    };
+    toast = function (msg) { toasts.push(String(msg)); };
+    liveDetail = {
+      transcription: { id: 't1', name: 'Kickoff', status: 'paused', segmentCount: 1 },
+      transcript: { text: 'words', revision: 1 },
+      note: { id: 'n1', name: 'Kickoff', text: 'note' },
+    };
+    liveJob = null;
+    liveTranscriptJob = null;
+    liveRecording = false;
+    livePaused = true;
+    liveGatePending = false;
+    liveBackgroundSummarize = false;
+    global.confirm = function () { confirms += 1; return true; };
+    await rebuildLiveNote();
+    const accepted = { posts: posts.slice(), confirms: confirms };
+    posts.length = 0;
+    confirms = 0;
+    // Accept the rebuild itself, decline the "already up to date" question.
+    global.confirm = function () { confirms += 1; return confirms === 1; };
+    await rebuildLiveNote();
+    const declined = { posts: posts.slice(), confirms: confirms };
+    return { accepted: accepted, declined: declined };
+  } finally {
+    api.post = originalPost;
+    global.confirm = originalConfirm;
+    toast = originalToast;
+  }
+})()
+""")])["force"]
+        self.assertNotIsInstance(result, str, msg=result)
+        self.assertEqual(result["accepted"]["posts"], [
+            ["live/transcriptions/t1/reprocess", {"mode": "all"}],
+            ["live/transcriptions/t1/reprocess", {"mode": "all", "force": True}],
+        ])
+        self.assertEqual(result["accepted"]["confirms"], 2)
+        self.assertEqual(result["declined"]["posts"], [
+            ["live/transcriptions/t1/reprocess", {"mode": "all"}],
+        ])
+        self.assertEqual(result["declined"]["confirms"], 2)
+
     def test_transcript_update_replaces_only_matching_active_detail_and_ignores_stale_revision(self):
         result = self._run([("update", """
 (() => {
@@ -6550,7 +6726,8 @@ class NoteTemplateSelectionTests(unittest.TestCase):
         harness.note_template = None
         harness.simulate_template_selection = "todo_list"
         namespace = harness.namespace()
-        public, internal = harness.run_job(namespace)
+        public = harness.run_job(namespace)
+        internal = namespace["_NOTE_JOBS"]["tr-1"]
         self.assertEqual(internal["status"], "done")
         self.assertEqual(harness.note_template, "todo_list")
         self.assertGreaterEqual(harness.template_tool_calls, 1)

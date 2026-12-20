@@ -2583,13 +2583,16 @@ def _dirty_reconstructable_segments(transcription_id: str,
 
 
 def start_note_job(transcription_id: str, user_id: str,
-                   mode: str = "unconsumed") -> Optional[dict]:
+                   mode: str = "unconsumed",
+                   force: bool = False) -> Optional[dict]:
     """Start a summarise/rebuild job and return its status immediately.
 
     ``mode="unconsumed"`` is what a pause asks for: add the reconstructed
     speech since the last note update. ``mode="all"`` rebuilds the running note
-    in place from every reconstructed block. Both are background tasks; the
-    caller polls `note_job_status`.
+    in place from every reconstructed block; when every block is already noted
+    the rebuild returns an ``up_to_date`` job instead, unless ``force`` asks
+    for a deliberate regenerate. Both are background tasks; the caller polls
+    `note_job_status`.
     """
     if mode not in ("unconsumed", "all"):
         raise ValueError("mode must be 'unconsumed' or 'all'")
@@ -2636,6 +2639,22 @@ def start_note_job(transcription_id: str, user_id: str,
             if mode == "unconsumed" else
             "This transcription has no transcript blocks to rebuild from."
         )
+
+    # After the dirty-block check above: a dirty block means reconstruction may
+    # still change the transcript, so "every block noted" is not trustworthy
+    # yet. A note-less transcription never skips: there is nothing to keep.
+    if (mode == "all" and not force and note and blocks
+            and all(int(b.get("notedRevision") or 0)
+                    == int(b.get("modifiedRevision") or 0) for b in blocks)):
+        return _job_public({
+            "transcriptionId": transcription_id,
+            "userId": user_id,
+            "mode": mode,
+            "status": "up_to_date",
+            "phase": "done",
+            "noteId": note["id"],
+            "changed": False,
+        })
 
     referenced = [] if rebuilding else db_get_note_references(
         note["id"], user_id) if note else []

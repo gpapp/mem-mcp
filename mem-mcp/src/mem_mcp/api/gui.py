@@ -3204,6 +3204,7 @@ class LiveTranscriptionUpdate(BaseModel):
 
 class LiveReprocessRequest(BaseModel):
     mode: str = "unconsumed"
+    force: bool = False
 
 
 class LiveSegmentUpdate(BaseModel):
@@ -3793,7 +3794,7 @@ async def api_reprocess_live_transcription(request: Request,
             detail="mode must be 'unconsumed' or 'all'.",
         )
     try:
-        job = mem.start_note_job(transcription_id, user_id, mode)
+        job = mem.start_note_job(transcription_id, user_id, mode, force=body.force)
     except mem.RecordingActiveError as exc:
         raise _conflict(exc)
     except mem.LiveNoteTooLong as exc:
@@ -3822,6 +3823,8 @@ async def api_reprocess_live_transcription(request: Request,
         raise _service_unavailable(exc)
     if job is None:
         raise HTTPException(status_code=404, detail="Transcription not found.")
+    if job.get("status") == "up_to_date":
+        return JSONResponse(status_code=200, content={"job": job})
     return JSONResponse(status_code=202, content={"job": job})
 
 
