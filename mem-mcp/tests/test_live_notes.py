@@ -1587,11 +1587,14 @@ class TranscriptRegenerationTests(unittest.TestCase):
         )
         job = regenerate("tr-1", "alice")
         # Order matters: a pipeline scheduled before the marks could read the
-        # old blocks in the same pass.
+        # old blocks in the same pass. "all" is what makes the note stage pack
+        # its windows: every segment was just regenerated, so every block is
+        # reopened, and an incremental pass would rewrite the whole note once
+        # per block.
         self.assertEqual(calls, [("mark", "tr-1", "alice"),
-                                 ("schedule", "tr-1", "alice", "unconsumed")])
+                                 ("schedule", "tr-1", "alice", "all")])
         self.assertEqual(job["transcriptionId"], "tr-1")
-        self.assertEqual(job["mode"], "unconsumed")
+        self.assertEqual(job["mode"], "all")
         self.assertEqual(job["status"], "queued")
         self.assertEqual(job["noteId"], "note-1")
         self.assertEqual(job["markedSegments"], 7)

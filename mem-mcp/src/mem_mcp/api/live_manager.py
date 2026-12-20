@@ -3065,11 +3065,13 @@ def schedule_pause_pipeline(transcription_id: str, user_id: str) -> None:
 
 
 def regenerate_transcript(transcription_id: str, user_id: str) -> Optional[dict]:
-    """Redo the transcript from every raw segment, then update the note.
+    """Redo the transcript from every raw segment, then rebuild the note once.
 
     What **Update now** means: the reconstructed text is regenerated from raw
-    evidence and the note is refreshed from the new blocks by the same
-    reconstruct-then-note pipeline a pause runs. Returns a queued
+    evidence and the note is rebuilt from the new blocks once, by the same
+    reconstruct-then-note pipeline a pause runs. The rebuild mode matters:
+    every segment is dirty, so every block is reopened, and an incremental
+    pass would rewrite the whole note once per block. Returns a
     note-job-shaped payload, or None when the transcription is unknown.
     """
     transcription = db_get_transcription(transcription_id, user_id)
@@ -3081,10 +3083,10 @@ def regenerate_transcript(transcription_id: str, user_id: str) -> Optional[dict]
     marked = db_mark_all_segments_dirty(transcription_id, user_id)
     logger.info("live transcript: regenerating %s from %s raw segment(s)",
                 transcription_id, marked)
-    schedule_note_pipeline(transcription_id, user_id, "unconsumed")
+    schedule_note_pipeline(transcription_id, user_id, "all")
     return {
         "transcriptionId": transcription_id,
-        "mode": "unconsumed",
+        "mode": "all",
         "status": "queued",
         "phase": "queued",
         "consumedSegments": 0,
