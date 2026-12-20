@@ -543,6 +543,24 @@ class JsonObjectEscapeTests(unittest.TestCase):
     def test_invalid_escape_is_tolerated(self):
         self.assertEqual(ln._json_object('{"text": "a\\eb"}'), {"text": "a\\eb"})
 
+    def test_escaped_backslash_before_a_letter_is_kept(self):
+        self.assertEqual(ln._json_object(r'{"text": "C:\\Users"}'),
+                         {"text": "C:\\Users"})
+
+    def test_doubled_backslash_before_markdown_is_kept(self):
+        self.assertEqual(ln._json_object(r'{"text": "use \\* for emphasis"}'),
+                         {"text": r"use \* for emphasis"})
+
+    def test_unicode_escape_without_hex_digits_is_tolerated(self):
+        self.assertEqual(ln._json_object(r'{"text": "a \underline b"}'),
+                         {"text": r"a \underline b"})
+
+    def test_valid_unicode_escape_is_kept(self):
+        # `u` is a valid escape starter; only a `\u` without four hex digits
+        # is doubled. Guards against corrupting a real `\uXXXX` escape.
+        self.assertEqual(ln._json_object(r'{"text": "caf\u00e9"}'),
+                         {"text": "café"})
+
     def test_truncated_json_still_fails(self):
         # Not a RED test: this already passed on the base commit. It guards the
         # sanitiser against becoming so tolerant that a cut-off answer parses.

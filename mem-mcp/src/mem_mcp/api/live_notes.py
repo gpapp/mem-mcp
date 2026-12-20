@@ -1008,8 +1008,34 @@ def build_live_prompt(note, segments, referenced, candidates,
 
 
 def _sanitize_json_escapes(payload):
-    """Double a backslash that starts an invalid JSON escape."""
-    return re.sub(r'\\(?!["\\/bfnrtu])', r'\\\\', payload)
+    """Double a backslash that starts an invalid JSON escape.
+
+    A run of backslashes is pairs of literal backslashes when its length is
+    even, so only the last backslash of an odd run can start an escape - and
+    it is doubled only when the next character is not a valid escape opener
+    (or is a \\u without four hex digits after it).
+    """
+    hexdigits = set("0123456789abcdefABCDEF")
+    out = []
+    i, n = 0, len(payload)
+    while i < n:
+        if payload[i] != "\\":
+            out.append(payload[i])
+            i += 1
+            continue
+        j = i
+        while j < n and payload[j] == "\\":
+            j += 1
+        run = j - i
+        nxt = payload[j] if j < n else ""
+        bad = bool(nxt) and run % 2 == 1 and (
+            nxt not in '"\\/bfnrtu'
+            or (nxt == "u" and (len(payload[j + 1:j + 5]) < 4
+                               or any(c not in hexdigits
+                                      for c in payload[j + 1:j + 5]))))
+        out.append("\\" * (run + 1 if bad else run))
+        i = j
+    return "".join(out)
 
 
 def _json_object(raw) -> dict:
