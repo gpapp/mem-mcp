@@ -222,16 +222,104 @@ class LLMCallToolLoopTests(unittest.TestCase):
              "tool_calls": [self._tool_call()]},
             _answer("done"),
         ])
+        snapshots = []
+
+        async def snapshotting(prompt, **kwargs):
+            # Serialize at call time: the recorded history shares its message
+            # dicts with self.messages, so an in-place rewrite after the call
+            # would otherwise be invisible to a shallow comparison.
+            snapshots.append([json.dumps(message)
+                              for message in kwargs["history"]])
+            return await transport(prompt, **kwargs)
+
         call = llm_harness.LLMCall(
             "q", run_tool=lambda name, args: "body",
             refresh_prompt=lambda: "refreshed", max_rounds=1)
 
-        self._run(call, transport)
+        with mock.patch.object(llm_harness, "get_llm_response", snapshotting):
+            asyncio.run(call.run())
 
-        first = transport.calls[0]["history"]
-        second = transport.calls[1]["history"]
+        first, second = snapshots
         self.assertEqual(second[:len(first)], first)
-        self.assertEqual(second[-1], {"role": "user", "content": "refreshed"})
+        self.assertEqual(json.loads(second[-1]),
+                         {"role": "user", "content": "refreshed"})
+
+    def test_an_async_tool_is_awaited(self):
+        transport = _FakeTransport([
+            {"role": "assistant", "content": "",
+             "tool_calls": [self._tool_call()]},
+            _answer("done"),
+        ])
+
+        async def run_tool(name, args):
+            return "async body"
+
+        call = llm_harness.LLMCall("q", run_tool=run_tool, max_rounds=1)
+
+        self.assertEqual(self._run(call, transport), "done")
+        self.assertEqual(transport.calls[1]["history"][-1],
+                         {"role": "tool", "content": "async body"})
+
+    def test_an_async_tool_failure_is_reported_or_raised(self):
+        class StopTool(Exception):
+            pass
+
+        async def boom(name, args):
+            raise ValueError("boom")
+
+        transport = _FakeTransport([
+            {"role": "assistant", "content": "",
+             "tool_calls": [self._tool_call()]},
+            _answer("done"),
+        ])
+        call = llm_harness.LLMCall("q", run_tool=boom, max_rounds=1)
+
+        self.assertEqual(self._run(call, transport), "done")
+        self.assertEqual(transport.calls[1]["history"][-1],
+                         {"role": "tool", "content": "lookup failed: boom"})
+
+        async def stop(name, args):
+            raise StopTool("stop")
+
+        transport = _FakeTransport([
+            {"role": "assistant", "content": "",
+             "tool_calls": [self._tool_call()]},
+            _answer("done"),
+        ])
+        call = llm_harness.LLMCall(
+            "q", run_tool=stop, raise_tool_errors=(StopTool,), max_rounds=1)
+
+        with self.assertRaises(StopTool):
+            self._run(call, transport)
+
+    def test_every_tool_call_in_one_turn_is_appended_in_order(self):
+        first = self._tool_call("first", '{"n": 1}')
+        second = self._tool_call("second", '{"n": 2}')
+        transport = _FakeTransport([
+            {"role": "assistant", "content": "",
+             "tool_calls": [first, second]},
+            _answer("done"),
+        ])
+        seen = []
+
+        def run_tool(name, args):
+            seen.append((name, args))
+            return f"{name} body"
+
+        call = llm_harness.LLMCall("q", run_tool=run_tool, max_rounds=1)
+
+        with self.assertLogs("mem.llm", "INFO") as logs:
+            self.assertEqual(self._run(call, transport), "done")
+
+        self.assertEqual(seen, [("first", {"n": 1}), ("second", {"n": 2})])
+        self.assertEqual(transport.calls[1]["history"][-2:], [
+            {"role": "tool", "content": "first body"},
+            {"role": "tool", "content": "second body"},
+        ])
+        rounds = [line for line in logs.output if "args=" in line]
+        self.assertEqual(len(rounds), 2)
+        self.assertIn("tool first ", rounds[0])
+        self.assertIn("tool second ", rounds[1])
 
     def test_an_empty_refresh_is_not_appended(self):
         transport = _FakeTransport([
@@ -280,10 +368,14 @@ class LLMCallToolLoopTests(unittest.TestCase):
         def boom(name, args):
             raise ValueError("boom")
 
-        call = llm_harness.LLMCall("q", run_tool=boom, max_rounds=1)
-        self.assertEqual(self._run(call, transport), "done")
+        call = llm_harness.LLMCall("q", run_tool=boom, max_rounds=1,
+                                   conversation_id="conv-fail")
+        with self.assertLogs("mem.llm", "WARNING") as logs:
+            self.assertEqual(self._run(call, transport), "done")
         self.assertEqual(transport.calls[1]["history"][-1],
                          {"role": "tool", "content": "lookup failed: boom"})
+        self.assertIn("boom", "\n".join(logs.output))
+        self.assertIn("conv-fail", "\n".join(logs.output))
 
         transport = _FakeTransport([
             {"role": "assistant", "content": "",
@@ -308,10 +400,29 @@ class LLMCallToolLoopTests(unittest.TestCase):
              "tool_calls": [tool_call]},
         ])
         call = llm_harness.LLMCall(
-            "q", run_tool=lambda name, args: "body", max_rounds=1)
+            "q", run_tool=lambda name, args: "body", max_rounds=1,
+            conversation_id="conv-cap")
 
-        self.assertEqual(self._run(call, transport), "last")
+        with self.assertLogs("mem.llm", "INFO") as logs:
+            self.assertEqual(self._run(call, transport), "last")
         self.assertEqual(len(transport.calls), 2)
+        self.assertIn(
+            "tool calls not executed (round cap reached): 1 conversation=conv-cap",
+            "\n".join(logs.output))
+
+        # A model tool call is not dropped silently when no executor is wired.
+        transport = _FakeTransport([
+            {"role": "assistant", "content": "only",
+             "tool_calls": [tool_call]},
+        ])
+        call = llm_harness.LLMCall("q", max_rounds=1,
+                                   conversation_id="conv-none")
+
+        with self.assertLogs("mem.llm", "INFO") as logs:
+            self.assertEqual(self._run(call, transport), "only")
+        self.assertIn(
+            "tool calls not executed (no tool runner): 1 conversation=conv-none",
+            "\n".join(logs.output))
 
     def test_each_tool_round_is_logged_with_the_conversation_id(self):
         transport = _FakeTransport([

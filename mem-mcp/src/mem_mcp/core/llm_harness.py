@@ -107,6 +107,13 @@ class LLMCall:
                         self.messages.append(
                             {"role": "user", "content": refreshed})
                 continue
+            if calls:
+                # Never drop a call silently: say why it was not executed.
+                reason = ("round cap reached" if round_index >= rounds
+                          else "no tool runner")
+                logger.info(
+                    "tool calls not executed (%s): %d conversation=%s",
+                    reason, len(calls), self.conversation_id)
             content = message.get("content") or ""
             return self.parse(content) if self.parse else content
         return ""  # pragma: no cover - the loop always returns inside
@@ -142,7 +149,8 @@ class LLMCall:
         except self.raise_tool_errors:
             raise
         except Exception as exc:  # noqa: BLE001 -- the model is told, not crashed
-            logger.warning("llm harness: tool %s failed: %s", name, exc)
+            logger.warning("llm harness: tool %s failed: %s conversation=%s",
+                           name, exc, self.conversation_id)
             result = f"{name} failed: {exc}"
         if not isinstance(result, str):
             result = str(result)
