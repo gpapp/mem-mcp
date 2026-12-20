@@ -734,6 +734,11 @@ class SegmentWindowPackingTests(unittest.TestCase):
             int(8192 * ln.LIVE_PROMPT_CHARS_PER_TOKEN),
             msg="the cap must actually subtract the 8192-token rebuild reserve")
 
+    def test_note_predict_cap_covers_a_maximal_note(self):
+        self.assertGreaterEqual(
+            ln.note_predict_cap(),
+            ln.estimate_prompt_tokens(ln.LIVE_NOTE_MAX_CHARS) + ln.LIVE_MIN_NUM_PREDICT)
+
 
 class NoteBlockTests(unittest.TestCase):
     """The note is addressed by paragraph number, which is what the tools edit."""
@@ -2792,7 +2797,11 @@ class JobContractTests(unittest.TestCase):
         body = self._segment("_refresh_note")
         self.assertIn("len(prompt) + len(system_prompt)", body)
         self.assertIn("note_system_prompt(", body)
-        self.assertIn("note_tools(include_fact_tools=not general_note,", body)
+        self.assertIn(
+            "tools = [] if rebuilding else note_tools(", body,
+            msg="a rebuild window carries no tools; an incremental one keeps them",
+        )
+        self.assertIn("include_fact_tools=not general_note", body)
         self.assertIn("include_template_tool=True", body)
         self.assertIn("total_chars <= max(int(LIVE_WINDOW) * 2, 12000)", body)
         self.assertIn("windows = [segments]", body)

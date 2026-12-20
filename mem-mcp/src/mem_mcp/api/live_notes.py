@@ -1324,6 +1324,12 @@ def rebuild_window_chars():
     return max(LIVE_WINDOW, int(room * LIVE_PROMPT_CHARS_PER_TOKEN))
 
 
+def note_predict_cap():
+    """Most tokens a note answer needs: a maximal note plus the floor margin."""
+    return (int(LIVE_NOTE_MAX_CHARS / LIVE_PROMPT_CHARS_PER_TOKEN)
+            + LIVE_MIN_NUM_PREDICT)
+
+
 def live_output_budget(prompt_chars, context_tokens=None, min_predict=None,
                        history_chars=0) -> dict:
     """How many output tokens are left after the prompt and history.

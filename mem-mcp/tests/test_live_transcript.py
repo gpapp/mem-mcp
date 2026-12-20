@@ -4806,6 +4806,7 @@ class _NoteJobHarness:
             blocks_to_note_segments=lt.blocks_to_note_segments,
             segment_windows=ln.segment_windows,
             rebuild_window_chars=ln.rebuild_window_chars,
+            note_predict_cap=ln.note_predict_cap,
             build_note_response_format=ln.build_note_response_format,
             logger=self.logger(),
             publish_db_event=self.publish,
@@ -5074,6 +5075,30 @@ class NoteFromTranscriptTests(unittest.TestCase):
             [{"b1": 2}, {"b2": 3}],
         )
 
+    def test_rebuild_windows_carry_no_tools(self):
+        harness = _NoteJobHarness(
+            [block("b1", 1, 0, "hello", source_ids=["s1"])],
+            note={"id": "note-1", "name": "Live notes", "text": ""})
+        harness.run_job(harness.namespace(), mode="all")
+        self.assertTrue(harness.calls)
+        self.assertTrue(all(call["tools"] is None for call in harness.calls))
+
+    def test_incremental_windows_keep_tools(self):
+        harness = _NoteJobHarness(
+            [block("b1", 1, 0, "hello", source_ids=["s1"])],
+            note={"id": "note-1", "name": "Live notes", "text": ""})
+        harness.run_job(harness.namespace())
+        self.assertTrue(harness.calls[0]["tools"])
+
+    def test_rebuild_window_answer_is_capped(self):
+        harness = _NoteJobHarness(
+            [block("b1", 1, 0, "hello", source_ids=["s1"])],
+            note={"id": "note-1", "name": "Live notes", "text": ""})
+        namespace = harness.namespace()
+        namespace["note_predict_cap"] = lambda: 1234
+        harness.run_job(namespace, mode="all")
+        self.assertEqual(harness.calls[0]["num_predict"], 1234)
+
     def _two_window_blocks(self, unnoted=False):
         """Two blocks that cannot share one pinned rebuild window."""
         # 10000 chars each: one fits a 12000-char rebuild window, two do not,
@@ -5086,6 +5111,16 @@ class NoteFromTranscriptTests(unittest.TestCase):
             {**block("b2", 2, 10, "y" * 10000, source_ids=["s2"]),
              "modifiedRevision": modified, "notedRevision": noted},
         ]
+
+    def test_rebuild_windows_share_one_prefix(self):
+        harness = _NoteJobHarness(
+            self._two_window_blocks(),
+            note={"id": "note-1", "name": "Live notes", "text": ""})
+        harness.run_job(harness.namespace(), mode="all")
+        self.assertGreaterEqual(len(harness.calls), 2)
+        first, second = harness.calls[0], harness.calls[1]
+        self.assertEqual(first["system"], second["system"])
+        self.assertEqual(first["tools"], second["tools"])
 
     @staticmethod
     def _wall_reply():

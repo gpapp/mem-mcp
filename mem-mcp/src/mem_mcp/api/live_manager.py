@@ -79,6 +79,7 @@ from live_notes import (
     live_output_budget,
     load_note_template,
     note_blocks,
+    note_predict_cap,
     note_reference_fallback,
     note_structure_problem,
     parse_note_json,
@@ -4546,11 +4547,18 @@ async def _refresh_note(job: dict) -> None:
                 max_chars=max(LIVE_NOTE_MAX_CHARS, len(text) + 1),
             )
 
-        tools = note_tools(include_fact_tools=not general_note,
-                           include_template_tool=True)
+        # A rebuild is a full rewrite: every tool round re-sends the whole prompt,
+        # and template selection already ran before the loop. No tools also keeps
+        # the request prefix (system message, tools) identical across windows so
+        # the server can reuse its KV cache.
+        tools = [] if rebuilding else note_tools(
+            include_fact_tools=not general_note, include_template_tool=True)
+        window_budget = budget["budget"]
+        if rebuilding:
+            window_budget = min(window_budget, note_predict_cap())
         try:
             result = await _call_live_llm(
-                job, prompt, system_prompt, budget["budget"],
+                job, prompt, system_prompt, window_budget,
                 model=LARGE_MODEL, base_url=LARGE_LLM_URL,
                 parse=parse_answer,
                 response_format=build_note_response_format(),
