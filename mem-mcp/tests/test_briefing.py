@@ -249,6 +249,14 @@ class ManagerSourceTests(unittest.TestCase):
         self.assertIn("timeout=BRIEF_TIMEOUT", call,
                       msg="the brief's short bound must survive the move; the "
                           "transport default is a background pass's budget")
+        self.assertIn("num_predict=BRIEF_MAX_TOKENS", call,
+                      msg="the brief's answer is capped: a runaway decode must "
+                          "not eat the whole timeout")
+
+    def test_the_brief_timeout_defaults_to_the_background_budget(self):
+        self.assertIn('MEM_BRIEF_TIMEOUT") or "300.0"', self.manager,
+                      msg="a 120 s default times out a large-model brief; the "
+                          "transport's 300 s background budget is the floor")
 
     def test_the_brief_is_cached_on_the_vault_fingerprint(self):
         body = _function_body(self.manager, "db_build_brief")

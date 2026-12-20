@@ -774,11 +774,12 @@ imports and *calls* `group_facts_by_category`, `summarise`, `gaps`, `render`,
   nothing recorded is exactly when the gap list is worth reading, so the `📋 Brief`
   button is rendered before the "Open items" block rather than inside it.
 
-`MEM_SMALL_MODEL` (empty = `MEM_SMALL_MODEL`), `MEM_BRIEF_TIMEOUT` (120 s — the
-first LLM surface in this app sized for someone standing in a corridor rather
-than for a background pass) and `MEM_BRIEF_MEETINGS` (8) tune it. All three are
-in `.env.example` *and* the compose `environment:` block, because a documented
-knob that does not reach the container is not a knob.
+`MEM_SMALL_MODEL` (empty = `MEM_SMALL_MODEL`), `MEM_BRIEF_TIMEOUT` (300 s - the
+brief runs on the large model, whose answers have taken 60-120 s, so it uses
+the background budget) and `MEM_BRIEF_MEETINGS` (8) tune it; the answer is
+capped (`BRIEF_MAX_TOKENS`) so a runaway decode cannot eat the timeout. The
+knobs are in `.env.example` *and* the compose `environment:` block, because a
+documented knob that does not reach the container is not a knob.
 
 `skills/meeting-prep.md` walks the same five steps by hand with existing tools,
 so the workflow is useful without the endpoint and the endpoint has a written

@@ -28,11 +28,15 @@ from llm_harness import LLMCall
 # scoped history, and the small tier timed out on it.
 BRIEF_MODEL = LARGE_MODEL
 
-# The brief is a prompt in front of a person about to walk into a room, so it
-# gets its own, shorter budget. The background passes can wait 300 s; someone
-# standing in a corridor cannot. It is still long enough for a cold model load
-# on the CPU path, which is the slow case that actually happens.
-BRIEF_TIMEOUT = float(os.getenv("MEM_BRIEF_TIMEOUT") or "120.0")
+# The brief runs on the large model now: one answer has taken 60-120 s there,
+# and a tool-capable brief adds rounds on top, so it uses the background budget
+# by default. It stays its own knob because someone waiting in a corridor may
+# want to trim it back down.
+BRIEF_TIMEOUT = float(os.getenv("MEM_BRIEF_TIMEOUT") or "300.0")
+
+# A brief is a page, not the archive: cap the answer so a runaway decode cannot
+# spend the whole timeout before the fallback would have been rendered.
+BRIEF_MAX_TOKENS = 2500
 
 # How many recent meetings a brief shows. The section exists to orient the
 # reader, not to be the archive; the diary tab is the archive.
@@ -200,6 +204,7 @@ async def db_build_brief(client_id: str, user_id: str, context_id: str = None,
                 model=BRIEF_MODEL,
                 base_url=LARGE_LLM_URL,
                 timeout=BRIEF_TIMEOUT,
+                num_predict=BRIEF_MAX_TOKENS,
                 label="brief",
             ).run()
             markdown = briefing.polish(reply, fallback)
