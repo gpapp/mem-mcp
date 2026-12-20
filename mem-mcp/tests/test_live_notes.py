@@ -2798,8 +2798,9 @@ class JobContractTests(unittest.TestCase):
         self.assertIn("len(prompt) + len(system_prompt)", body)
         self.assertIn("note_system_prompt(", body)
         self.assertIn(
-            "tools = [] if rebuilding else note_tools(", body,
-            msg="a rebuild window carries no tools; an incremental one keeps them",
+            "tools = note_tools(", body,
+            msg="every window carries the same tools: a tool call must be "
+                "honored, never dropped",
         )
         self.assertIn("include_fact_tools=not general_note", body)
         self.assertIn("include_template_tool=True", body)

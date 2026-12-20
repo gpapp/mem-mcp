@@ -4578,11 +4578,12 @@ async def _refresh_note(job: dict) -> None:
                 max_chars=max(LIVE_NOTE_MAX_CHARS, len(text) + 1),
             )
 
-        # A rebuild is a full rewrite: every tool round re-sends the whole prompt,
-        # and template selection already ran before the loop. No tools also keeps
-        # the request prefix (system message, tools) identical across windows so
-        # the server can reuse its KV cache.
-        tools = [] if rebuilding else note_tools(
+        # Every window gets the same tools: a tool call the model makes must be
+        # honored and logged, never silently dropped. Stripping tools on a
+        # rebuild turned the mandated load_note_template call into an answer
+        # with no note text. The tools list is identical across windows, so the
+        # request prefix stays stable and the server can reuse its KV cache.
+        tools = note_tools(
             include_fact_tools=not general_note, include_template_tool=True)
         window_budget = budget["budget"]
         if rebuilding:
