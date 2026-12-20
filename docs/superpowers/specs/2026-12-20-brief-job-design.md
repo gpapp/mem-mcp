@@ -52,8 +52,11 @@ lookups, continuing).
 
 ## Anti-goals
 
-- A tool result leaking a fact or diary entry from another engagement or another
-  user.
+- A tool result returning a record the user cannot read - one outside the scoped
+  client/project or not owned/shared with the user. Records shared with the
+  user are in scope exactly as they already are in the brief's material (the
+  allowed-id set comes from `db_client_items` / `db_context_items`, which
+  include them read-only).
 - The modal showing a status that is not what the job is doing (a fabricated
   spinner, a polled stale phase).
 - Blocking an open recording: an LLM call must never run while a recording
@@ -65,9 +68,17 @@ lookups, continuing).
 
 - **The Brief panel is a read someone reads in a corridor**: a model failure
   degrades to the plain brief, never a 503.
-- **Audio priority**: every model call of the brief job goes through the
-  existing live-priority gate. While a recording is open the job waits at the
-  gate (announcing a waiting phase) and resumes when it closes.
+- **Audio priority**: every model call and every tool call of the brief job goes
+  through the existing live-priority gate (`LIVE_GATE`). While a recording is
+  open the job waits at the gate (announcing phase `waiting`: "Waiting for the
+  recording to finish…") and resumes when the gate releases. If a recording
+  starts *during* a call, the gate cancels that in-flight call (the same
+  `register_llm_cancel` hook live notes use); the job catches the cancellation,
+  announces `waiting` and redoes that call once the recording ends - it never
+  degrades because of a recording. Because a note job may hold a cancel hook at
+  the same time, the gate's single per-user callback becomes a list (each call
+  registers its own, clears only its own on exit; `begin_recording` invokes and
+  clears all of them).
 - **Exact prefix caching**: the harness conversation is append-only; tools and
   system prompt are identical across rounds, so llama.cpp/llama-swap can reuse
   the prefix across tool rounds.
@@ -112,6 +123,13 @@ lookups, continuing).
 - The model may make tool calls to fetch other information.
 - The status shown on screen must stay in sync with what the model is doing,
   e.g. "Processing events and facts", "Performing lookups", "Continuing".
+- **If a recording starts while the brief runs, it pauses and resumes**: the
+  in-flight call is cancelled at the gate, the modal shows "Waiting for the
+  recording to finish…", and the brief redoes that call when the recording ends.
+- **`GET /api/.../brief` becomes the job-state read** (200 result / 202 running
+  job / 404 nothing); `POST` on the same paths starts or joins a job. The two
+  agent skills (`skills/vault-orientation.md`, `skills/meeting-prep.md`) and
+  `docs/features.md` are updated to describe the POST-then-GET flow.
 
 ## How it works
 
@@ -163,7 +181,17 @@ The model gets read-only, scope-bound tools:
 - `briefing.SYSTEM_PROMPT` changes from "use ONLY the material supplied" to
   "use only the material supplied and the results of your lookup tools", and
   `build_prompt` names the window start date and says lookups are available
-  for older material. The output contract (JSON note unchanged) is untouched.
+  for older material. The output contract is unchanged: the model's answer is
+  Markdown, polished through `briefing.polish(reply, fallback)`; no
+  `response_format` is sent.
+- **Gate before every model or tool call** (builder check): the scoped
+  `db_search_memories` / `db_search_diary` tools can themselves make an
+  internal LLM call (query rewrite) or embedding call, so the audio gate is
+  checked before each tool call as well as before the main model call.
+- **Layering**: the job registry, the gate wait/cancel hook and the SSE
+  announcement live in an `api/` module (`api/brief_jobs.py`, or an existing
+  api module if smaller); `domain/brief_manager.py` stays pure and takes the
+  hook and `on_phase` as injected callables, importing nothing from `api/`.
 
 ### 3. Phases and SSE
 
@@ -200,18 +228,31 @@ the round count), and when finished. The sync (non-job) path passes none.
   scope. If a fresh cached brief exists and `refresh` is not set, they return
   200 with that result (no job). Otherwise 202 with the job payload (`jobId`,
   `status`, `phase`, `detail`, ...).
-- `GET` on the same two paths is the resync/state read: 200 with the fresh
-  cached/finished result, 202 with the running job payload, or 404 when there
-  is neither. It never starts work and never polls a phase (the 202 payload is
-  a snapshot; live updates arrive by SSE).
-- The job runs `db_build_brief(..., force=True, on_phase=...)`; on success
-  the node is cached under the fingerprint read at the start (as today), the
-  job is marked `done` and the result event is announced. A model failure
-  still yields the degraded fallback with status `done` (degraded note);
-  an unexpected failure marks the job `error` with the message and still
-  falls back to the plain brief in the result.
-- Before each model call the job waits on the live-priority gate when a
-  recording is open (phase `waiting`), then proceeds when the gate releases.
+- `GET` on the same two paths is the state read for resync and for agents: 200
+  with the fresh cached/finished result (`{markdown, degraded, scope, name,
+  cached:true}` or the finished job's result), 202 with the running job
+  payload, or 404 when there is neither. It never starts work and never polls a
+  phase (the 202 payload is a snapshot; live updates arrive by SSE). The two
+  agent skills and `docs/features.md` are updated to the POST-then-GET flow
+  (an agent POSTs to start, then GETs until 200 or 404).
+- The job runs `db_build_brief(..., force=True, on_phase=..., gate_hook=...)`;
+  on success the result is cached under the fingerprint read at the start (as
+  today), the job is marked `done` and the result event is announced. A model
+  failure still yields the degraded fallback, cached under that fingerprint as
+  today (reopening shows the plain brief, not another 300 s attempt) and the
+  job finishes `done` degraded. An unexpected exception marks the job `error`
+  with its message, caches nothing, and the modal shows the error text.
+- Before each model call and each tool call the job waits on the live-priority
+  gate when a recording is open (phase `waiting`), then proceeds when the gate
+  releases. If a recording starts mid-call the gate invokes the job's cancel
+  hook (`register_llm_cancel`, as live notes do at `live_manager.py:3861-3869`);
+  the job catches the cancellation, announces `waiting`, waits until the
+  recording ends and redoes that step. The job never reports degraded or error
+  because of a recording. `LivePriorityGate` (`api/live_notes.py:1793`) holds
+  one cancel callback per user today; it becomes a small set keyed per
+  registration (register returns/accepts a token, clear removes only its own,
+  `begin_recording` invokes and clears all) so a brief and a note job can be in
+  flight together without one overwriting the other's hook.
 
 ### 5. Dashboard
 
@@ -233,15 +274,30 @@ the round count), and when finished. The sync (non-job) path passes none.
 `docs/critical-config.md`. `MEM_BRIEF_TIMEOUT` (300 s, per model call) and
 `MEM_BRIEF_MEETINGS` (8) keep their meaning.
 
+## Builder-check dispositions
+
+- Cache/fingerprint timing, error vs degraded caching: answered in section 4.
+- Scope set for tool filtering (shared records included): answered in
+  Anti-goals.
+- Output contract wording (Markdown through `polish`, no JSON/`response_format`):
+  corrected in section 2.
+- Gate coverage of tool-internal LLM calls, and layering (domain module takes
+  injected hooks): answered in section 2.
+- Open (human partner) - answered: pause and resume on a recording; `GET`
+  becomes the job-state read and the skills/docs follow it.
+
 ## What is left to the builder
 
 - Exact payload field names and the job pruning bound.
 - The precise formatting of each tool result and how the fact body is added.
-- Cache write timing (fingerprint at job start is proposed).
+- `LivePriorityGate`'s cancel callback list: API for per-call registration and
+  clearing, with tests that two registered hooks are both invoked and one
+  clear does not remove the other's.
 - Tests: material window and attached-facts query; each tool (scope filter,
   unknown tool/args, truncation); phases fired in order through `on_phase`;
   the job registry (start, join, prune, error, degrade); routes (200 cached /
-  202 job / GET snapshot); the dashboard (POST, SSE handler, status text per
-  phase, degraded note); source pins for the new knobs in `.env.example` and
-  the compose environment block (`tests.test_env_wiring`), and
+  202 job / GET snapshot); pause/resume on a recording starting mid-call (the
+  call is redone, not degraded); the dashboard (POST, SSE handler, status text
+  per phase, degraded note); source pins for the new knobs in `.env.example`
+  and the compose environment block (`tests.test_env_wiring`), and
   `docs/critical-config.md`.
