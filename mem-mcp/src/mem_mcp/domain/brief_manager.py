@@ -198,6 +198,7 @@ async def db_build_brief(client_id: str, user_id: str, context_id: str = None,
                 system=briefing.SYSTEM_PROMPT,
                 model=BRIEF_MODEL,
                 base_url=SMALL_LLM_URL,
+                timeout=BRIEF_TIMEOUT,
                 label="brief",
             ).run()
             markdown = briefing.polish(reply, fallback)

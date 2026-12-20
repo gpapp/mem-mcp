@@ -38,16 +38,17 @@ class LLMCall:
     messages: list
 
     def __init__(self, prompt, *, system="", model="", base_url="", options=None,
-                 num_predict=0, tools=None, run_tool=None, refresh_prompt=None,
-                 parse=None, response_format=None, history_seed=None,
-                 label="", max_rounds=0, raise_tool_errors=(),
-                 conversation_id=""):
+                 num_predict=0, timeout=None, tools=None, run_tool=None,
+                 refresh_prompt=None, parse=None, response_format=None,
+                 history_seed=None, label="", max_rounds=0,
+                 raise_tool_errors=(), conversation_id=""):
         self.prompt = prompt
         self.system = system
         self.model = model
         self.base_url = base_url
         self.options = dict(options or {})
         self.num_predict = num_predict
+        self.timeout = timeout
         self.tools = list(tools) if tools else None
         self.run_tool = run_tool
         self.refresh_prompt = refresh_prompt
@@ -85,6 +86,7 @@ class LLMCall:
                 history=list(self.messages), return_message=True,
                 conversation_id=self.conversation_id,
                 **({"label": self.label} if self.label else {}),
+                **({"timeout": self.timeout} if self.timeout is not None else {}),
                 **({"format": self.response_format}
                    if self.response_format is not None else {}),
                 **({"tools": self.tools} if self.tools else {}),

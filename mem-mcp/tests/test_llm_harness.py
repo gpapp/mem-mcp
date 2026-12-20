@@ -103,6 +103,24 @@ class LLMCallCoreTests(unittest.TestCase):
         self.assertNotIn("format", sent)
         self.assertNotIn("tools", sent)
 
+    def test_the_timeout_is_forwarded_when_set(self):
+        transport = _FakeTransport([_answer("done")])
+        call = llm_harness.LLMCall("q", timeout=12.5)
+
+        self._run(call, transport)
+
+        self.assertEqual(transport.calls[0]["timeout"], 12.5)
+
+    def test_no_timeout_is_sent_when_unset(self):
+        # The transport's own default is the right budget for a background
+        # call; only a caller with a shorter bound passes one.
+        transport = _FakeTransport([_answer("done")])
+        call = llm_harness.LLMCall("q")
+
+        self._run(call, transport)
+
+        self.assertNotIn("timeout", transport.calls[0])
+
     def test_the_response_format_is_forwarded_when_set(self):
         schema = {"type": "object", "properties": {"note": {"type": "string"}}}
         transport = _FakeTransport([_answer(json.dumps({"note": "n"}))])
