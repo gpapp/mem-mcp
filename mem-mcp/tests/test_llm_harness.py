@@ -84,7 +84,7 @@ class LLMCallCoreTests(unittest.TestCase):
             {"role": "user", "content": "earlier"},
             {"role": "user", "content": "now"},
         ])
-        self.assertEqual(call.messages, transport.calls[0]["history"])
+        self.assertIsNot(transport.calls[0]["history"], call.messages)
 
     def test_the_call_forwards_its_settings(self):
         transport = _FakeTransport([_answer("done")])
@@ -101,6 +101,7 @@ class LLMCallCoreTests(unittest.TestCase):
                          {"num_ctx": 65536, "temperature": 0.2})
         self.assertTrue(sent["return_message"])
         self.assertNotIn("format", sent)
+        self.assertNotIn("tools", sent)
 
     def test_the_response_format_is_forwarded_when_set(self):
         schema = {"type": "object", "properties": {"note": {"type": "string"}}}
@@ -112,14 +113,18 @@ class LLMCallCoreTests(unittest.TestCase):
         self.assertEqual(transport.calls[0]["format"], schema)
 
     def test_the_conversation_id_is_generated_and_forwarded(self):
-        transport = _FakeTransport([_answer("done")])
+        transport = _FakeTransport([_answer("done"), _answer("again")])
         call = llm_harness.LLMCall("q")
 
+        self._run(call, transport)
         self._run(call, transport)
 
         self.assertRegex(call.conversation_id, re.compile(r"^[0-9a-f]{32}$"))
         self.assertEqual(transport.calls[0]["conversation_id"],
                          call.conversation_id)
+        # The id belongs to the instance: a second run() must not regenerate it.
+        self.assertEqual(transport.calls[1]["conversation_id"],
+                         transport.calls[0]["conversation_id"])
 
     def test_a_supplied_conversation_id_is_kept(self):
         transport = _FakeTransport([_answer("done")])
