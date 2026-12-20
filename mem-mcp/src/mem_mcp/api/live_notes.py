@@ -1794,11 +1794,12 @@ class LivePriorityGate:
     """Per-user recording state and the generation counter that preempts jobs.
 
     A note job registers a cancellation callback **only while it is inside the
-    LLM call**. `begin_recording` invokes that callback and clears it, so audio
-    starting during generation stops the model run; audio starting during the
-    commit does not, because the commit is the moment Qdrant and Neo4j must not
-    be torn apart. The caller shields the commit and re-checks the generation
-    immediately before it.
+    LLM call**. Hooks are per registration: several concurrent model/tool calls
+    can each register their own. `begin_recording` invokes every registered
+    callback once and clears the list, so audio starting during generation
+    stops the model run; audio starting during the commit does not, because the
+    commit is the moment Qdrant and Neo4j must not be torn apart. The caller
+    shields the commit and re-checks the generation immediately before it.
 
     The counter exists because a callback can race: a job that was between two
     windows when the recording began has no cancellation registered, so it
@@ -1821,7 +1822,7 @@ class LivePriorityGate:
             raise ValueError("Live notes priority needs a user")
         state = self._state.get(user)
         if state is None:
-            state = {"recording": False, "generation": 0, "cancel_llm": None}
+            state = {"recording": False, "generation": 0, "cancel_llm": []}
             self._state[user] = state
         return state
 
@@ -1831,13 +1832,13 @@ class LivePriorityGate:
             state["recording"] = True
             if self._background_summarize:
                 generation = state["generation"]
-                callback = None
+                callbacks = []
             else:
                 state["generation"] += 1
-                callback = state["cancel_llm"]
-                state["cancel_llm"] = None
+                callbacks = list(state["cancel_llm"])
+                state["cancel_llm"].clear()
                 generation = state["generation"]
-        if callback is not None:
+        for callback in callbacks:
             try:
                 callback()
             except Exception:  # noqa: BLE001 -- audio must not fail on a job's bug
@@ -1919,17 +1920,23 @@ class LivePriorityGate:
             )
 
     def register_llm_cancel(self, user_id, callback) -> bool:
-        """Register the LLM-phase cancel hook. False when audio already started."""
+        """Register a per-call LLM-phase cancel hook. False when audio already started."""
         with self._lock:
             state = self._entry(user_id)
             if state["recording"] and not self._background_summarize:
                 return False
             if not self._background_summarize:
-                state["cancel_llm"] = callback
+                state["cancel_llm"].append(callback)
             return True
 
     def clear_llm_cancel(self, user_id, callback=None) -> None:
+        """Remove one registered hook, or all when ``callback`` is None."""
         with self._lock:
             state = self._entry(user_id)
-            if callback is None or state["cancel_llm"] is callback:
-                state["cancel_llm"] = None
+            if callback is None:
+                state["cancel_llm"].clear()
+            else:
+                state["cancel_llm"][:] = [
+                    registered for registered in state["cancel_llm"]
+                    if registered is not callback
+                ]

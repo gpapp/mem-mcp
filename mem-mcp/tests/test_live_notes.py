@@ -966,6 +966,40 @@ class PriorityGateTests(unittest.TestCase):
         self.gate.begin_recording("alice")
         self.assertEqual(calls, ["first"])
 
+    def test_two_hooks_are_both_invoked(self):
+        calls = []
+        self.assertTrue(self.gate.register_llm_cancel("u1", lambda: calls.append("a")))
+        self.assertTrue(self.gate.register_llm_cancel("u1", lambda: calls.append("b")))
+        self.gate.begin_recording("u1")
+        self.assertCountEqual(calls, ["a", "b"])
+
+    def test_clearing_one_hook_keeps_the_other(self):
+        calls = []
+        a = lambda: calls.append("a")
+        b = lambda: calls.append("b")
+        self.gate.register_llm_cancel("u1", a)
+        self.gate.register_llm_cancel("u1", b)
+        self.gate.clear_llm_cancel("u1", a)
+        self.gate.begin_recording("u1")
+        self.assertEqual(calls, ["b"])
+
+    def test_begin_clears_all_hooks(self):
+        calls = []
+        self.gate.register_llm_cancel("u1", lambda: calls.append("a"))
+        self.gate.register_llm_cancel("u1", lambda: calls.append("b"))
+        self.gate.begin_recording("u1")
+        self.gate.end_recording("u1")
+        self.gate.begin_recording("u1")
+        self.assertEqual(sorted(calls), ["a", "b"])
+
+    def test_clear_all_removes_every_hook(self):
+        calls = []
+        self.gate.register_llm_cancel("u1", lambda: calls.append("a"))
+        self.gate.register_llm_cancel("u1", lambda: calls.append("b"))
+        self.gate.clear_llm_cancel("u1")
+        self.gate.begin_recording("u1")
+        self.assertEqual(calls, [])
+
     def test_a_failing_hook_cannot_block_recording(self):
         def boom():
             raise RuntimeError("job bug")
