@@ -53,8 +53,13 @@ asking what is *different* since the last time they looked.
 
 ## Use the Brief, or Follow It By Hand
 
-The dashboard's client/project brief (and `GET /api/clients/{id}/brief` /
-`GET /api/contexts/{id}/brief`) does all five steps and writes the page.
+The dashboard's client/project brief does all five steps and writes the page.
+Start it with `POST /api/clients/{id}/brief` (or `POST /api/contexts/{id}/brief`);
+`?refresh=1` forces a fresh one instead of the cached answer. The POST answers
+200 with the brief JSON, or 202 with a job (`jobId`, `phase`) when the brief is
+being built. `GET` the same path reads state - 200 result, 202 running, 404
+none - so an agent POSTs once and GETs until 200.
+
 Prefer it: it renders the same material whether or not the model is available,
 so a model outage costs polish and not information.
 

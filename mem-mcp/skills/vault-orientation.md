@@ -89,8 +89,12 @@ sharing an id are one entry, not a duplicate.
    engagement?
 3. `list_diary_entries` — what meetings exist, newest first?
 4. `list_action_items` — what is owed, by whom, and what is overdue?
-5. The client/project brief in the dashboard (`GET /api/clients/{id}/brief`) — one
-   page: where it stands, what is open, what is known, and what is missing.
+5. The client/project brief in the dashboard (`POST /api/clients/{id}/brief`,
+   or `/api/contexts/{id}/brief`; `?refresh=1` forces a fresh one) — one page:
+   where it stands, what is open, what is known, and what is missing. The POST
+   answers 200 with the brief JSON or 202 with a job (`jobId`, `phase`); `GET`
+   the same path reads state (200 result / 202 running / 404 none), so an agent
+   POSTs once and GETs until 200.
 6. `client_timeline("<client>")` — the same engagement as a story, month by
    month.
 

@@ -731,9 +731,47 @@ into an empty list. Every filter therefore contributes a condition to one
 
 ### Meeting-Prep Brief
 
-The dashboard brief and `GET /api/clients/{id}/brief` answer the question a consultant
+The dashboard brief and the brief endpoints answer the question a consultant
 asks most: *what do I need to know before I walk into this room?* It is a **read**
 that composes reads — no new storage, no extraction, no write path.
+
+**The brief is a job: `POST` starts or joins it, `GET` only reads its state.**
+`POST /api/clients/{id}/brief` (or `/api/contexts/{id}/brief`) answers 200 with a
+fresh cached brief, or 202 with the job payload (`jobId`, `status`, `phase`, ...)
+when it starts one; `?refresh=1` skips the cache read but still joins a job
+already running for the same scope, because asking twice must never run two
+model passes over the same material. `GET` on the same path never starts work:
+200 with the result, 202 with the running job, 404 when there is neither. An
+agent POSTs once and GETs until 200.
+
+**The material is a window; the tools reach past it.** The brief starts from the
+diary entries of the last `MEM_BRIEF_WINDOW_DAYS` (60) days, newest first and
+capped by `MEM_BRIEF_MEETINGS`, plus only the facts those entries mention
+(`MEM_BRIEF_FACTS`, 40, over the `MENTIONS` edge) and the scope's open
+commitments. The model gets six read-only, scope-bound tools for anything older
+or not attached: `search_facts`, `get_fact`, `search_diary`, `get_diary_entry`,
+`list_action_items` and `stakeholder_roster`. Every result is confined to the
+caller's own scope (shared records included, exactly as the material read
+resolves them): a search is filtered to the scope's id sets, a by-id tool
+rejects an id outside them, and an unknown tool or bad argument is an error
+string the model can recover from inside the same round — never an exception out
+of the loop. One result is cut at `BRIEF_TOOL_RESULT_CHARS` (4000) with the cut
+marked, and `MEM_BRIEF_TOOL_ROUNDS` (4) bounds the tool rounds on top of the
+first answer.
+
+**Phases arrive over SSE; nothing polls them.** The job announces itself on the
+existing `/api/events` stream as event `brief_job`: `gathering` (processing
+events and facts), `writing`, `looking_up` (a tool call; `detail` names the tool
+and its argument), `continuing` (a round closed; `rounds` counts them), `waiting`
+(a recording is open) and `done`. The dashboard modal shows the phase as its
+status line and renders the Markdown result on `done`; a reconnect resyncs with
+the GET.
+
+**Audio priority is absolute.** No model or tool call runs while a recording is
+open: the job shows `waiting` and sleeps until it closes. A recording that
+starts mid-call cancels the call, the job shows `waiting`, and the same step is
+redone when the recording ends. A recording never causes a degraded answer or
+an error.
 
 **`briefing.py` is stdlib-only with zero imports.** That is not tidiness: the
 layout rules are the part worth testing, and `brief_manager.py` reaches four
@@ -747,7 +785,11 @@ imports and *calls* `group_facts_by_category`, `summarise`, `gaps`, `render`,
 - **A model failure degrades, it never raises.** `db_build_brief` renders first
   and asks second; the answer is caught and the plain brief is served with
   `degraded: True`, which the modal states in a line above the document. A 503 on
-  the way into a meeting is worse than an unpolished list.
+  the way into a meeting is worse than an unpolished list. The job finishes
+  `done` degraded and caches that answer, so reopening shows the plain brief
+  instead of another model pass. An *unexpected* job error is different: the job
+  ends `error` with its message, announces it and caches nothing, so a later GET
+  is 404 and a later POST starts fresh.
 - **`polish` has a length floor, not a quality bar.** Under 80 characters it
   returns the fallback, which catches `""` and `"Here is the brief:"` and nothing
   else. A terse brief is still a brief.
@@ -763,10 +805,12 @@ imports and *calls* `group_facts_by_category`, `summarise`, `gaps`, `render`,
   already answers "has anything changed" for the scheduled backup, so the brief
   reuses it rather than inventing a second answer; an unreadable fingerprint is
   the empty string and never matches, so a store that cannot be reached rebuilds
-  instead of serving a stale document. `refresh=1` drops it explicitly.
+  instead of serving a stale document. `refresh=1` drops it explicitly, and a
+  job's result is cached under the fingerprint it read at its start.
 - **A project brief names the client.** A project id is not enough — "Where this
-  stands" leads with the client — so `GET /api/contexts/{id}/brief` resolves the
-  parent through `db_list_clients` when the caller does not send `clientId`.
+  stands" leads with the client — so both `/api/contexts/{id}/brief` routes
+  resolve the parent through `db_list_clients` when the caller does not send
+  `clientId`.
 - **An unknown client is refused, not fuzzy-matched into the nearest one.** The
   brief names the client at the top and gets read out loud. The MCP tool answers
   with the known clients so the caller can retry.
@@ -774,12 +818,15 @@ imports and *calls* `group_facts_by_category`, `summarise`, `gaps`, `render`,
   nothing recorded is exactly when the gap list is worth reading, so the `📋 Brief`
   button is rendered before the "Open items" block rather than inside it.
 
-`MEM_SMALL_MODEL` (empty = `MEM_SMALL_MODEL`), `MEM_BRIEF_TIMEOUT` (300 s - the
-brief runs on the large model, whose answers have taken 60-120 s, so it uses
-the background budget) and `MEM_BRIEF_MEETINGS` (8) tune it; the answer is
-capped (`BRIEF_MAX_TOKENS`) so a runaway decode cannot eat the timeout. The
-knobs are in `.env.example` *and* the compose `environment:` block, because a
-documented knob that does not reach the container is not a knob.
+Five `MEM_BRIEF_*` knobs tune it: `MEM_BRIEF_TIMEOUT` (300 s - the brief runs on
+the large model, whose answers have taken 60-120 s, and tool rounds add on top,
+so it uses the background budget), `MEM_BRIEF_MEETINGS` (8, in-window meetings
+rendered), `MEM_BRIEF_WINDOW_DAYS` (60, how far back the default material
+reaches), `MEM_BRIEF_FACTS` (40, facts attached to those meetings) and
+`MEM_BRIEF_TOOL_ROUNDS` (4, tool rounds on top of the first answer). The answer
+is capped (`BRIEF_MAX_TOKENS`, 2500) so a runaway decode cannot eat the
+timeout. The knobs are in `.env.example` *and* the compose `environment:` block,
+because a documented knob that does not reach the container is not a knob.
 
 `skills/meeting-prep.md` walks the same five steps by hand with existing tools,
 so the workflow is useful without the endpoint and the endpoint has a written

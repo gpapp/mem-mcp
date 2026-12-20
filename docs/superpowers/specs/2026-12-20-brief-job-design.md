@@ -1,6 +1,6 @@
 # Brief as a scoped, tool-using job with live status
 
-**Status:** awaiting approval
+**Status:** approved and shipped
 **Date:** 2026-12-20
 
 ## Intent and why

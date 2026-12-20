@@ -19,6 +19,7 @@ mem-mcp/
 ├── timeline_manager.py    # One engagement's story: meetings, decisions, closed commitments, facts
 ├── roster_manager.py      # Stakeholder roster: People facts, their mentions, last-seen
 ├── brief_manager.py       # Assembles a brief's material, then has the model polish it
+├── brief_jobs.py          # The brief as a background job: registry, SSE phases, audio gate
 ├── migrate_client_context.py  # One-time migration: Client/Project facts → Client/Context nodes
 ├── mcp_tools.py           # FastMCP tool definitions
 ├── mcp_skills.py          # MCP prompts and resource definitions for skills
