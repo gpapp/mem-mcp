@@ -1517,10 +1517,15 @@ Two consequences worth keeping:
 
 Note structure is chosen by the model, not hardcoded per situation. The
 built-in catalog is fixed in code (`mem-mcp/src/mem_mcp/api/live_notes.py`,
-`NOTE_TEMPLATES` / `LOAD_NOTE_TEMPLATE_TOOL`): `general` (major themes with
-why/what/how), `todo_list` (grouped actionable checkboxes), and
-`presentation_prep` (story arc: situation, complication, key message,
-storyline, evidence/examples, open questions/next steps as stated). The model MUST call `load_note_template` to select
+`NOTE_TEMPLATES` / `LOAD_NOTE_TEMPLATE_TOOL`): `general` (thematic work
+notes: context & why / key points / implications per theme, ending in
+action items), `todo_list` (deduplicated checklist with open questions and
+blockers), `presentation_prep` (story arc: situation, complication, key
+message, storyline, evidence/examples, action items), `reading_notes`
+(document/reading takeaways split from the speaker's reflections),
+`doc_draft` (purpose, executive summary, structured outline, gaps), and
+`client_prep` (meeting objective, context, talking points, questions,
+pushback, action items). The model MUST call `load_note_template` to select
 the appropriate template before rewriting the note; the selected id is stored on
 `:Transcription.noteTemplate` and reused for later windows/rebuilds (fallback
 `general` if the model does not select). Templates control structure only; the

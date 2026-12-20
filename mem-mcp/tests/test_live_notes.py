@@ -384,25 +384,22 @@ class PromptTests(unittest.TestCase):
             ln.note_system_prompt("EPAM", "PPC"),
             ln.LIVE_SYSTEM_PROMPT + ln.NOTE_TEMPLATE_INSTRUCTION)
 
-    def test_general_note_prompt_headings_are_themes_not_why_what_how(self):
-        prompt = ln.NOTE_TEMPLATES["general"]["instructions"]
-        self.assertIn("major theme", prompt.lower())
-        self.assertIn("why / what / how", prompt.lower())
-        self.assertIn("why", prompt.lower())
-        self.assertIn("what", prompt.lower())
-        self.assertIn("how", prompt.lower())
-        self.assertIn("do not invent", prompt.lower())
+    def test_general_template_groups_by_theme_with_context_points_implications(self):
+        prompt = ln.NOTE_TEMPLATES["general"]["instructions"].lower()
+        self.assertIn("## [theme name]", prompt)
+        self.assertIn("major topic", prompt)
+        self.assertIn("context & why", prompt)
+        self.assertIn("key points", prompt)
+        self.assertIn("implications", prompt)
+        self.assertIn("merge non-linear mentions", prompt)
 
-    def test_note_prompt_structures_each_major_theme_why_what_how(self):
+    def test_general_template_ends_with_action_items(self):
         # Structure now lives in the selected template; base prompt defers to it.
         prompt = ln.NOTE_TEMPLATES["general"]["instructions"]
         base = ln.LIVE_SYSTEM_PROMPT
-        self.assertIn("one `## ` section per major theme", prompt)
-        self.assertIn("why / what / how", prompt)
-        self.assertIn("why the theme matters", prompt)
-        self.assertIn("what was said or proposed", prompt)
-        self.assertIn("how it works or what follows", prompt)
-        self.assertIn("omit an empty level", prompt)
+        self.assertIn("## Action items", prompt)
+        self.assertIn("- [ ]", prompt)
+        self.assertIn("No explicit action items captured", prompt)
         self.assertIn("NOTE TEMPLATE", base)
 
     def test_note_prompt_records_thoughts_topics_ideas_and_optional_actions(self):
@@ -6625,7 +6622,8 @@ class NoteTemplateCatalogTests(unittest.TestCase):
     def test_catalog_has_fixed_v1_templates(self):
         self.assertEqual(
             set(ln.NOTE_TEMPLATES.keys()),
-            {"general", "todo_list", "presentation_prep"},
+            {"general", "todo_list", "presentation_prep",
+             "reading_notes", "doc_draft", "client_prep"},
         )
         for tid, spec in ln.NOTE_TEMPLATES.items():
             self.assertTrue(spec.get("label"), tid)
@@ -6638,8 +6636,8 @@ class NoteTemplateCatalogTests(unittest.TestCase):
     def test_load_note_template_returns_instructions(self):
         out = ln.load_note_template("todo_list")
         self.assertEqual(out["templateId"], "todo_list")
-        self.assertIn("check", out["instructions"].lower())
-        self.assertIn("do not invent", out["instructions"].lower())
+        self.assertIn("checklist", out["instructions"].lower())
+        self.assertIn("merge repeated mentions", out["instructions"].lower())
 
     def test_load_note_template_rejects_unknown(self):
         with self.assertRaises(Exception):
@@ -6690,8 +6688,10 @@ class NoteTemplatePromptTests(unittest.TestCase):
         prompt = ln.build_live_prompt({"name": "N", "text": ""}, [seg(0, "hello")], [], [])
         self.assertIn("EXISTING NOTE", prompt)
 
-    def test_general_template_keeps_no_invention_rule(self):
-        text = ln.NOTE_TEMPLATES["general"]["instructions"].lower()
+    def test_the_template_layer_keeps_the_no_invention_rule(self):
+        # The templates are structural only; the safety invariant lives in
+        # NOTE_TEMPLATE_INSTRUCTION, which wraps every one of them.
+        text = ln.NOTE_TEMPLATE_INSTRUCTION.lower()
         self.assertTrue(
             "do not invent" in text or "never invent" in text,
             text,

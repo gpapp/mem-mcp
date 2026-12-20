@@ -729,59 +729,97 @@ DEFAULT_NOTE_TEMPLATE = "general"
 
 NOTE_TEMPLATES = {
     "general": {
-        "label": "General notes",
-        "description": "General meeting/talk/recording notes organised by major themes.",
+        "label": "General work notes",
+        "description": "Thematic notes from solo working sessions, thoughts, or project updates.",
         "instructions": (
-            "Structure: one `## ` section per major theme mentioned in the "
-            "recording. Within each theme, cover why / what / how explicitly "
-            "and in that order when the transcript provides them: why the "
-            "theme matters or came up (problem, motivation, context), what "
-            "was said or proposed (facts, claims, examples, numbers), and how "
-            "it works or what follows (mechanism, implications, next steps; "
-            "action items only when actually stated). Use short labeled "
-            "paragraphs or bullets for those levels; omit an empty level "
-            "rather than inventing content. Do not force the note into an "
-            "action-item list. Use only information stated in the transcript; "
-            "do not invent facts, names, dates, owners, numbers, or decisions."
+            "Goal: Organize stream-of-consciousness work notes into clear themes.\n"
+            "Structure:\n"
+            "- Create one `## [Theme Name]` heading per major topic discussed.\n"
+            "- Under each heading, use up to three bolded bullets in this order (omit any bullet not supported by the transcript):\n"
+            "  - **Context & Why:** Background, problem statement, or motivation.\n"
+            "  - **Key Points:** Core thoughts, facts, numbers, or examples mentioned.\n"
+            "  - **Implications:** Conclusions reached or how this affects the work.\n"
+            "- End with `## Action items` listing all tasks, follow-ups, or open items as `- [ ] [Task] — [Due Date if stated]`. (If none were spoken, write `- [ ] No explicit action items captured.`).\n"
+            "Rules:\n"
+            "- Merge non-linear mentions of the same topic into a single section.\n"
+            "- Pull all scattered to-dos out of the body paragraphs and consolidate them into `## Action items`."
         ),
     },
     "todo_list": {
         "label": "To-do list",
-        "description": "Action/task list when the recording is about things to do.",
+        "description": "Prioritized task list from a spoken brain-dump.",
         "instructions": (
-            "Structure: group related items under `## ` topic/area headings "
-            "(create only headings justified by the transcript). Under each "
-            "heading list actionable items as Markdown checkboxes: `- [ ] ...` "
-            "(use `- [x] ...` only when completion was explicitly stated). "
-            "Keep each item concrete and based on spoken content; include an "
-            "owner or date only when it was stated. If the transcript contains "
-            "open questions or blockers, put them under `## Open questions` "
-            "only when they were spoken. Non-linear mentions of the same task "
-            "must be merged into one item, not duplicated. Use only information "
-            "stated in the transcript; do not invent tasks, owners, dates, "
-            "facts, or status."
+            "Goal: Turn a spoken task dump into a clean, deduplicated checklist.\n"
+            "Structure:\n"
+            "- Group tasks under `## [Project or Category]` headings justified by the transcript (use `## Tasks` if only one general list).\n"
+            "- Format every item as `- [ ] [Action verb + concrete task] — [Person/Context], [Due Date]` (include context/date only if stated; use `- [x]` only if explicitly noted as already done).\n"
+            "- End with `## Open questions & blockers` (bulleted list) only if the speaker mentioned missing info or dependencies.\n"
+            "Rules:\n"
+            "- Merge repeated mentions of the same task into one clear item.\n"
+            "- Keep tasks crisp and scannable; remove rambling context unless needed to execute the task."
         ),
     },
     "presentation_prep": {
         "label": "Presentation preparation",
-        "description": "Presentation/talk preparation as a clear story arc from spoken planning.",
+        "description": "Storyline and slide outline built from spoken presentation planning.",
         "instructions": (
-            "Structure: turn the spoken material into a presentation storyline "
-            "(a story the audience can follow), not a loose list. Use `## ` "
-            "sections in this order when the transcript provides them: "
-            "`## Audience and goal` (who this is for and what should change; "
-            "only if stated), `## Situation` (current context/what is true now), "
-            "`## Complication` (problem, tension, opportunity, or why now), "
-            "`## Key message` (the main point/resolution to land), "
-            "`## Storyline` (ordered beats/sections of the talk, each with the "
-            "point it makes), `## Evidence and examples` (proof, numbers, "
-            "stories, demos; only if stated), `## Open questions / risks` "
-            "(only if stated), `## Next steps` (only if stated). "
-            "Keep the arc coherent: situation -> complication -> resolution/key "
-            "message -> support. Group non-linear spoken points into the right "
-            "section instead of duplicating them. Use only information stated in "
-            "the transcript; do not invent claims, examples, numbers, audience, "
-            "timing, or facts."
+            "Goal: Turn spoken ideas into a persuasive presentation arc (Situation -> Complication -> Resolution -> Support).\n"
+            "Structure (omit empty sections, except `## Action items`):\n"
+            "- `## Audience & goal`: Who the presentation is for and what they should think, feel, or do.\n"
+            "- `## Situation`: Current context or baseline reality.\n"
+            "- `## Complication`: The core problem, tension, or opportunity.\n"
+            "- `## Key message`: The central thesis or resolution to land.\n"
+            "- `## Storyline`: Numbered narrative beats (`1. **[Slide/Beat Title]:** [Main point to make]`).\n"
+            "- `## Evidence & examples`: Specific data points, stories, or demos to include.\n"
+            "- `## Action items`: Mandatory final section with `- [ ] [Deck prep or research task]` checkboxes.\n"
+            "Rules:\n"
+            "- Arrange beats into a logical narrative order even if the speaker jumped around while thinking out loud."
+        ),
+    },
+    "reading_notes": {
+        "label": "Document & reading notes",
+        "description": "Key takeaways, critiques, and follow-ups dictated while reading a document or report.",
+        "instructions": (
+            "Goal: Synthesize spoken commentary made while reviewing a document, article, or report.\n"
+            "Structure (omit empty sections, except `## Action items`):\n"
+            "- `## Source & context`: Document title, author, or purpose if mentioned.\n"
+            "- `## Core takeaways`: Main facts, arguments, or findings highlighted by the speaker.\n"
+            "- `## Reflections & critique`: The speaker's own reactions, agreements, pushbacks, or connections to their work.\n"
+            "- `## Notable data & quotes`: Specific figures or passages called out.\n"
+            "- `## Action items`: Mandatory final section (`- [ ] [Task]`) for things to verify, share, or apply based on the reading.\n"
+            "Rules:\n"
+            "- Clearly separate what the document says (`Core takeaways`) from what the speaker thinks about it (`Reflections & critique`)."
+        ),
+    },
+    "doc_draft": {
+        "label": "Document / memo brief",
+        "description": "Structured outline or first-draft brief for a document, proposal, or email.",
+        "instructions": (
+            "Goal: Convert dictated thoughts into a clean, structured document outline ready for writing.\n"
+            "Structure (omit empty sections, except `## Action items`):\n"
+            "- `## Purpose & audience`: What this document is and who will read it.\n"
+            "- `## Executive summary`: 2–3 sentence synthesis of the main proposal or message.\n"
+            "- `## Structured outline`: Logical `### [Section Heading]` blocks containing bulleted key points and supporting arguments dictated by the speaker.\n"
+            "- `## Gaps & missing data`: Placeholders or info the speaker noted they still need to look up.\n"
+            "- `## Action items`: Mandatory final section (`- [ ] [Drafting, review, or data-gathering task]`).\n"
+            "Rules:\n"
+            "- Elevate casual spoken phrasing into crisp, professional prose suitable for a business document."
+        ),
+    },
+    "client_prep": {
+        "label": "Client / meeting prep",
+        "description": "Pre-meeting brief with objectives, talking points, and questions to ask.",
+        "instructions": (
+            "Goal: Organize pre-call thoughts into an actionable cheat sheet for an upcoming meeting.\n"
+            "Structure (omit empty sections, except `## Action items`):\n"
+            "- `## Meeting objective`: Client/attendee name and the specific goal for the conversation.\n"
+            "- `## Context & background`: Relevant history, status, or sensitivities mentioned.\n"
+            "- `## Key talking points`: Bulleted points or updates the speaker wants to deliver.\n"
+            "- `## Questions to ask`: Specific questions the speaker wants answered during the call.\n"
+            "- `## Potential pushback & responses`: Anticipated objections and how the speaker plans to address them.\n"
+            "- `## Action items`: Mandatory final section (`- [ ] [Pre-meeting prep task]`).\n"
+            "Rules:\n"
+            "- Keep bullet points punchy and scannable so the user can glance at them live during the call."
         ),
     },
 }
@@ -808,19 +846,21 @@ def template_instructions(template_id) -> str:
     spec = NOTE_TEMPLATES.get(tid)
     return str(spec.get("instructions") or "") if spec else ""
 
+TEMPLATE_DESCRIPTIONS = "; ".join(
+    f"{key} = {val['description']}" for key, val in NOTE_TEMPLATES.items()
+)
 
 LOAD_NOTE_TEMPLATE_TOOL = {
     "type": "function",
     "function": {
         "name": "load_note_template",
         "description": (
-            "Load the structure template for this note. You MUST call this "
-            "before rewriting the note so you use the right structure. "
-            "Available templates (fixed): "
-            "general = general meeting/talk/recording notes by major themes; "
-            "todo_list = action/task checklist when the recording is about things to do; "
-            "presentation_prep = presentation/talk preparation outline. "
-            "Pick the single best template from the transcript; do not invent facts."
+            "Load the structure template for this solo dictation note. You MUST call "
+            "this before rewriting the transcript so you use the right structure. "
+            f"Available templates: {TEMPLATE_DESCRIPTIONS}. "
+            "Pick the single best template that matches the speaker's intent; "
+            "default to 'general' if the recording covers mixed topics without a "
+            "clear specialized format."
         ),
         "parameters": {
             "type": "object",
@@ -828,14 +868,13 @@ LOAD_NOTE_TEMPLATE_TOOL = {
                 "templateId": {
                     "type": "string",
                     "enum": list(NOTE_TEMPLATES.keys()),
-                    "description": "Template id to load.",
+                    "description": "Template ID to load.",
                 },
             },
             "required": ["templateId"],
         },
     },
 }
-
 
 def note_tools(include_fact_tools=True, include_template_tool=True):
     """Tool list for a live-note model call.
