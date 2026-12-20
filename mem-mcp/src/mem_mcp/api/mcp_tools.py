@@ -10,6 +10,7 @@ import skill_catalogue
 from mcp_logging import monitor_mcp_tool
 from matching_utils import execute_merge
 from prompts import load_prompt
+from call_context import MCP_CALL_USER
 
 logger = logging.getLogger("memory-vault")
 
@@ -20,9 +21,15 @@ mcp = FastMCP(
 
 def _current_user() -> str:
     """
-    Internal helper to extract the user from the current request headers.
-    Used to identify the user vault without exposing user_id to the LLM.
+    Internal helper to resolve the user vault for this call.
+
+    An in-process caller (the chat job) sets MCP_CALL_USER, since there are
+    no HTTP headers inside the process; otherwise the user comes from the
+    current request headers.
     """
+    user = MCP_CALL_USER.get()
+    if user:
+        return user
     headers = get_http_headers()
     return mem.extract_user_from_headers(headers)
 
