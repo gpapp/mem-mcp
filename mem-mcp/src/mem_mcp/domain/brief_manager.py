@@ -21,11 +21,12 @@ import os
 from datetime import datetime, timezone
 
 import briefing
-from common import SMALL_MODEL, SMALL_LLM_URL, logger
+from common import LARGE_MODEL, LARGE_LLM_URL, logger
 from llm_harness import LLMCall
 
-# Brief uses the small (classification/formatting) tier.
-BRIEF_MODEL = SMALL_MODEL
+# Brief uses the large (reasoning) tier: a meeting-prep brief reads the whole
+# scoped history, and the small tier timed out on it.
+BRIEF_MODEL = LARGE_MODEL
 
 # The brief is a prompt in front of a person about to walk into a room, so it
 # gets its own, shorter budget. The background passes can wait 300 s; someone
@@ -197,7 +198,7 @@ async def db_build_brief(client_id: str, user_id: str, context_id: str = None,
                 briefing.build_prompt(summary, gaps_list),
                 system=briefing.SYSTEM_PROMPT,
                 model=BRIEF_MODEL,
-                base_url=SMALL_LLM_URL,
+                base_url=LARGE_LLM_URL,
                 timeout=BRIEF_TIMEOUT,
                 label="brief",
             ).run()

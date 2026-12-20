@@ -243,9 +243,9 @@ class ManagerSourceTests(unittest.TestCase):
         self.assertIn("system=briefing.SYSTEM_PROMPT", call,
                       msg="the brief's own prompt rules must survive the move")
         self.assertIn("model=BRIEF_MODEL", call,
-                      msg="the brief stays on the small tier")
-        self.assertIn("base_url=SMALL_LLM_URL", call,
-                      msg="the brief must still resolve the small endpoint")
+                      msg="the brief runs on the large tier")
+        self.assertIn("base_url=LARGE_LLM_URL", call,
+                      msg="the brief must resolve the large endpoint")
         self.assertIn("timeout=BRIEF_TIMEOUT", call,
                       msg="the brief's short bound must survive the move; the "
                           "transport default is a background pass's budget")
