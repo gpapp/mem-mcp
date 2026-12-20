@@ -6821,6 +6821,12 @@ class _FakeGate:
     def clear_llm_cancel(self, user_id, callback=None):
         self.cleared.append(callback)
 
+    def begin_recording(self, user_id):
+        """Invoke and clear every hook, as LivePriorityGate.begin_recording does."""
+        callbacks, self.registered = list(self.registered), []
+        for callback in callbacks:
+            callback()
+
 
 class BriefJobsTests(unittest.TestCase):
     """The brief's in-memory job registry and its audio-priority wrapper.
@@ -7017,6 +7023,7 @@ class BriefJobsTests(unittest.TestCase):
 
         fake_manager = types.SimpleNamespace(db_build_brief=fake_build)
         with mock.patch.dict(sys.modules, {"brief_manager": fake_manager}), \
+                mock.patch.object(bj, "_gate", lambda: _FakeGate()), \
                 mock.patch.object(
                     bj, "_announce",
                     lambda job: seen.append((job.get("status"),
@@ -7039,6 +7046,7 @@ class BriefJobsTests(unittest.TestCase):
 
         fake_manager = types.SimpleNamespace(db_build_brief=boom)
         with mock.patch.dict(sys.modules, {"brief_manager": fake_manager}), \
+                mock.patch.object(bj, "_gate", lambda: _FakeGate()), \
                 mock.patch.object(bj, "_announce", lambda job: None):
             job = self._job()
             asyncio.run(bj._run_brief_job(job))
@@ -7112,6 +7120,43 @@ class BriefJobsTests(unittest.TestCase):
         self.assertEqual(result, "ok")
         self.assertEqual(runs, [1])
         self.assertEqual(job["phase"], "writing")
+
+    def test_one_gate_registration_per_build_survives_two_recordings(self):
+        # A recording during a nested call used to consume the outer guard's
+        # hook: the inner guard swallowed the cancellation and redid only its
+        # own call, so the build was never redone and a second recording found
+        # no hook at all. One registration for the whole build means every
+        # recording cancels the build, which is then redone from fresh state.
+        gate = _FakeGate()
+        builds = []
+        model_runs = []
+
+        async def one_model_call():
+            model_runs.append(1)
+            if len(model_runs) < 3:
+                gate.begin_recording("u1")
+                raise asyncio.CancelledError()
+            return "ok"
+
+        async def fake_build(client_id, user_id, context_id=None, **kwargs):
+            builds.append(kwargs)
+            guard = kwargs.get("gate_hook") or (lambda fn: fn())
+            await guard(one_model_call)
+
+        fake_manager = types.SimpleNamespace(db_build_brief=fake_build)
+        job = self._job()
+        with mock.patch.dict(sys.modules, {"brief_manager": fake_manager}), \
+                mock.patch.object(bj, "_gate", lambda: gate), \
+                mock.patch.object(bj, "_announce", lambda job: None):
+            asyncio.run(bj._run_brief_job(job))
+
+        self.assertEqual(job["status"], "done")
+        self.assertEqual(job["error"], "")
+        self.assertEqual(len(builds), 3,
+                         msg="each recording cancels the build and it is redone")
+        self.assertEqual(len(model_runs), 3)
+        self.assertTrue(all(kwargs.get("gate_hook") is None for kwargs in builds),
+                        msg="the job guards the whole build once; no nested hooks")
 
 
 if __name__ == "__main__":

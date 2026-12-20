@@ -456,13 +456,14 @@ class MaterialWindowTests(unittest.TestCase):
                 return sub
         raise AssertionError("_attached_facts does not call session.run")
 
-    def test_the_attached_facts_query_does_not_narrow_to_the_caller(self):
+    def test_the_attached_facts_query_confines_both_sides(self):
         # The shown entries came from the caller's scope read, which already
-        # resolved sharing; a caller filter here would drop a shared client's
-        # attached facts while the panel still lists the meetings. Pinned as the
-        # exact WHERE clause, not a substring: a query that also filtered by
-        # owner would still pass a "does it mention d.id" check, and a comment
-        # naming an owner field would fail a whole-body one.
+        # resolved sharing -- but the facts they mention did not: a shared
+        # diary entry's MENTIONS edges point at the owner's facts, and a grant
+        # never widens to the owner's other records. So the diary side is the
+        # shown ids and the fact side is the caller-visible fact ids. Pinned as
+        # the exact WHERE clause, not a substring: a query that filtered only
+        # the diary side would still pass a "does it mention d.id" check.
         call = self._attached_facts_run_call()
         query = call.args[0]
         self.assertIsInstance(query, ast.Constant,
@@ -470,14 +471,35 @@ class MaterialWindowTests(unittest.TestCase):
         where = [line.strip() for line in query.value.splitlines()
                  if line.strip().startswith("WHERE")]
         self.assertEqual(
-            where, ["WHERE d.id IN $ids"],
-            msg="the scope read already resolved sharing; the only filter on the "
-                "diary/fact side is the shown entry ids")
+            where, ["WHERE d.id IN $ids AND f.id IN $fact_ids"],
+            msg="the diary side is the shown entry ids; the fact side is the "
+                "caller-visible fact ids, because a grant does not widen to the "
+                "owner's other records")
         ids = next(kw.value for kw in call.keywords if kw.arg == "ids")
         self.assertIsInstance(ids, ast.Call)
         self.assertEqual(getattr(ids.func, "id", None), "list")
         self.assertEqual(getattr(ids.args[0], "id", None), "entry_ids",
                          msg="$ids must be bound to the shown entry ids")
+        fact_ids = next(kw.value for kw in call.keywords if kw.arg == "fact_ids")
+        self.assertIsInstance(fact_ids, ast.Call)
+        self.assertEqual(getattr(fact_ids.func, "id", None), "list")
+        self.assertEqual(getattr(fact_ids.args[0], "id", None), "fact_ids",
+                         msg="$fact_ids must be bound to the caller-visible fact ids")
+
+    def test_the_attached_facts_are_confined_to_the_allowed_fact_ids(self):
+        # The call site, not only the helper: a query that pins $fact_ids is
+        # useless if db_build_brief never passes the full scope read's facts.
+        tree = ast.parse(self.manager)
+        node = next(n for n in tree.body
+                    if isinstance(n, ast.AsyncFunctionDef) and n.name == "db_build_brief")
+        call = next(sub for sub in ast.walk(node)
+                    if isinstance(sub, ast.Call)
+                    and isinstance(sub.func, ast.Name)
+                    and sub.func.id == "_attached_facts")
+        kwargs = {kw.arg: kw.value for kw in call.keywords}
+        self.assertEqual(
+            getattr(kwargs.get("fact_ids"), "id", None), "allowed_fact_ids",
+            msg="the fact side is the full scope read's caller-visible facts")
 
     def test_build_brief_uses_the_windowed_material_not_all_rows(self):
         body = _function_body(self.manager, "db_build_brief")

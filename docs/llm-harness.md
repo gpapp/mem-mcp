@@ -131,8 +131,8 @@ migration.
 
 - **Done:** live notes (`api/live_manager.py`, `_call_live_llm` - the tool loop,
   the retry via `reset()`, the appended refresh) and the brief
-  (`domain/brief_manager.py`, a single-round call with an optional
-  `MEM_BRIEF_TIMEOUT`).
+  (`domain/brief_manager.py`, a tool-using multi-round call - `tools=`,
+  `run_tool=`, `max_rounds=` - with an optional `MEM_BRIEF_TIMEOUT`).
 - **Remaining, by module:** the call sites that still call
   `get_llm_response` directly - `common.get_extraction_response`, `api/gui.py`,
   `api/mcp_tools.py`, `domain/diary_manager.py`, `domain/client_manager.py`,

@@ -68,16 +68,20 @@ lookups, continuing).
 
 - **The Brief panel is a read someone reads in a corridor**: a model failure
   degrades to the plain brief, never a 503.
-- **Audio priority**: every model call and every tool call of the brief job goes
-  through the existing live-priority gate (`LIVE_GATE`). While a recording is
+- **Audio priority**: the whole brief build runs through the existing
+  live-priority gate (`LIVE_GATE`) as one guarded unit. While a recording is
   open the job waits at the gate (announcing phase `waiting`: "Waiting for the
   recording to finish…") and resumes when the gate releases. If a recording
-  starts *during* a call, the gate cancels that in-flight call (the same
+  starts *during* the build, the gate cancels it (the same
   `register_llm_cancel` hook live notes use); the job catches the cancellation,
-  announces `waiting` and redoes that call once the recording ends - it never
-  degrades because of a recording. Because a note job may hold a cancel hook at
-  the same time, the gate's single per-user callback becomes a list (each call
-  registers its own, clears only its own on exit; `begin_recording` invokes and
+  announces `waiting` and redoes the build from fresh state once the recording
+  ends - it never degrades because of a recording. The brief registers exactly
+  one hook for the whole build (the model call and its tool calls are nested
+  inside it, not guarded separately): a nested registration would let the inner
+  guard swallow the cancellation and leave the outer hook consumed, so a second
+  recording would not pause the build. Because a note job may hold a cancel
+  hook at the same time, the gate's single per-user callback is a list (each
+  registration clears only its own entry on exit; `begin_recording` invokes and
   clears all of them).
 - **Exact prefix caching**: the harness conversation is append-only; tools and
   system prompt are identical across rounds, so llama.cpp/llama-swap can reuse
@@ -184,10 +188,12 @@ The model gets read-only, scope-bound tools:
   for older material. The output contract is unchanged: the model's answer is
   Markdown, polished through `briefing.polish(reply, fallback)`; no
   `response_format` is sent.
-- **Gate before every model or tool call** (builder check): the scoped
+- **Gate around the whole build** (builder check): the scoped
   `db_search_memories` / `db_search_diary` tools can themselves make an
-  internal LLM call (query rewrite) or embedding call, so the audio gate is
-  checked before each tool call as well as before the main model call.
+  internal LLM call (query rewrite) or embedding call, so the one gate
+  registration wraps the main model call *and* every tool call; a recording
+  cancels the whole build instead of being noticed only at the next call
+  boundary.
 - **Layering**: the job registry, the gate wait/cancel hook and the SSE
   announcement live in an `api/` module (`api/brief_jobs.py`, or an existing
   api module if smaller); `domain/brief_manager.py` stays pure and takes the
@@ -235,21 +241,24 @@ the round count), and when finished. The sync (non-job) path passes none.
   phase (the 202 payload is a snapshot; live updates arrive by SSE). The two
   agent skills and `docs/features.md` are updated to the POST-then-GET flow
   (an agent POSTs to start, then GETs until 200 or 404).
-- The job runs `db_build_brief(..., force=True, on_phase=..., gate_hook=...)`;
-  on success the result is cached under the fingerprint read at the start (as
+- The job runs `_guarded(job, lambda: db_build_brief(..., force=True,
+  on_phase=...))` with `gate_hook=None` (one gate registration for the whole
+  build, see the audio-priority constraint); on success the result is cached
+  under the fingerprint read at the start (as
   today), the job is marked `done` and the result event is announced. A model
   failure still yields the degraded fallback, cached under that fingerprint as
   today (reopening shows the plain brief, not another 300 s attempt) and the
   job finishes `done` degraded. An unexpected exception marks the job `error`
   with its message, caches nothing, and the modal shows the error text.
-- Before each model call and each tool call the job waits on the live-priority
-  gate when a recording is open (phase `waiting`), then proceeds when the gate
-  releases. If a recording starts mid-call the gate invokes the job's cancel
-  hook (`register_llm_cancel`, as live notes do at `live_manager.py:3861-3869`);
-  the job catches the cancellation, announces `waiting`, waits until the
-  recording ends and redoes that step. The job never reports degraded or error
-  because of a recording. `LivePriorityGate` (`api/live_notes.py:1793`) holds
-  one cancel callback per user today; it becomes a small set keyed per
+- The whole build runs under one gate registration: the job waits on the
+  live-priority gate when a recording is open (phase `waiting`), then proceeds
+  when the gate releases. If a recording starts mid-build the gate invokes the
+  job's cancel hook (`register_llm_cancel`, as live notes do at
+  `live_manager.py:3861-3869`); the job catches the cancellation, announces
+  `waiting`, waits until the recording ends and redoes the build from fresh
+  state (never a half-mutated LLM conversation). The job never reports degraded
+  or error because of a recording. `LivePriorityGate` (`api/live_notes.py:1793`)
+  holds one cancel callback per user today; it becomes a small set keyed per
   registration (register returns/accepts a token, clear removes only its own,
   `begin_recording` invokes and clears all) so a brief and a note job can be in
   flight together without one overwriting the other's hook.

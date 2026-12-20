@@ -180,13 +180,17 @@ def _window_entries(entries: list, today: str) -> tuple:
     return _trim_entries(kept, BRIEF_MEETING_LIMIT), start
 
 
-def _attached_facts(user_id: str, entry_ids: list, limit: int) -> list:
+def _attached_facts(user_id: str, entry_ids: list, fact_ids, limit: int) -> list:
     """The facts the shown diary entries mention, newest first, capped.
 
-    The ids arrive from the caller's own scope read, which has already resolved
-    sharing, so this lookup adds no owner test of its own: narrowing on the
-    caller's id here would drop a shared client's attached facts while the
-    panel above still lists the meetings they came from.
+    Both sides are constrained, and for different reasons. The diary ids come
+    from the caller's own scope read, which has already resolved sharing, so
+    this lookup adds no owner test on the entry: narrowing on the caller's id
+    there would drop a shared client's attached facts while the panel above
+    still lists the meetings they came from. The fact ids do not inherit that
+    trust: a shared entry's MENTIONS edges point at facts in the owner's vault,
+    and a grant never widens to the owner's other records, so the fact side is
+    confined to the caller-visible fact ids from that same scope read.
 
     A lookup failure costs the attached material, not the brief: the meetings
     and commitments still render and the fallback is still a page.
@@ -201,14 +205,14 @@ def _attached_facts(user_id: str, entry_ids: list, limit: int) -> list:
             rows = s.run(
                 """
                 MATCH (d:DiaryEntry)-[:MENTIONS]->(f:Fact)
-                WHERE d.id IN $ids
+                WHERE d.id IN $ids AND f.id IN $fact_ids
                 OPTIONAL MATCH (f)-[:IN_CATEGORY]->(cat:Category)
                 RETURN DISTINCT f.id AS id, f.name AS name, f.text AS text,
                        cat.name AS category, f.timestamp AS timestamp
                 ORDER BY f.timestamp DESC
                 LIMIT $limit
                 """,
-                ids=list(entry_ids), limit=int(limit),
+                ids=list(entry_ids), fact_ids=list(fact_ids), limit=int(limit),
             )
             return [dict(row) for row in rows]
     except Exception as exc:  # noqa: BLE001 - the brief is a read
@@ -459,7 +463,8 @@ async def db_build_brief(client_id: str, user_id: str, context_id: str = None,
     )
 
     entries, window_start = _window_entries(scope_diary, today)
-    facts = _attached_facts(user_id, [entry["id"] for entry in entries], BRIEF_FACTS)
+    facts = _attached_facts(user_id, [entry["id"] for entry in entries],
+                            fact_ids=allowed_fact_ids, limit=BRIEF_FACTS)
 
     if context_id:
         # The project is the scope, so it belongs in "Where this stands" --

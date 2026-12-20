@@ -200,15 +200,17 @@ async def _show_waiting(job: dict, gate, user_id: str) -> None:
 async def _guarded(job: dict, fn):
     """Run ``fn()`` under audio priority, redoing a call a recording cancelled.
 
-    ``fn`` is a zero-arg callable returning an awaitable -- the brief's model
-    call or one of its tool calls. Three rules, all from the one invariant that
-    a recording must never degrade or fail a brief:
+    ``fn`` is a zero-arg callable returning an awaitable -- for the brief job,
+    the whole build. Three rules, all from the one invariant that a recording
+    must never degrade or fail a brief:
 
     - while a recording is open nothing runs: the job shows ``waiting`` and
       sleeps until the gate releases;
-    - the cancel hook is registered for this call only, and a recording that
-      starts mid-call cancels the task; the cancellation is swallowed, the job
-      shows ``waiting``, and the same step runs again afterwards;
+    - exactly one hook is registered per call and the whole awaited work runs
+      inside it (the brief does not register a second hook for its model or
+      tool calls): a recording that starts mid-call cancels the task; the
+      cancellation is swallowed, the job shows ``waiting``, and the same step
+      runs again afterwards;
     - a CancelledError no recording caused (the process shutting down) is
       re-raised. The hook is always cleared by the object that registered it:
       ``clear_llm_cancel`` matches by identity, so a fresh bound method would
@@ -250,6 +252,14 @@ async def _guarded(job: dict, fn):
 async def _run_brief_job(job: dict) -> None:
     """Build one brief under the gate and record how it ended.
 
+    The whole build is one guarded unit: one gate registration covers the model
+    call and every tool call inside it. Registering again per nested call would
+    let the inner guard swallow a recording's cancellation, leaving the outer
+    hook consumed -- a second recording would then not pause the build, and the
+    build could continue with a half-mutated LLM conversation. A pause instead
+    cancels the whole build, which is redone from fresh state and re-announces
+    its phases as it goes.
+
     A model failure inside ``db_build_brief`` degrades normally -- it returns
     the plain brief, which is cached and the job finishes ``done`` degraded.
     Only an unexpected error reaches the handler here: the job ends ``error``
@@ -260,12 +270,12 @@ async def _run_brief_job(job: dict) -> None:
     _set(job, status="running", startedAt=_now())
     _announce(job)
     try:
-        result = await db_build_brief(
+        result = await _guarded(job, lambda: db_build_brief(
             job["clientId"], job["userId"], job.get("contextId") or None,
             force=True,
             on_phase=lambda phase, detail="": _on_phase(job, phase, detail),
-            gate_hook=lambda fn: _guarded(job, fn),
-        )
+            gate_hook=None,
+        ))
     except Exception as exc:  # noqa: BLE001 - the job reports, it does not crash
         logger.warning("brief: job %s failed: %s", job.get("jobId"), exc)
         _set(job, status="error", error=str(exc), finishedAt=_now())
