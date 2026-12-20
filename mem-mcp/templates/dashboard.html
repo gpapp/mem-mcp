@@ -65,6 +65,10 @@
        toolbar and the two panes. The page cap would starve the note pane for
        the same reason it starves the diary. */
     #page-live { max-width: none; padding: .75rem 1rem; }
+    /* Clients and Actions follow the reading screens: a left rail with the
+       server status pinned to it and a main pane that takes the rest of the
+       width, instead of a centred card column. */
+    #page-clients, #page-actions { max-width: none; padding: .75rem 1rem; }
     .live-layout { display: flex; gap: 1rem; height: calc(100vh - 140px); min-height: 500px; }
     .live-sidebar { width: 250px; flex-shrink: 0; background: var(--surface);
                     border: 1px solid var(--border); border-radius: var(--radius);
@@ -423,6 +427,24 @@
     .memories-list-scroll { flex: 1; overflow-y: auto; }
     .memories-main { flex: 1; min-width: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 1.25rem; overflow-y: auto; }
 
+    /* Clients and Actions: the same full-bleed reading screen as Memories and
+       Diary. The left rail holds the page label, its note and the server
+       status widget pinned to the bottom edge; the main pane scrolls on its
+       own so the rail never moves with the list. */
+    .clients-layout, .actions-layout { display: flex; gap: 1rem; height: calc(100vh - 140px); min-height: 500px; }
+    .clients-sidebar, .actions-sidebar { width: 200px; flex-shrink: 0; background: var(--surface);
+      border: 1px solid var(--border); border-radius: var(--radius);
+      overflow: hidden; display: flex; flex-direction: column; }
+    .clients-sidebar-header, .actions-sidebar-header { padding: .6rem .9rem; border-bottom: 1px solid var(--border);
+      font-weight: 700; font-size: .72rem; text-transform: uppercase; color: var(--muted); }
+    .clients-sidebar-note, .actions-sidebar-note { padding: .75rem .9rem; font-size: .78rem;
+      color: var(--muted); line-height: 1.4; }
+    .clients-main, .actions-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1rem;
+      overflow-y: auto; }
+    /* The stack gap already spaces the cards; `.card + .card` would add its
+       own margin on top of it. */
+    .clients-main > .card + .card, .actions-main > .card + .card { margin-top: 0; }
+
     .sidebar-item {
       padding: .6rem .8rem; cursor: pointer; border-radius: 6px;
       font-size: .88rem; color: var(--muted); transition: all .15s;
@@ -598,11 +620,11 @@
        instead of hugging the left edge of a very wide card. */
     .diary-view-content { }
 
-    /* ── Server status: bottom-left of Memories, Diary, Graph and Live ── */
+    /* ── Server status: bottom-left of Memories, Diary, Graph, Live, Clients and Actions ── */
     /* Pinned to the bottom of the *left* rail of each page -- the Memories
        categories column, the Diary calendar rail, the Graph categories
-       rail and the Live sessions rail. All four rails are flex columns with
-       `overflow: hidden`, so a
+       rail, the Live sessions rail and the Clients and Actions rails. All
+       rails are flex columns with `overflow: hidden`, so a
        `flex: 0 0 auto` child with
        `margin-top: auto` lands on the bottom edge without introducing a
        second scroll region inside a rail that already has one. Sizing the
@@ -880,12 +902,16 @@
       .page { padding: .75rem; }
       #page-memories { padding: .5rem; }
 
-      .memories-layout, .diary-layout, .graph-layout {
+      .memories-layout, .diary-layout, .graph-layout,
+      .clients-layout, .actions-layout {
         flex-direction: column; height: auto; min-height: 0; gap: .5rem;
       }
-      .memories-sidebar, .memories-list-col, .diary-sidebar, .diary-list-col, .graph-sidebar {
+      .memories-sidebar, .memories-list-col, .diary-sidebar, .diary-list-col, .graph-sidebar,
+      .clients-sidebar, .actions-sidebar {
         width: auto; flex-shrink: 1; border-right: none; padding-right: 0;
       }
+      #page-clients, #page-actions { padding: .5rem; }
+      .clients-main, .actions-main { flex: 0 0 auto; overflow-y: visible; min-height: auto; }
       /* Undo the per-pane scroll trap. The two that stay scrollable are
          bounded on purpose -- they are lists, like a dropdown, and a list
          tall enough to scroll the whole page would bury the detail pane
@@ -1318,41 +1344,55 @@
 
 <!-- ═══ CLIENTS PAGE ═══ -->
 <div id="page-clients" class="page">
-  <div class="card" style="margin-top:.75rem;">
-    <h2 style="margin-top:0;">🏢 Clients</h2>
-    <p style="font-size:.85rem;color:var(--muted);margin-bottom:.75rem;">
-      Inactive clients are deprioritized in unscoped search. Toggle pins the status.
-    </p>
-    <div style="display:flex;gap:.5rem;margin-bottom:.75rem;">
-      <input id="new-client-name" type="text" placeholder="New client name…" style="max-width:240px;width:auto;flex:1;" onkeydown="if(event.key==='Enter') createClient()">
-      <button class="btn btn-primary btn-sm" onclick="createClient()">＋ Add Client</button>
+  <div class="clients-layout">
+    <div class="clients-sidebar">
+      <div class="clients-sidebar-header">Clients</div>
+      <div class="clients-sidebar-note">
+        Inactive clients are deprioritized in unscoped search. Toggle pins the status.
+      </div>
+      <div class="srv-status" data-srv></div>
     </div>
-    <div id="client-list"><p class="empty">Loading…</p></div>
+    <div class="clients-main">
+      <div class="card">
+        <div style="display:flex;gap:.5rem;margin-bottom:.75rem;">
+          <input id="new-client-name" type="text" placeholder="New client name…" style="max-width:240px;width:auto;flex:1;" onkeydown="if(event.key==='Enter') createClient()">
+          <button class="btn btn-primary btn-sm" onclick="createClient()">＋ Add Client</button>
+        </div>
+        <div id="client-list"><p class="empty">Loading…</p></div>
+      </div>
+      {% if SHARING_ENABLED %}
+      <div class="card">
+        <h2 style="margin-top:0;">🔗 Shared with me</h2>
+        <div id="shared-with-me"><p class="empty">Loading…</p></div>
+      </div>
+      {% endif %}
+    </div>
   </div>
-{% if SHARING_ENABLED %}
-  <div class="card" style="margin-top:.75rem;">
-    <h2 style="margin-top:0;">🔗 Shared with me</h2>
-    <div id="shared-with-me"><p class="empty">Loading…</p></div>
-  </div>
-{% endif %}
 </div>
 
 <!-- ═══ ACTIONS PAGE ═══ -->
 <div id="page-actions" class="page">
-  <div class="card" id="my-actions-card">
-    <h2 style="margin-top:0;">✅ My actions</h2>
-    <p style="font-size:.85rem;color:var(--muted);margin-bottom:.6rem;">
-      Open commitments, extracted from every meeting's <code>## Actions</code>
-      and <code>## Open Questions</code> bullets. Overdue first. The list follows
-      the client filter above — pick a client to see only their commitments.
-    </p>
-    <div style="display:flex;gap:.5rem;margin-bottom:.6rem;flex-wrap:wrap;">
-      <input id="new-action-text" type="text" placeholder="What is owed…" style="max-width:320px;width:auto;flex:1;" onkeydown="if(event.key==='Enter') createActionItem()">
-      <input id="new-action-owner" type="text" placeholder="Owner" style="max-width:120px;width:auto;">
-      <input id="new-action-due" type="date" style="max-width:150px;width:auto;">
-      <button class="btn btn-primary btn-sm" onclick="createActionItem()">＋ Add</button>
+  <div class="actions-layout">
+    <div class="actions-sidebar">
+      <div class="actions-sidebar-header">Actions</div>
+      <div class="actions-sidebar-note">
+        Open commitments, extracted from every meeting's <code>## Actions</code>
+        and <code>## Open Questions</code> bullets. Overdue first. Pick a
+        client in the filter above to see only their commitments.
+      </div>
+      <div class="srv-status" data-srv></div>
     </div>
-    <div id="my-actions-list"><p class="empty">Loading…</p></div>
+    <div class="actions-main">
+      <div class="card" id="my-actions-card">
+        <div style="display:flex;gap:.5rem;margin-bottom:.6rem;flex-wrap:wrap;">
+          <input id="new-action-text" type="text" placeholder="What is owed…" style="max-width:320px;width:auto;flex:1;" onkeydown="if(event.key==='Enter') createActionItem()">
+          <input id="new-action-owner" type="text" placeholder="Owner" style="max-width:120px;width:auto;">
+          <input id="new-action-due" type="date" style="max-width:150px;width:auto;">
+          <button class="btn btn-primary btn-sm" onclick="createActionItem()">＋ Add</button>
+        </div>
+        <div id="my-actions-list"><p class="empty">Loading…</p></div>
+      </div>
+    </div>
   </div>
 </div>
 

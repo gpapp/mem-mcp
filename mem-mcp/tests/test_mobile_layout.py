@@ -267,6 +267,7 @@ class StatusWidgetLayoutTests(unittest.TestCase):
     # would have reported a present widget as missing.
     _RAILS = (
         ".memories-sidebar", ".diary-sidebar", ".graph-sidebar", ".live-sidebar",
+        ".clients-sidebar", ".actions-sidebar",
     )
     # Markup and stylesheet spell this differently; both are pinned.
     _WIDGET = ".srv-status"
@@ -438,6 +439,87 @@ class StatusWidgetLayoutTests(unittest.TestCase):
         rules that out in a column."""
         self.assertNotIn("display: none", _decls(self.tablet, self._WIDGET))
         self.assertIn("flex: 0 0 auto", _decls(self.base, self._WIDGET))
+
+
+class ClientsActionsFullBleedTests(unittest.TestCase):
+    """The Clients and Actions tabs join the full-bleed reading screens.
+
+    Both were still capped `.page` cards at 1100px with no status widget;
+    they now follow the same design language as Memories and Diary - a left
+    rail with the server status pinned to its bottom edge (checked by
+    ServerStatusWidgetTests, which walks the rails) and a scrolling main
+    pane that takes the rest of the width.
+    """
+
+    _PAGES = ("clients", "actions")
+    _LAYOUTS = (".clients-layout", ".actions-layout")
+    _RAILS = (".clients-sidebar", ".actions-sidebar")
+    _MAINS = (".clients-main", ".actions-main")
+
+    def setUp(self):
+        self.base = _declarations(_base_css())
+        self.tablet = _declarations(_media_block(900))
+
+    def test_each_page_lifts_the_page_cap(self):
+        for page in self._PAGES:
+            with self.subTest(page=page):
+                merged = _decls(self.base, "#page-" + page)
+                self.assertIn(
+                    "max-width: none", merged,
+                    f"#page-{page} still inherits .page's 1100px cap, so the "
+                    f"layout leaves gutters on both sides; got: {merged!r}")
+                self.assertIn(
+                    "padding: .75rem 1rem", merged,
+                    f"#page-{page} must share the full-bleed padding of the "
+                    f"other reading screens; got: {merged!r}")
+
+    def test_each_page_is_a_rail_and_a_scrolling_main(self):
+        for layout, rail, main in zip(self._LAYOUTS, self._RAILS, self._MAINS):
+            with self.subTest(layout=layout):
+                decls = _decls(self.base, layout)
+                self.assertIn("display: flex", decls)
+                self.assertIn("height: calc(100vh - 140px)", decls)
+            with self.subTest(rail=rail):
+                decls = _decls(self.base, rail)
+                self.assertIn("flex-direction: column", decls)
+                self.assertIn("overflow: hidden", decls)
+            with self.subTest(main=main):
+                decls = _decls(self.base, main)
+                self.assertIn("flex: 1", decls)
+                self.assertIn("min-width: 0", decls,
+                              msg="a flex item's min-width:auto lets long "
+                                  "text widen the pane and squeeze the rail")
+                self.assertIn("overflow-y: auto", decls)
+
+    def test_each_page_has_the_rail_and_main_in_its_markup(self):
+        for page, rail, main in zip(self._PAGES, self._RAILS, self._MAINS):
+            with self.subTest(page=page):
+                start = SOURCE.index(f'<div id="page-{page}"')
+                body = SOURCE[start:]
+                self.assertIn(f'class="{rail[1:]}"', body,
+                              msg=f"#page-{page} has no left rail")
+                self.assertIn(f'class="{main[1:]}"', body,
+                              msg=f"#page-{page} has no main pane")
+                self.assertLess(body.index(f'class="{rail[1:]}"'),
+                                body.index(f'class="{main[1:]}"'),
+                                msg="the rail must come before the main pane "
+                                    "so it renders on the left")
+
+    def test_the_stacked_layout_releases_each_main_pane(self):
+        # The same zero-basis trap as the other panes: a `flex: 1` scroll
+        # container inside an auto-height stacked column collapses to nothing.
+        for selector in self._MAINS:
+            with self.subTest(selector=selector):
+                merged = _decls(self.tablet, selector)
+                self.assertTrue(merged.strip(),
+                                msg=f"{selector} is not released below the breakpoint")
+                self.assertIn("flex: 0 0 auto", merged)
+                self.assertIn("overflow-y: visible", merged)
+        for selector in self._LAYOUTS:
+            with self.subTest(layout=selector):
+                merged = _decls(self.tablet, selector)
+                self.assertIn("flex-direction: column", merged)
+                self.assertIn("height: auto", merged)
 
 
 class LayoutInlineStyleTests(unittest.TestCase):
