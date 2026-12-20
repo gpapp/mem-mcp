@@ -3079,6 +3079,63 @@ class LiveToolLoggingTests(unittest.TestCase):
         self.assertIn("response=", tool_lines[0])
 
 
+class NoteToolProgressTests(unittest.TestCase):
+    """The tool fields the note job payload carries for the banner.
+
+    `live_manager` cannot be imported here, so the shipping bodies are
+    lifted and called with a fake announcer.
+    """
+
+    def _namespace(self):
+        announced = []
+        namespace = _lift_manager_functions(
+            ("_job_public", "_note_tool_call", "_clear_tool_progress"),
+            json=json,
+            TOOL_ARGS_CHARS=80,
+            _announce=announced.append,
+        )
+        return namespace, announced
+
+    def test_the_job_payload_carries_the_latest_tool_and_count(self):
+        namespace, _ = self._namespace()
+        payload = namespace["_job_public"]({
+            "transcriptionId": "t1", "status": "running",
+            "tool": "load_note_template {}", "toolCalls": 3,
+        })
+        self.assertEqual(payload["tool"], "load_note_template {}")
+        self.assertEqual(payload["toolCalls"], 3)
+
+    def test_the_job_payload_defaults_the_tool_fields(self):
+        namespace, _ = self._namespace()
+        payload = namespace["_job_public"](
+            {"transcriptionId": "t1", "status": "running"})
+        self.assertIsNone(payload["tool"])
+        self.assertEqual(payload["toolCalls"], 0)
+
+    def test_the_tool_callback_updates_the_job_and_announces(self):
+        namespace, announced = self._namespace()
+        job = {"tool": None, "toolCalls": 0}
+        namespace["_note_tool_call"](job, "load_note_template", {}, "done")
+        self.assertEqual(job["tool"], "load_note_template")
+        self.assertEqual(job["toolCalls"], 1)
+        self.assertEqual(announced, [job])
+
+    def test_the_tool_detail_is_compact_and_bounded(self):
+        namespace, _ = self._namespace()
+        job = {}
+        namespace["_note_tool_call"](job, "lookup_fact", {"query": "x" * 200}, "ok")
+        self.assertTrue(job["tool"].startswith('lookup_fact {"query":"'))
+        self.assertTrue(job["tool"].endswith("…"))
+        self.assertLessEqual(len(job["tool"]), len("lookup_fact ") + 80 + 1)
+
+    def test_advancing_to_the_next_window_clears_the_tool(self):
+        namespace, _ = self._namespace()
+        job = {"tool": "lookup_fact {}", "toolCalls": 2}
+        namespace["_clear_tool_progress"](job)
+        self.assertIsNone(job["tool"])
+        self.assertEqual(job["toolCalls"], 2)
+
+
 class _HttpError(Exception):
     def __init__(self, status_code=500, detail=None):
         super().__init__(detail)
@@ -4766,7 +4823,8 @@ class _NoteJobHarness:
     async def call_live_llm(self, job, prompt, system, num_predict, parse=None,
                             tools=None, run_tool=None, refresh_prompt=None,
                             history_seed=None, label="", subject="note",
-                            response_format=None, model=None, base_url=None):
+                            response_format=None, model=None, base_url=None,
+                            on_tool=None):
         index = len(self.llm_calls) + 1
         self.order.append(("llm", index))
         self.prompts.append(prompt)
@@ -4809,6 +4867,7 @@ class _NoteJobHarness:
             "_job_public",
             "_prune_jobs",
             "_set_job",
+            "_clear_tool_progress",
             "_run_note_job",
             "_refresh_note",
             "_commit_note_window",

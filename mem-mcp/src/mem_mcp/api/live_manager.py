@@ -2357,6 +2357,8 @@ def _job_public(job: dict) -> dict:
         "recording": bool(job.get("recording")),
         "window": int(job.get("window") or 0),
         "windows": int(job.get("windows") or 0),
+        "tool": job.get("tool"),
+        "toolCalls": int(job.get("toolCalls") or 0),
     }
 
 
@@ -2427,6 +2429,35 @@ def _set_job(job: dict, status: str = None, phase: str = None,
     # Outside the lock: the payload is a snapshot, and the lock is held by
     # callers that may be mid-commit.
     _announce(job)
+
+
+TOOL_ARGS_CHARS = 80
+
+
+def _note_tool_call(job: dict, name: str, args, result) -> None:
+    """Record the latest tool call on the job and announce it.
+
+    During a rebuild the banner is the only progress a tab sees, so a tool
+    call is worth one event: the name, compact arguments, and a running
+    count. `result` is not needed here -- the harness already logs it -- but
+    the callback signature carries it for callers that want it.
+    """
+    rendered = ""
+    if args:
+        try:
+            rendered = json.dumps(args, separators=(",", ":"), ensure_ascii=False)
+        except (TypeError, ValueError):
+            rendered = ""
+    if len(rendered) > TOOL_ARGS_CHARS:
+        rendered = rendered[:TOOL_ARGS_CHARS] + "…"
+    job["tool"] = f"{name} {rendered}".strip()
+    job["toolCalls"] = int(job.get("toolCalls") or 0) + 1
+    _announce(job)
+
+
+def _clear_tool_progress(job: dict) -> None:
+    """Drop the previous window's tool before the next one starts."""
+    job["tool"] = None
 
 
 def _safe_transcription_status(transcription_id: str, user_id: str,
@@ -2695,6 +2726,8 @@ def start_note_job(transcription_id: str, user_id: str,
         "finishedAt": None,
         "updatedAt": _now(),
         "recording": False,
+        "tool": None,
+        "toolCalls": 0,
     }
     _prune_jobs()
     with _JOB_LOCK:
@@ -3825,7 +3858,8 @@ async def _call_live_llm(job: dict, prompt: str, system: str,
                          run_tool=None, refresh_prompt=None,
                          history_seed=None, label: str = "",
                          subject: str = "note", response_format=None,
-                         model: str = None, base_url: str = None):
+                         model: str = None, base_url: str = None,
+                         on_tool=None):
     """One model call whose LLM phase the priority gate can cancel.
 
     The cancellation hook is registered **only around this call** and cleared
@@ -3887,6 +3921,7 @@ async def _call_live_llm(job: dict, prompt: str, system: str,
             refresh_prompt=refresh_prompt,
             response_format=response_format,
             history_seed=history_seed, label=label,
+            on_tool=on_tool,
             max_rounds=max(0, LIVE_TOOL_ROUNDS),
             raise_tool_errors=(NoteJobDeferred, LiveNoteError),
         )
@@ -4296,6 +4331,7 @@ async def _refresh_note(job: dict) -> None:
                 model=LARGE_MODEL, base_url=LARGE_LLM_URL,
                 tools=note_tools(include_fact_tools=False, include_template_tool=True),
                 run_tool=_select_template_tool,
+                on_tool=lambda name, args, result: _note_tool_call(job, name, args, result),
                 label=f"live_note_template {transcription_id}",
                 subject="template selection",
             )
@@ -4321,6 +4357,7 @@ async def _refresh_note(job: dict) -> None:
         # window and the job payload is the only progress the dashboard sees.
         job["window"] = window_index
         job["windows"] = len(windows)
+        _clear_tool_progress(job)
         _announce(job)
         window_superseded = (
             superseded if window_index == 1 and superseded else None
@@ -4522,6 +4559,7 @@ async def _refresh_note(job: dict) -> None:
                 tools=tools or None,
                 run_tool=run_tool if tools else None,
                 refresh_prompt=refresh_prompt if tools else None,
+                on_tool=lambda name, args, result: _note_tool_call(job, name, args, result),
                 history_seed=history,
                 label=f"live_note {transcription_id} w{window_index}/{len(windows)}",
             )
