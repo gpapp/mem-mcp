@@ -460,6 +460,77 @@ class LLMCallToolLoopTests(unittest.TestCase):
         self.assertIn("response=9 chars", output)
         self.assertIn("conv-9", output)
 
+    def test_the_tool_callback_sees_each_executed_call(self):
+        seen = []
+        transport = _FakeTransport([
+            {"role": "assistant", "content": "",
+             "tool_calls": [self._tool_call(arguments='{"q": "x"}')]},
+            _answer("done"),
+        ])
+        call = llm_harness.LLMCall(
+            "q", run_tool=lambda name, args: "ok", max_rounds=1,
+            on_tool=lambda name, args, result: seen.append((name, args, result)))
+
+        self.assertEqual(self._run(call, transport), "done")
+        self.assertEqual(seen, [("lookup", {"q": "x"}, "ok")])
+
+    def test_the_tool_callback_sees_a_failing_tool(self):
+        seen = []
+
+        def boom(name, args):
+            raise RuntimeError("nope")
+
+        transport = _FakeTransport([
+            {"role": "assistant", "content": "",
+             "tool_calls": [self._tool_call()]},
+            _answer("done"),
+        ])
+        call = llm_harness.LLMCall(
+            "q", run_tool=boom, max_rounds=1,
+            on_tool=lambda name, args, result: seen.append((name, result)))
+
+        with self.assertLogs("mem.llm", "WARNING"):
+            self._run(call, transport)
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0][0], "lookup")
+        self.assertTrue(seen[0][1].startswith("lookup failed: "))
+
+    def test_the_tool_callback_sees_invalid_json_arguments(self):
+        seen = []
+        transport = _FakeTransport([
+            {"role": "assistant", "content": "",
+             "tool_calls": [self._tool_call(arguments="not json")]},
+            _answer("done"),
+        ])
+        call = llm_harness.LLMCall(
+            "q", run_tool=lambda name, args: "ok", max_rounds=1,
+            on_tool=lambda name, args, result: seen.append((name, args, result)))
+
+        self._run(call, transport)
+        self.assertEqual(
+            seen, [("lookup", {}, "lookup: the arguments were not valid JSON")])
+
+    def test_a_raising_callback_does_not_change_the_tool_result(self):
+        def bad(name, args, result):
+            raise RuntimeError("bad callback")
+
+        transport = _FakeTransport([
+            {"role": "assistant", "content": "",
+             "tool_calls": [self._tool_call()]},
+            _answer("done"),
+        ])
+        call = llm_harness.LLMCall(
+            "q", run_tool=lambda name, args: "fact body", max_rounds=1,
+            on_tool=bad)
+
+        with self.assertLogs("mem.llm", "WARNING") as logs:
+            result = self._run(call, transport)
+
+        self.assertEqual(result, "done")
+        self.assertEqual(transport.calls[1]["history"][-1],
+                         {"role": "tool", "content": "fact body"})
+        self.assertIn("bad callback", "\n".join(logs.output))
+
 
 if __name__ == "__main__":
     unittest.main()

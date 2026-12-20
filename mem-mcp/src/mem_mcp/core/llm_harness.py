@@ -41,7 +41,7 @@ class LLMCall:
                  num_predict=0, timeout=None, tools=None, run_tool=None,
                  refresh_prompt=None, parse=None, response_format=None,
                  history_seed=None, label="", max_rounds=0,
-                 raise_tool_errors=(), conversation_id=""):
+                 raise_tool_errors=(), conversation_id="", on_tool=None):
         self.prompt = prompt
         self.system = system
         self.model = model
@@ -58,6 +58,7 @@ class LLMCall:
         self.max_rounds = max_rounds
         self.raise_tool_errors = tuple(raise_tool_errors)
         self.conversation_id = conversation_id or uuid.uuid4().hex
+        self.on_tool = on_tool
         seed = []
         if system:
             seed.append({"role": "system", "content": system})
@@ -137,6 +138,7 @@ class LLMCall:
             except (ValueError, TypeError):
                 result = f"{name}: the arguments were not valid JSON"
                 self._log_tool(name, raw, result)
+                self._notify_tool(name, {}, result)
                 return result
         elif isinstance(raw, dict):
             args = raw
@@ -157,6 +159,7 @@ class LLMCall:
         if not isinstance(result, str):
             result = str(result)
         self._log_tool(name, args, result)
+        self._notify_tool(name, args, result)
         return result
 
     def _log_tool(self, name, args, result) -> None:
@@ -174,6 +177,20 @@ class LLMCall:
             shown = shown[:500] + "..."
         logger.info("tool %s args=%s response=%d chars: %s conversation=%s",
                     name, shown_args, len(result), shown, self.conversation_id)
+
+    def _notify_tool(self, name, args, result) -> None:
+        """Hand one executed tool call to the caller's progress callback.
+
+        Progress reporting never changes the round: a callback that raises is
+        logged and the tool result stands.
+        """
+        if not self.on_tool:
+            return
+        try:
+            self.on_tool(name, args, result)
+        except Exception as exc:  # noqa: BLE001 -- progress must not break a round
+            logger.warning(
+                "llm harness: tool progress callback failed for %s: %s", name, exc)
 
     def reset(self) -> None:
         """Restore the seed conversation; the conversation id is kept."""
