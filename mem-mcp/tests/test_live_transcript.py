@@ -4539,6 +4539,7 @@ class _NoteJobHarness:
         self.reformats = []
         self.order = []
         self.consumed = set()
+        self.job_events = []
         self.list_block_calls = []
         self.candidate_calls = []
         self.note_changes = []
@@ -4841,6 +4842,11 @@ class _NoteJobHarness:
             _NOTE_LOCKS_GUARD=threading.Lock(),
             _TERMINAL_JOB_STATUSES=("done", "error", "deferred"),
         )
+        # `_announce` resolves its name in this same globals dict at call time,
+        # so wiring it after the lift records exactly the payload the shipping
+        # `_announce` would publish.
+        namespace["_announce"] = (
+            lambda job: self.job_events.append(namespace["_job_public"](job)))
         return namespace
 
     REFORMAT_MARKER = "REFORMATTED-BY-FAKE"
@@ -5140,6 +5146,28 @@ class NoteFromTranscriptTests(unittest.TestCase):
         first, second = harness.calls[0], harness.calls[1]
         self.assertEqual(first["system"], second["system"])
         self.assertEqual(first["tools"], second["tools"])
+
+    def test_job_public_carries_window_progress(self):
+        namespace = _NoteJobHarness([]).namespace()
+        public = namespace["_job_public"]({"window": 2, "windows": 3})
+        self.assertEqual((public["window"], public["windows"]), (2, 3))
+
+    def test_job_public_defaults_window_progress_to_zero(self):
+        namespace = _NoteJobHarness([]).namespace()
+        public = namespace["_job_public"]({})
+        self.assertEqual((public["window"], public["windows"]), (0, 0))
+
+    def test_rebuild_announces_each_window(self):
+        harness = _NoteJobHarness(
+            self._two_window_blocks(),
+            note={"id": "note-1", "name": "Live notes", "text": ""})
+        namespace = harness.namespace()
+        namespace["rebuild_window_chars"] = lambda: 12000
+        harness.run_job(namespace, mode="all")
+        announced = [(e.get("window"), e.get("windows"))
+                     for e in harness.job_events if e.get("window")]
+        self.assertIn((1, 2), announced)
+        self.assertIn((2, 2), announced)
 
     @staticmethod
     def _wall_reply():

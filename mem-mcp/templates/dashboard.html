@@ -4422,6 +4422,8 @@
       return;
     }
     el.textContent = '⏳ Updating the note' +
+      (job.window && job.windows > 1
+        ? ' · window ' + job.window + '/' + job.windows : '') +
       (job.consumedSegments ? ' (' + job.consumedSegments + ' segments so far)' : '') + '…';
   }
 

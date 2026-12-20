@@ -2354,6 +2354,8 @@ def _job_public(job: dict) -> dict:
         "startedAt": job.get("startedAt"),
         "finishedAt": job.get("finishedAt"),
         "recording": bool(job.get("recording")),
+        "window": int(job.get("window") or 0),
+        "windows": int(job.get("windows") or 0),
     }
 
 
@@ -4372,6 +4374,11 @@ async def _refresh_note(job: dict) -> None:
     window_index = 0
     for window in windows:
         window_index += 1
+        # Announce the window that is starting: a rebuild can take minutes per
+        # window and the job payload is the only progress the dashboard sees.
+        job["window"] = window_index
+        job["windows"] = len(windows)
+        _announce(job)
         window_superseded = (
             superseded if window_index == 1 and superseded else None
         )
