@@ -3078,6 +3078,34 @@ class LiveToolLoggingTests(unittest.TestCase):
         self.assertIn("lookup_fact failed: boom", tool_lines[0])
         self.assertIn("response=", tool_lines[0])
 
+    def test_the_tool_progress_callback_reaches_the_llm_call(self):
+        # The call-site test runs through a fake _call_live_llm; this one is
+        # the only pin that the real function hands on_tool to the harness.
+        harness = _TranscriptJobHarness([raw("s1", 0, "hello")])
+        recorded = {}
+
+        class _RecordingCall:
+            def __init__(self, *args, **kwargs):
+                recorded.update(kwargs)
+
+            async def run(self, sampling=None):
+                return "done"
+
+            def reset(self):
+                pass
+
+        def on_tool(name, args, result):
+            pass
+
+        namespace = harness.namespace(extra={
+            "get_llm_response": lambda *a, **k: None,
+            "LLMCall": _RecordingCall,
+            "LIVE_TOOL_ROUNDS": 1,
+        })
+        asyncio.run(namespace["_call_live_llm"](
+            {"userId": "alice"}, "prompt", "system", 100, on_tool=on_tool))
+        self.assertIs(recorded.get("on_tool"), on_tool)
+
 
 class NoteToolProgressTests(unittest.TestCase):
     """The tool fields the note job payload carries for the banner.
@@ -4624,6 +4652,7 @@ class _NoteJobHarness:
         self.note_template = "general"
         self.template_tool_calls = 0
         self.simulate_template_selection = None
+        self.simulate_tool_progress = False
         self.blocks = copy.deepcopy(blocks)
         self.segments = copy.deepcopy(segments or [])
         self.note = copy.deepcopy(note) if note is not None else None
@@ -4834,6 +4863,7 @@ class _NoteJobHarness:
             "model": model, "base_url": base_url,
             "history_seed": copy.deepcopy(history_seed),
             "response_format": copy.deepcopy(response_format),
+            "on_tool": on_tool,
         })
         # Simulate a model that selects a template via tool before answering.
         # Runs whenever the call offers the tool and a selection is requested:
@@ -4843,6 +4873,11 @@ class _NoteJobHarness:
             if "load_note_template" in names:
                 self.template_tool_calls += 1
                 await run_tool("load_note_template", {"templateId": self.simulate_template_selection})
+        # Simulate a tool round in the first note window so a test can watch
+        # the progress land on the job and be cleared by the next window.
+        if on_tool and self.simulate_tool_progress and subject == "note":
+            self.simulate_tool_progress = False
+            on_tool("lookup_fact", {"q": "x"}, "ok")
         if callable(self.llm_reply):
             reply = self.llm_reply(index, prompt, self)
         else:
@@ -4867,6 +4902,7 @@ class _NoteJobHarness:
             "_job_public",
             "_prune_jobs",
             "_set_job",
+            "_note_tool_call",
             "_clear_tool_progress",
             "_run_note_job",
             "_refresh_note",
@@ -4881,6 +4917,7 @@ class _NoteJobHarness:
             names,
             asyncio=asyncio,
             json=json,
+            TOOL_ARGS_CHARS=80,
             copy=copy,
             threading=threading,
             LIVE_GATE=self.gate,
@@ -5310,6 +5347,29 @@ class NoteFromTranscriptTests(unittest.TestCase):
                      for e in harness.job_events if e.get("window")]
         self.assertIn((1, 2), announced)
         self.assertIn((2, 2), announced)
+
+    def test_rebuild_windows_report_tool_progress_onto_the_job(self):
+        # A tool call is the slowest, least legible part of a window. The
+        # callback must reach the job (count and detail), and the next window
+        # must clear the detail so the banner never shows a stale tool.
+        harness = _NoteJobHarness(
+            self._two_window_blocks(),
+            note={"id": "note-1", "name": "Live notes", "text": ""})
+        namespace = harness.namespace()
+        namespace["rebuild_window_chars"] = lambda: 12000
+        harness.simulate_tool_progress = True
+        harness.run_job(namespace, mode="all", force=True)
+        window_calls = [c for c in harness.llm_calls
+                        if c.get("subject") == "note"]
+        self.assertEqual(len(window_calls), 2,
+                         msg=[(c.get("subject"), c.get("label"))
+                              for c in harness.llm_calls])
+        self.assertTrue(all(callable(call["on_tool"]) for call in window_calls))
+        events = [(e.get("window"), e.get("tool"), e.get("toolCalls"))
+                  for e in harness.job_events]
+        self.assertIn((1, 'lookup_fact {"q":"x"}', 1), events)
+        # The next window clears the detail and keeps the count.
+        self.assertIn((2, None, 1), events)
 
     @staticmethod
     def _wall_reply():
