@@ -174,5 +174,163 @@ class LLMCallCoreTests(unittest.TestCase):
         self.assertEqual(call.conversation_id, conversation_id)
 
 
+class LLMCallToolLoopTests(unittest.TestCase):
+    """The multi-turn loop: honor a tool call, append, log, and cap."""
+
+    def _run(self, call, transport):
+        with mock.patch.object(llm_harness, "get_llm_response", transport):
+            return asyncio.run(call.run())
+
+    @staticmethod
+    def _tool_call(name="lookup", arguments="{}"):
+        return {"function": {"name": name, "arguments": arguments}}
+
+    def test_a_tool_call_is_honoured_and_appended(self):
+        tool_call = self._tool_call(arguments='{"id": 1}')
+        transport = _FakeTransport([
+            {"role": "assistant", "content": "", "tool_calls": [tool_call]},
+            _answer("done"),
+        ])
+        seen = []
+
+        def run_tool(name, args):
+            seen.append((name, args))
+            return "fact body"
+
+        call = llm_harness.LLMCall("q", run_tool=run_tool, max_rounds=1)
+
+        self.assertEqual(self._run(call, transport), "done")
+
+        self.assertEqual(seen, [("lookup", {"id": 1})])
+        history = transport.calls[1]["history"]
+        self.assertEqual(history[-2], {
+            "role": "assistant", "content": "", "tool_calls": [tool_call]})
+        self.assertEqual(history[-1], {"role": "tool", "content": "fact body"})
+
+    def test_the_tools_reach_the_transport(self):
+        tools = [{"type": "function", "function": {"name": "lookup"}}]
+        transport = _FakeTransport([_answer("done")])
+        call = llm_harness.LLMCall("q", tools=tools)
+
+        self._run(call, transport)
+
+        self.assertEqual(transport.calls[0]["tools"], tools)
+
+    def test_the_prefix_is_never_rewritten(self):
+        transport = _FakeTransport([
+            {"role": "assistant", "content": "",
+             "tool_calls": [self._tool_call()]},
+            _answer("done"),
+        ])
+        call = llm_harness.LLMCall(
+            "q", run_tool=lambda name, args: "body",
+            refresh_prompt=lambda: "refreshed", max_rounds=1)
+
+        self._run(call, transport)
+
+        first = transport.calls[0]["history"]
+        second = transport.calls[1]["history"]
+        self.assertEqual(second[:len(first)], first)
+        self.assertEqual(second[-1], {"role": "user", "content": "refreshed"})
+
+    def test_an_empty_refresh_is_not_appended(self):
+        transport = _FakeTransport([
+            {"role": "assistant", "content": "",
+             "tool_calls": [self._tool_call()]},
+            _answer("done"),
+        ])
+        call = llm_harness.LLMCall(
+            "q", run_tool=lambda name, args: "body",
+            refresh_prompt=lambda: "", max_rounds=1)
+
+        self._run(call, transport)
+
+        self.assertEqual(transport.calls[1]["history"][-1],
+                         {"role": "tool", "content": "body"})
+
+    def test_invalid_tool_arguments_are_reported_to_the_model(self):
+        transport = _FakeTransport([
+            {"role": "assistant", "content": "",
+             "tool_calls": [self._tool_call(arguments="not json")]},
+            _answer("done"),
+        ])
+        seen = []
+        call = llm_harness.LLMCall(
+            "q", run_tool=lambda name, args: seen.append((name, args)),
+            max_rounds=1)
+
+        self.assertEqual(self._run(call, transport), "done")
+
+        self.assertEqual(seen, [])
+        self.assertEqual(
+            transport.calls[1]["history"][-1],
+            {"role": "tool",
+             "content": "lookup: the arguments were not valid JSON"})
+
+    def test_a_failing_tool_is_reported_unless_it_is_a_raise_type(self):
+        class StopTool(Exception):
+            pass
+
+        transport = _FakeTransport([
+            {"role": "assistant", "content": "",
+             "tool_calls": [self._tool_call()]},
+            _answer("done"),
+        ])
+
+        def boom(name, args):
+            raise ValueError("boom")
+
+        call = llm_harness.LLMCall("q", run_tool=boom, max_rounds=1)
+        self.assertEqual(self._run(call, transport), "done")
+        self.assertEqual(transport.calls[1]["history"][-1],
+                         {"role": "tool", "content": "lookup failed: boom"})
+
+        transport = _FakeTransport([
+            {"role": "assistant", "content": "",
+             "tool_calls": [self._tool_call()]},
+            _answer("done"),
+        ])
+
+        def stop(name, args):
+            raise StopTool("stop")
+
+        call = llm_harness.LLMCall(
+            "q", run_tool=stop, raise_tool_errors=(StopTool,), max_rounds=1)
+        with self.assertRaises(StopTool):
+            self._run(call, transport)
+
+    def test_the_round_cap_returns_the_last_content(self):
+        tool_call = self._tool_call()
+        transport = _FakeTransport([
+            {"role": "assistant", "content": "first",
+             "tool_calls": [tool_call]},
+            {"role": "assistant", "content": "last",
+             "tool_calls": [tool_call]},
+        ])
+        call = llm_harness.LLMCall(
+            "q", run_tool=lambda name, args: "body", max_rounds=1)
+
+        self.assertEqual(self._run(call, transport), "last")
+        self.assertEqual(len(transport.calls), 2)
+
+    def test_each_tool_round_is_logged_with_the_conversation_id(self):
+        transport = _FakeTransport([
+            {"role": "assistant", "content": "",
+             "tool_calls": [self._tool_call(arguments='{"id": 1}')]},
+            _answer("done"),
+        ])
+        call = llm_harness.LLMCall(
+            "q", run_tool=lambda name, args: "fact body", max_rounds=1,
+            conversation_id="conv-9")
+
+        with self.assertLogs("mem.llm", "INFO") as logs:
+            self._run(call, transport)
+
+        output = "\n".join(logs.output)
+        self.assertIn("lookup", output)
+        self.assertIn("response=9 chars", output)
+        self.assertIn("conv-9", output)
+
+
 if __name__ == "__main__":
     unittest.main()

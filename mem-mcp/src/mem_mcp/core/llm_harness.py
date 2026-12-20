@@ -21,6 +21,8 @@ Two rules shape it:
 This module is dependency-light: the standard library plus ``common``.
 """
 
+import inspect
+import json
 import logging
 import uuid
 
@@ -66,19 +68,102 @@ class LLMCall:
         self.messages = [dict(message) for message in self._seed]
 
     async def run(self, sampling=None) -> str:
-        """Run one round and return the answer (parsed when a parser is set)."""
-        message = await get_llm_response(
-            self.prompt, model=self.model, base_url=self.base_url,
-            num_predict=self.num_predict,
-            options={**self.options, **(sampling or {})},
-            history=list(self.messages), return_message=True,
-            conversation_id=self.conversation_id,
-            **({"label": self.label} if self.label else {}),
-            **({"format": self.response_format}
-               if self.response_format is not None else {}),
-        )
-        content = message.get("content") or ""
-        return self.parse(content) if self.parse else content
+        """Drive the conversation to a final answer, honoring tool calls.
+
+        Each tool round appends the assistant turn and its tool results to the
+        conversation and asks again; the loop is bounded by ``max_rounds`` extra
+        rounds after the first call (mirroring ``_turns``' ``range(rounds + 1)``).
+        When the cap is reached the last content is returned rather than looping
+        forever on a model that keeps asking for tools.
+        """
+        rounds = max(0, int(self.max_rounds))
+        for round_index in range(rounds + 1):
+            message = await get_llm_response(
+                self.prompt, model=self.model, base_url=self.base_url,
+                num_predict=self.num_predict,
+                options={**self.options, **(sampling or {})},
+                history=list(self.messages), return_message=True,
+                conversation_id=self.conversation_id,
+                **({"label": self.label} if self.label else {}),
+                **({"format": self.response_format}
+                   if self.response_format is not None else {}),
+                **({"tools": self.tools} if self.tools else {}),
+            )
+            calls = message.get("tool_calls") or []
+            if calls and self.run_tool is not None and round_index < rounds:
+                self.messages.append({
+                    "role": "assistant",
+                    "content": message.get("content") or "",
+                    "tool_calls": calls,
+                })
+                for call in calls:
+                    self.messages.append({
+                        "role": "tool",
+                        "content": await self._run_tool_call(call),
+                    })
+                if self.refresh_prompt is not None:
+                    refreshed = self.refresh_prompt()
+                    if isinstance(refreshed, str) and refreshed:
+                        self.messages.append(
+                            {"role": "user", "content": refreshed})
+                continue
+            content = message.get("content") or ""
+            return self.parse(content) if self.parse else content
+        return ""  # pragma: no cover - the loop always returns inside
+
+    async def _run_tool_call(self, call) -> str:
+        """Execute one tool call and render its result for the model.
+
+        A tool the model asked for is never dropped: bad arguments and a tool
+        that raises are reported back as the tool result, so the model can
+        recover. Only ``raise_tool_errors`` types (and cancellation, which is
+        not an ``Exception``) stop the round.
+        """
+        function = (call or {}).get("function") or {}
+        name = str(function.get("name") or "").strip()
+        raw = function.get("arguments")
+        if isinstance(raw, str):
+            try:
+                args = json.loads(raw) if raw.strip() else {}
+            except (ValueError, TypeError):
+                result = f"{name}: the arguments were not valid JSON"
+                self._log_tool(name, raw, result)
+                return result
+        elif isinstance(raw, dict):
+            args = raw
+        else:
+            args = {}
+        if not isinstance(args, dict):
+            args = {}
+        try:
+            result = self.run_tool(name, args)
+            if inspect.isawaitable(result):
+                result = await result
+        except self.raise_tool_errors:
+            raise
+        except Exception as exc:  # noqa: BLE001 -- the model is told, not crashed
+            logger.warning("llm harness: tool %s failed: %s", name, exc)
+            result = f"{name} failed: {exc}"
+        if not isinstance(result, str):
+            result = str(result)
+        self._log_tool(name, args, result)
+        return result
+
+    def _log_tool(self, name, args, result) -> None:
+        """One INFO line per tool round, carrying the conversation id."""
+        try:
+            shown_args = json.dumps(args, ensure_ascii=False, default=str)
+        except (TypeError, ValueError):
+            shown_args = str(args)
+        if len(shown_args) > 200:
+            shown_args = shown_args[:200] + "..."
+        shown = result
+        # Tool responses can be whole fact bodies; the line keeps the head and
+        # always states the true size, so a long response stays identifiable.
+        if len(shown) > 500:
+            shown = shown[:500] + "..."
+        logger.info("tool %s args=%s response=%d chars: %s conversation=%s",
+                    name, shown_args, len(result), shown, self.conversation_id)
 
     def reset(self) -> None:
         """Restore the seed conversation; the conversation id is kept."""
