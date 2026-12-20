@@ -220,17 +220,29 @@ class ManagerSourceTests(unittest.TestCase):
 
     def test_the_fallback_is_rendered_before_the_model_is_asked(self):
         body = _function_body(self.manager, "db_build_brief")
-        self.assertLess(body.index("briefing.render("), body.index("get_llm_response("),
+        self.assertLess(body.index("briefing.render("), body.index("LLMCall("),
                         msg="the plain brief is the thing served when the model "
                             "fails, so it has to exist before the call")
+        self.assertNotIn("get_llm_response(", body,
+                         msg="the brief call must not reach around the harness")
 
     def test_a_model_failure_is_caught_not_raised(self):
         body = _function_body(self.manager, "db_build_brief")
-        call = body.index("get_llm_response(")
+        call = body.index("LLMCall(")
         # The try/except must bracket the call; a 503 on the way into a meeting
         # is worse than an unpolished brief.
         self.assertLess(body.index("try:"), call)
         self.assertGreater(body.index("except Exception"), call)
+
+    def test_the_harness_call_forwards_the_brief_settings(self):
+        body = _function_body(self.manager, "db_build_brief")
+        call = body[body.index("LLMCall("):]
+        self.assertIn("system=briefing.SYSTEM_PROMPT", call,
+                      msg="the brief's own prompt rules must survive the move")
+        self.assertIn("model=BRIEF_MODEL", call,
+                      msg="the brief stays on the small tier")
+        self.assertIn("base_url=SMALL_LLM_URL", call,
+                      msg="the brief must still resolve the small endpoint")
 
     def test_the_brief_is_cached_on_the_vault_fingerprint(self):
         body = _function_body(self.manager, "db_build_brief")

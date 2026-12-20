@@ -21,7 +21,8 @@ import os
 from datetime import datetime, timezone
 
 import briefing
-from common import SMALL_MODEL, SMALL_LLM_URL, LLM_TIMEOUT, get_llm_response, logger
+from common import SMALL_MODEL, SMALL_LLM_URL, LLM_TIMEOUT, logger
+from llm_harness import LLMCall
 
 # Brief uses the small (classification/formatting) tier.
 BRIEF_MODEL = SMALL_MODEL
@@ -192,13 +193,13 @@ async def db_build_brief(client_id: str, user_id: str, context_id: str = None,
     markdown = fallback
     if use_llm:
         try:
-            reply = await get_llm_response(
+            reply = await LLMCall(
                 briefing.build_prompt(summary, gaps_list),
                 system=briefing.SYSTEM_PROMPT,
                 model=BRIEF_MODEL,
                 base_url=SMALL_LLM_URL,
-                timeout=BRIEF_TIMEOUT,
-            )
+                label="brief",
+            ).run()
             markdown = briefing.polish(reply, fallback)
             # `polish` hands back the fallback when the answer was empty or too
             # short to be a brief, and that is worth reporting as degraded: the
