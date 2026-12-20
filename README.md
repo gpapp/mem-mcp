@@ -31,6 +31,7 @@ mem-mcp/
 ├── deliverables.py        # Stdlib-only: kind inference, status markers, register ordering
 ├── briefing.py            # Stdlib-only: the meeting-prep brief's layout rules
 ├── chunking.py            # Splitting a long record into several vectors, and searching them
+├── llm_harness.py         # The generic LLM conversation harness: seeded messages, tool loop, invariable prefix
 ├── scoped_ids.py          # The one place client/context ids are derived (uuid5)
 ├── sessions.py            # Stdlib-only: sessions, access keys, credential store, registration
 ├── sharing.py             # Stdlib-only: the visibility/permission policy for a grant
@@ -48,7 +49,7 @@ mem-mcp/
 ├── search_diagnostics.py  # CLI: trace one query through Neo4j, Qdrant and the merge, to a jsonl log
 ├── search_batch_test.py   # CLI: run a fixed query suite and print a pass/fail summary table
 ├── search_report.py       # CLI: render that jsonl log as a markdown report
-├── test_*.py              # 31 dependency-light regression suites (see Testing)
+├── test_*.py              # 32 dependency-light regression suites (see Testing)
 ├── skills/                # Markdown skill workflows, loaded at request time
 ├── templates/             # Landing page and dashboard
 ├── requirements.txt
@@ -375,7 +376,7 @@ Keep `MEM_EMBEDDER_MODEL` on `nomic-embed-text` regardless of card size.
 ## Testing
 
 Run the focused dependency-light regression suite. Any `python` or `python3` on
-`PATH` runs all thirty-one of them, and none of them needs Neo4j, Qdrant or
+`PATH` runs all thirty-two of them, and none of them needs Neo4j, Qdrant or
 Ollama:
 
 ```bash
@@ -383,7 +384,8 @@ cd mem-mcp
 MEM_SESSION_DIR=/tmp/mem-vault-test-sessions python3 -m unittest -v \
   test_matching_regressions test_embedding_reliability test_chunking \
   test_cypher_safety test_backup_compression test_people_extraction \
-  test_graph_scope test_mobile_layout test_llm_reliability test_env_wiring \
+  test_graph_scope test_mobile_layout test_llm_reliability test_llm_harness \
+  test_env_wiring \
   test_status_monitor test_sessions test_auth_guard test_google_auth \
   test_registration test_vault_migration test_sharing test_share_endpoints \
   test_sharing_readpaths test_live_notes test_live_transcript test_skill_catalogue \
@@ -400,7 +402,8 @@ People candidate resolution, scope-name and `Client:`-header resolution, LLM
 prompt contracts, the chunking split, embedding retry/fallback behaviour, the
 Cypher written in each module, snapshot compression, the diary people/keyword
 extraction windowing, graph scope and capping, the mobile stylesheet, LLM chat
-timeouts and log content, that every documented variable actually reaches the
+timeouts and log content, the LLM conversation harness (prefix stability,
+tool-round handling, retry reset), that every documented variable actually reaches the
 container, the session and PSK stores, which credential each gate accepts, the
 OAuth redirect flow, the registration routes, the vault-move planner, the
 sharing policy and its read paths, the live-notes gate, pause tail and transcript reconstruction, skill

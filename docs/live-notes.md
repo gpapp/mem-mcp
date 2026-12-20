@@ -143,10 +143,12 @@ while recording — never continuous note updates.
   of `system + prior user prompts + canonical assistant note JSON`
   (`assistant_note_turn`, stable key order, no tool calls or extra keys). The
   next prompt is appended as the newest user message, so Ollama reuses the
-  longest common prefix across consecutive jobs. `_call_live_llm` prepends the
-  seed after the system message; a retry rebuilds from the same seed rather
-  than inheriting failed tool turns, and lookup/tool messages are never
-  retained in the canonical history. The cache is bounded by counting
+  longest common prefix across consecutive jobs. `_call_live_llm` hands the
+  seed to `LLMCall` (`core/llm_harness.py`), which inserts it after the system
+  message; a retry calls `reset()` on the same conversation, rebuilding from
+  the same seed rather than inheriting failed tool turns (and keeping the
+  conversation id that ties the retry to the call it replaces), and
+  lookup/tool messages are never retained in the canonical history. The cache is bounded by counting
   `live_history_chars` into `live_output_budget(history_chars=...)`, and the
   call is labelled `live_note <id> wN/M`; `get_llm_response` logs a labelled
   call's Ollama timing at INFO with `prompt_eval_count`, which is the
@@ -1116,6 +1118,11 @@ answer — the capability was assumed, never present.
   caller still gets a string and never learns the channel exists. An empty
   `content` with tool calls present is **not** the empty-answer ERROR — asking
   for a tool is a successful answer.
+- **The call itself is an `LLMCall`** (`core/llm_harness.py`, documented in
+  `docs/llm-harness.md`): the harness owns the message list, the tool loop and
+  the per-conversation log id, while `_call_live_llm` keeps the live-note
+  specifics - the priority-gate cancel hook registered per call and cleared in
+  `finally`, the retry policy, and the prompt rebuild.
 - `LIVE_TOOLS` (schemas) is in `live_notes.py`, which stays stdlib-only;
   the executors are in `live_manager._refresh_note`. Four tools:
   `lookup_fact` (the prompt carries titles only, so this is the one read that
@@ -1127,36 +1134,41 @@ answer — the capability was assumed, never present.
   `parse_note_json`, because a model that echoes the marker back would store it.
 - **The prompt is rebuilt after every tool round** (`refresh_prompt`): a
   `replace_note_block` shifts the numbering, so answering against the previous
-  prompt would put the model's next edit on the wrong paragraph.
-- `MEM_LIVE_TOOL_ROUNDS` (3) caps the loop. Each round is a full prompt
-  evaluation on a card ASR shares, and a small model will otherwise ask for
-  another lookup indefinitely.
+  prompt would put the model's next edit on the wrong paragraph. The rebuilt
+  prompt is appended as a new user message - the harness never rewrites the
+  prefix - and it says it supersedes the earlier prompt.
+- `MEM_LIVE_TOOL_ROUNDS` (3) caps the loop, passed to `LLMCall` as
+  `max_rounds`. Each round is a full prompt evaluation on a card ASR shares,
+  and a small model will otherwise ask for another lookup indefinitely.
 - **A tool failure is reported to the model, not raised.** The note still has to
-  be written; only `NoteJobDeferred` / `LiveNoteError` escape, because those mean
-  the job is over rather than that one lookup went wrong.
+  be written; `LLMCall` is constructed with
+  `raise_tool_errors=(NoteJobDeferred, LiveNoteError)`, so only those escape,
+  because they mean the job is over rather than that one lookup went wrong.
 - **Earlier turns are revisions, and the newest `EXISTING NOTE` is
   authoritative.** `LIVE_SYSTEM_PROMPT` states that prior user/assistant turns
   in a continuation conversation are earlier revisions of the same live note:
   update from the newest transcript and do not restore a paragraph or reference
   the newest `EXISTING NOTE` no longer contains. The newest user message is the
   only source of truth for the note; history is context, not state.
-- **A tool refresh replaces only the newest user message.** In a seeded
-  conversation `_turns` tracks the index of the appended prompt
-  (`current_user_index = len(history) - 1`) rather than assuming index 1, so
-  `refresh_prompt` swaps the newest user message in place and leaves the seeded
-  prior user/assistant turns and any system message untouched. A retry rebuilds
-  the message list from the same `history_seed` after system and before the new
-  user prompt, discarding failed tool turns.
+- **A tool refresh is appended, never substituted.** `LLMCall.run` appends the
+  assistant turn that carries the tool calls, one `tool` message per result,
+  then the rebuilt prompt as a new user message, so the request prefix stays
+  byte-identical for the server's KV cache. The seeded prior user/assistant
+  turns and the system message are untouched. A retry calls `reset()`, which
+  restores the message list from the same `history_seed` after the system
+  message and before the new user prompt, discarding failed tool turns and
+  keeping the conversation id.
 - **The JSON `text` is still the commit; the tool edits are a scratchpad.** The
   one exception is pinned: if a tool edited the note and the model then echoed
   the note it was given *unchanged*, the edited text wins — otherwise the tool
   would be a no-op that reported success.
-- `_turns`, `_run_tool_call` and the executors are all **nested inside** the
-  functions `test_live_notes.py` lifts, for the same reason `_unload_asr` is.
-  That harness needed `LIVE_TOOL_ROUNDS`/`json` added to its namespace and its
-  fake LLM taught the `return_message` shape — a lift harness is a client of the
-  function's surface, so a new module-level name it reads is a new name in the
-  namespace.
+- **The tool loop itself lives in `LLMCall`** (`_run_tool_call`, `_log_tool`),
+  while the `run_tool`, `refresh_prompt` and `parse_answer` closures stay
+  **nested inside** the functions `test_live_notes.py` lifts, for the same
+  reason `_unload_asr` is. The lift namespace provides `LLMCall`
+  (transport-bound in the tests) instead of `_turns`; a lift harness is a
+  client of the function's surface, so a new module-level name it reads is a
+  new name in the namespace.
 
 `PauseBoundaryTests`, `NoteBlockTests`, `ToolSchemaTests` and the two
 `NoteCallRetryTests` tool cases drive all of it; the schema test also asserts the

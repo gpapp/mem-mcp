@@ -95,6 +95,21 @@ only after success, rebuild all, references/tool/continuation behavior), and
 SSE stale-id/revision guards, open raw editor protection, paused-ack no
 auto-summarize, recording-time note controls disabled, mobile scroller release).
 
+`test_llm_harness.py` is the harness's own suite and imports
+`llm_harness.py` directly, with a stub `common` in `sys.modules` for the import
+(`llm_harness` imports `common`, which pulls in the database drivers) and the
+transport patched per test. It pins the core contract - seed order (system,
+history, prompt), the settings that reach the transport (options, sampling,
+`num_predict`, timeout only when set, response format, tools), the generated
+conversation id forwarded and kept across `reset()`, a `history_seed` copied
+rather than mutated, the parse hook, and an empty answer staying a string - and
+the tool loop: a call honoured and appended, every call in one turn appended in
+order, an async tool awaited, invalid JSON arguments and a raising tool
+reported to the model while `raise_tool_errors` types re-raise, an empty
+refresh not appended, the round cap returning the last content, the prefix
+never rewritten between rounds, and each tool round logged with the
+conversation id.
+
 `test_docs_trees.py::DocTreeDriftTests` guards the lists nothing else guards:
 the module tree in `README.md` and the suite count the README claims. Every
 list in this repo that is maintained by hand drifts — a new module landed
