@@ -3041,6 +3041,8 @@ class LiveToolLoggingTests(unittest.TestCase):
         self.assertEqual(len(tool_lines), 1)
         self.assertIn('args={"id": "f1"}', tool_lines[0])
         self.assertIn("response=700 chars", tool_lines[0])
+        self.assertIn("conversation=", tool_lines[0],
+                      msg="the migrated path must carry the correlation id")
         self.assertIn("R" * 100, tool_lines[0])
         self.assertNotIn("R" * 700, tool_lines[0])
         # Only the log is trimmed: the model still gets the whole answer.

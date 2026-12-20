@@ -3867,18 +3867,6 @@ async def _call_live_llm(job: dict, prompt: str, system: str,
     if not LIVE_GATE.register_llm_cancel(job["userId"], _cancel):
         raise NoteJobDeferred("recording started before the model call")
 
-    call = LLMCall(
-        prompt, system=system, model=model or SMALL_MODEL,
-        base_url=SMALL_LLM_URL if base_url is None else base_url,
-        options={"num_ctx": LIVE_CONTEXT_TOKENS},
-        num_predict=max(1, int(num_predict)),
-        tools=tools or None, run_tool=run_tool, refresh_prompt=refresh_prompt,
-        response_format=response_format,
-        history_seed=history_seed, label=label,
-        max_rounds=max(0, LIVE_TOOL_ROUNDS),
-        raise_tool_errors=(NoteJobDeferred, LiveNoteError),
-    )
-
     last_error = None
     # What the messages below name: the model this call actually resolved to,
     # not the role the note pipeline is documented to use.
@@ -3886,6 +3874,20 @@ async def _call_live_llm(job: dict, prompt: str, system: str,
     try:
         if not LIVE_BACKGROUND_SUMMARIZE:
             await _unload_asr()
+        # Built inside the try: the cancel hook is already registered, so a
+        # constructor failure must still reach the finally that clears it.
+        call = LLMCall(
+            prompt, system=system, model=model or SMALL_MODEL,
+            base_url=SMALL_LLM_URL if base_url is None else base_url,
+            options={"num_ctx": LIVE_CONTEXT_TOKENS},
+            num_predict=max(1, int(num_predict)),
+            tools=tools or None, run_tool=run_tool,
+            refresh_prompt=refresh_prompt,
+            response_format=response_format,
+            history_seed=history_seed, label=label,
+            max_rounds=max(0, LIVE_TOOL_ROUNDS),
+            raise_tool_errors=(NoteJobDeferred, LiveNoteError),
+        )
         # One retry, and only for the failures that are the DECODER rather than
         # the prompt:
         #

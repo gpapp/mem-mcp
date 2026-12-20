@@ -4651,6 +4651,67 @@ class NoteCallRetryTests(unittest.TestCase):
             asyncio.run(call({"userId": "alice"}, "p", "s", 900, parse=parse))
         self.assertEqual(len(calls), 1)
 
+    def test_a_failing_harness_construction_still_clears_the_cancel_hook(self):
+        # The per-user cancel hook is registered before the conversation is
+        # built, so the finally must cover the construction too: a harness that
+        # raises on the way up must not leave the user's hook registered.
+        import asyncio
+        import ast
+        import json
+        import test_share_endpoints
+
+        source = test_share_endpoints._read(self.PATH)
+        node = next(n for n in ast.parse(source).body
+                    if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and n.name == "_call_live_llm")
+        module = ast.Module(body=[node], type_ignores=[])
+        ast.fix_missing_locations(module)
+
+        events = []
+
+        def register(user, callback):
+            events.append("register")
+            return True
+
+        def clear(user, callback=None):
+            events.append("clear")
+
+        class FailingCall:
+            def __init__(self, *args, **kwargs):
+                raise RuntimeError("the conversation harness could not start")
+
+        namespace = {
+            "asyncio": asyncio,
+            "json": json,
+            "LARGE_MODEL": "granite3.3:2b", "LARGE_LLM_URL": "http://ollama:11434",
+            "SMALL_MODEL": "granite3.3:2b", "SMALL_LLM_URL": "http://ollama:11434",
+            "LIVE_BACKGROUND_SUMMARIZE": True,
+            "LIVE_SAMPLING": ln.LIVE_SAMPLING,
+            "LIVE_SAMPLING_RETRY": ln.LIVE_SAMPLING_RETRY,
+            "LIVE_TOOL_ROUNDS": ln.LIVE_TOOL_ROUNDS,
+            "LIVE_CONTEXT_TOKENS": ln.LIVE_CONTEXT_TOKENS,
+            "is_repeat_abort": ln.is_repeat_abort,
+            "LiveNoteError": ln.LiveNoteError,
+            "LiveNoteTooLong": ln.LiveNoteTooLong,
+            "NoteJobDeferred": type("NoteJobDeferred", (RuntimeError,), {}),
+            "LLMCall": FailingCall,
+            "LIVE_GATE": types.SimpleNamespace(
+                register_llm_cancel=register,
+                clear_llm_cancel=clear,
+            ),
+            "logger": types.SimpleNamespace(
+                info=lambda *a, **k: None,
+                warning=lambda *a, **k: None, error=lambda *a, **k: None),
+        }
+        exec(compile(module, self.PATH, "exec"), namespace)
+
+        with self.assertRaises(RuntimeError):
+            asyncio.run(namespace["_call_live_llm"](
+                {"userId": "alice"}, "p", "s", 100))
+
+        self.assertEqual(events, ["register", "clear"],
+                         msg="the cancel hook must never outlive the call")
+
     def test_two_unparseable_answers_name_the_model(self):
         def parse(text):
             raise ln.LiveNoteError("the model answer contained no JSON object")
