@@ -56,7 +56,7 @@ def _read(relative: str) -> str:
         return handle.read()
 
 
-_GUI_SOURCE = source_lookup.read("src/mem_mcp/api/gui.py")
+_GUI_SOURCE = source_lookup.read("src/mem_mcp/api/routes_sharing.py")
 
 # A <script> element that carries a src= attribute has its inline content
 # DISCARDED by the parser -- the element is a bare fetch of the external file,
@@ -669,8 +669,8 @@ class CallSitePinTests(unittest.TestCase):
                             "side effect verified after the token exists")
 
     def test_the_landing_route_sits_outside_the_api_prefix(self):
-        self.assertIn('@web_app.get("/share/{token}"', _GUI_SOURCE)
-        self.assertIn('@web_app.post("/api/share/accept/{token}"',
+        self.assertIn('@router.get("/share/{token}"', _GUI_SOURCE)
+        self.assertIn('@router.post("/api/share/accept/{token}"',
                       _GUI_SOURCE)
         for path in ("/api/share/links", "/api/share/grants", "/api/share/mine"):
             self.assertIn(f'"{path}', _GUI_SOURCE)
@@ -1776,7 +1776,8 @@ class MemReexportTests(unittest.TestCase):
 
     def _mem_attrs(self):
         used = set()
-        for name in ("src/mem_mcp/api/gui.py", "src/mem_mcp/api/mcp_tools.py"):
+        for name in ("src/mem_mcp/api/routes_sharing.py",
+                     "src/mem_mcp/api/gui.py", "src/mem_mcp/api/mcp_tools.py"):
             tree = pyast.parse(source_lookup.read(name))
             for node in pyast.walk(tree):
                 if (isinstance(node, pyast.Attribute)

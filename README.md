@@ -35,6 +35,7 @@ mem-mcp/
 ├── routes_clients.py      # Client and context routes: CRUD, roster, brief and timeline
 ├── routes_registers.py    # Commitment, deliverable and decision routes
 ├── routes_graph.py        # Knowledge-graph routes: graph view, neighbours, focus, connections, insights
+├── routes_sharing.py      # Share links, grants, the audit feed and the share landing page
 ├── chat_manager.py        # Chat with your data: presets, read-only tool registry, job loop, routes
 ├── matching_utils.py      # Dependency-light matching, merge, prompt and date parsing helpers
 ├── roster.py              # Stdlib-only: role parsing, staleness, roster Markdown
