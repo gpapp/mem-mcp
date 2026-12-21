@@ -311,7 +311,13 @@ async def get_gui(request: Request):
     creds = _check_session_auth(request)
     if not creds:
         return RedirectResponse(url=mem.BASE_URL or "/", status_code=302)
-    html = _render("dashboard", **dashboard_context(creds))
+    ctx = dashboard_context(creds)
+    # The page keeps its pre-split AUTH_USER source: the raw header-derived
+    # name from _get_auth_context (session user, unverified Basic name, else
+    # "unknown"). Switching it to the verified identity is a separate change
+    # with its own tests for the bearer and Basic-alias paths.
+    ctx["AUTH_USER"] = _get_auth_context(request)["AUTH_USER"]
+    html = _render("dashboard", **ctx)
     return HTMLResponse(content=html)
 
 

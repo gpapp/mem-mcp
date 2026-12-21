@@ -261,6 +261,41 @@ class DashboardAssetRouteTests(unittest.TestCase):
                                  ("core.js", "application/javascript", "boss")])
 
 
+class DashboardPageContextTests(unittest.TestCase):
+    """get_gui renders the page with dashboard_context, AUTH_USER excepted.
+
+    AUTH_USER must keep its pre-split source -- _get_auth_context's raw,
+    header-derived name (session user, unverified Basic name, else
+    "unknown") -- so the context extraction stays a pure move on every auth
+    path. The verified identity is only what IS_ADMIN is computed from.
+    """
+
+    def test_the_page_keeps_the_pre_split_auth_user_source(self):
+        import types
+        rendered = {}
+
+        def render(name, **ctx):
+            rendered.update(ctx)
+            return ""
+
+        ns = {"_check_session_auth": lambda request: "verified-account",
+              "_get_auth_context": lambda request: {"AUTH_USER": "raw-header-name"},
+              "dashboard_context": lambda user: {"AUTH_USER": user,
+                                                 "IS_ADMIN": user == "verified-account"},
+              "_render": render,
+              "HTMLResponse": _FakeResponse,
+              "RedirectResponse": lambda **kwargs: None,
+              "mem": types.SimpleNamespace(BASE_URL="/mem-mcp"),
+              "Request": object,
+              "web_app": types.SimpleNamespace(
+                  get=lambda *a, **k: (lambda fn: fn))}
+        get_gui = source_lookup.lift("src/mem_mcp/api/gui.py", "get_gui", ns)
+        asyncio.run(get_gui(object()))
+        self.assertEqual(rendered["AUTH_USER"], "raw-header-name")
+        self.assertTrue(rendered["IS_ADMIN"])
+
+
+
 class ModelRoleRoutingTests(unittest.TestCase):
     """Which chat model tier each role actually calls.
 
