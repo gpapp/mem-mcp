@@ -3181,13 +3181,18 @@ class _JsonResponse:
 def _gui_route_namespace(mem, **extra):
     import asyncio
 
+    # Functions lifted out of routes_admin.py carry @router.* decorators;
+    # the ones still lifted out of gui.py carry @web_app.*. Both are stubs
+    # that just hand the function back.
+    routes = types.SimpleNamespace(
+        get=lambda *a, **k: (lambda fn: fn),
+        post=lambda *a, **k: (lambda fn: fn),
+        patch=lambda *a, **k: (lambda fn: fn),
+        delete=lambda *a, **k: (lambda fn: fn),
+    )
     namespace = {
-        "web_app": types.SimpleNamespace(
-            get=lambda *a, **k: (lambda fn: fn),
-            post=lambda *a, **k: (lambda fn: fn),
-            patch=lambda *a, **k: (lambda fn: fn),
-            delete=lambda *a, **k: (lambda fn: fn),
-        ),
+        "web_app": routes,
+        "router": routes,
         "mem": mem,
         "asyncio": asyncio,
         "HTTPException": _HttpError,
@@ -3923,7 +3928,8 @@ class LiveApiRouteTests(unittest.TestCase):
         ns = _gui_route_namespace(mem, json=json)
         ns["_require_user"] = lambda request: request.user
         ns["EventSourceResponse"] = lambda gen: types.SimpleNamespace(gen=gen)
-        gui_functions({"sse_events"}, ns)
+        gui_functions({"sse_events"}, ns,
+                      path="src/mem_mcp/api/routes_admin.py")
 
         class Request:
             def __init__(self, user):

@@ -68,16 +68,15 @@ def harness_call_class(transport):
     return _TransportBoundCall
 
 
-def gui_functions(names, namespace):
-    """Exec selected top-level functions out of gui.py into `namespace`.
+def gui_functions(names, namespace, path="src/mem_mcp/api/gui.py"):
+    """Exec selected top-level functions out of `path` into `namespace`.
 
-    gui.py cannot be imported here (no fastapi, no database drivers), so the
+    The module cannot be imported here (no fastapi, no database drivers), so the
     shipping functions are lifted with `ast` and **called**. A source assertion
     would not be able to tell a probe that checks the cheap endpoint from one
     that opens a socket, and that difference is the whole property below.
     """
     import ast
-    path = "src/mem_mcp/api/gui.py"
     source = source_lookup.read(path)
     tree = ast.parse(source)
     wanted = [n for n in tree.body
@@ -85,7 +84,7 @@ def gui_functions(names, namespace):
               and n.name in names]
     missing = set(names) - {n.name for n in wanted}
     if missing:
-        raise AssertionError(f"gui.py has no top-level {sorted(missing)}")
+        raise AssertionError(f"{path} has no top-level {sorted(missing)}")
     module = ast.Module(body=wanted, type_ignores=[])
     ast.fix_missing_locations(module)
     exec(compile(module, path, "exec"), namespace)
@@ -1861,13 +1860,13 @@ class AsrProxyTests(unittest.TestCase):
     def _route_source(self):
         source = source_lookup.read("src/mem_mcp/api/gui.py")
         start = source.index('@web_app.websocket("/api/live/stream')
-        end = source.index('@web_app.get("/api/events")', start)
+        end = source.index('@web_app.get("/favicon.svg"', start)
         return source[start:end]
 
     def test_url_helper_replaces_language_and_keeps_other_parameters(self):
         import ast
         import urllib.parse
-        path = "src/mem_mcp/api/gui.py"
+        path = "src/mem_mcp/api/routes_admin.py"
         source = source_lookup.read(path)
         tree = ast.parse(source)
         node = next(n for n in tree.body
@@ -2336,7 +2335,9 @@ class AsrTokenProbeTests(unittest.TestCase):
             "_WS_HEADER_KWARG": "extra_headers",
             "_asr_url_with_language": lambda base, language: base,
         }
-        gui_functions({"_probe_asr_token", "_probe_asr_websocket"}, namespace)
+        gui_functions(
+            {"_probe_asr_token", "_probe_asr_websocket"}, namespace,
+            path="src/mem_mcp/api/routes_admin.py")
         return namespace["_probe_asr_token"], calls, connections
 
     def run_probe(self, **kwargs):
@@ -6324,7 +6325,7 @@ class LivePanelPushTests(unittest.TestCase):
         self.assertTrue(result["woken"])
 
     def test_sse_connect_sends_initial_gate_state(self):
-        source = source_lookup.read("src/mem_mcp/api/gui.py")
+        source = source_lookup.read("src/mem_mcp/api/routes_admin.py")
         # The SSE route yields the current gate state before its wait loop.
         idx = source.index("async def event_generator", source.index('async def event_generator', source.index("/api/events")))
         body = source[idx:idx+800]

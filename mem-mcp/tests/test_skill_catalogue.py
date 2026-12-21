@@ -18,6 +18,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 
 import skill_catalogue  # noqa: E402
+import source_lookup  # noqa: E402
 
 
 def _skills_file(name):
@@ -313,8 +314,8 @@ class NewReadSkillsTests(unittest.TestCase):
 class GuiSkillSurfaceTests(unittest.TestCase):
     """The Setup page lists the same skills the MCP resources expose.
 
-    `gui.py` imports fastapi and cannot be imported on this box, so the
-    endpoint is lifted out of its source -- the same reason
+    `routes_admin.py` imports fastapi and cannot be imported on this box, so
+    the endpoint is lifted out of its source -- the same reason
     `RegistrationSourceTests` reads `mcp_skills`. The template is read as
     text. The property under test is that the GUI reads the one catalogue,
     so a second list, a hard-coded card or a route on the wrong app is caught.
@@ -322,8 +323,7 @@ class GuiSkillSurfaceTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        with open(os.path.join(HERE, "src/mem_mcp/api/gui.py"), "r", encoding="utf-8") as handle:
-            cls.gui = handle.read()
+        cls.gui = source_lookup.read("src/mem_mcp/api/routes_admin.py")
         with open(os.path.join(HERE, "templates", "dashboard.html"),
                   "r", encoding="utf-8") as handle:
             cls.template = handle.read()
@@ -334,7 +334,7 @@ class GuiSkillSurfaceTests(unittest.TestCase):
                         "the endpoint must sit behind the same gate as every other")
         self.assertTrue("skill_catalogue.list_skills()" in segment,
                         "the GUI must ask the catalogue rather than a second list")
-        self.assertTrue('@web_app.get("/api/skills"' in self.gui,
+        self.assertTrue('@router.get("/api/skills"' in self.gui,
                         "the route belongs on the GUI app, not the MCP app")
 
     def test_the_catalogue_is_imported_where_the_endpoint_can_see_it(self):

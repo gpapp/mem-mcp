@@ -1323,7 +1323,7 @@ class AdminUserEndpointTests(unittest.TestCase):
             "delete_sessions_for_user": _store("sessions"),
             "revoke_all_psks": _store("psks"),
         }
-        fn = _lift_undecorated("src/mem_mcp/api/gui.py", handler, namespace)
+        fn = _lift_undecorated("src/mem_mcp/api/routes_admin.py", handler, namespace)
 
         def run(**kwargs):
             # The handlers are `async def`, so an un-awaited coroutine would

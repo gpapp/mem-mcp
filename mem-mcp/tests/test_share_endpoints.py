@@ -1777,7 +1777,9 @@ class MemReexportTests(unittest.TestCase):
     def _mem_attrs(self):
         used = set()
         for name in ("src/mem_mcp/api/routes_sharing.py",
-                     "src/mem_mcp/api/gui.py", "src/mem_mcp/api/mcp_tools.py"):
+                     "src/mem_mcp/api/gui.py",
+                     "src/mem_mcp/api/routes_admin.py",
+                     "src/mem_mcp/api/mcp_tools.py"):
             tree = pyast.parse(source_lookup.read(name))
             for node in pyast.walk(tree):
                 if (isinstance(node, pyast.Attribute)
