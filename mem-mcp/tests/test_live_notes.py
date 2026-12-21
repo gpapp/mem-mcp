@@ -1107,7 +1107,8 @@ class BackgroundSummarizeTests(unittest.TestCase):
         mem.fetch_ollama_status = fetch
         mem.unload_ollama_model = unload
         ns = {"mem": mem, "asyncio": asyncio}
-        gui_functions({"_unload_live_model"}, ns)
+        gui_functions({"_unload_live_model"}, ns,
+                      path="src/mem_mcp/api/routes_live.py")
         asyncio.run(ns["_unload_live_model"]())
         self.assertEqual(called, [])
 
@@ -1860,10 +1861,9 @@ class AsrProxyTests(unittest.TestCase):
     """The parts of the proxy that can be exercised without a socket."""
 
     def _route_source(self):
-        source = source_lookup.read("src/mem_mcp/api/gui.py")
-        start = source.index('@web_app.websocket("/api/live/stream')
-        end = source.index('@web_app.get("/favicon.svg"', start)
-        return source[start:end]
+        source = source_lookup.read("src/mem_mcp/api/routes_live.py")
+        start = source.index('@router.websocket("/api/live/stream')
+        return source[start:]
 
     def test_url_helper_replaces_language_and_keeps_other_parameters(self):
         import ast
@@ -3936,10 +3936,11 @@ class StopCleanupTests(unittest.TestCase):
             "apply_corrections": lambda text, rules: (text, []),
             "_LIVE_AUDIO_WARN_SECONDS": 60,
             "_LIVE_TAIL_DRAIN_SECONDS": drain_timeout,
-            "web_app": types.SimpleNamespace(
+            "router": types.SimpleNamespace(
                 websocket=lambda *args, **kwargs: (lambda fn: fn)),
         }
-        gui_functions({"live_stream", "_announce_gate_release"}, namespace)
+        gui_functions({"live_stream", "_announce_gate_release"}, namespace,
+                      path="src/mem_mcp/api/routes_live.py")
         ws = FakeWebSocket()
         failure = None
         try:
@@ -4940,7 +4941,7 @@ class LiveJobEventTests(unittest.TestCase):
         from pathlib import Path
         cls.source = (Path(__file__).resolve().parent.parent / "src/mem_mcp/api/live_manager.py").read_text()
         cls.tree = ast.parse(cls.source)
-        cls.gui = source_lookup.read("src/mem_mcp/api/gui.py")
+        cls.gui = source_lookup.read("src/mem_mcp/api/routes_live.py")
 
     def _segment(self, name):
         import ast

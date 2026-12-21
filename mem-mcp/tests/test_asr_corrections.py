@@ -990,7 +990,7 @@ class CorrectionSurfaceTests(unittest.TestCase):
         self.assertNotIn("claim_maintenance", body)
 
     def test_the_live_socket_reads_the_rules_once_and_corrects_before_storing(self):
-        body = self._gui_function("live_stream", "src/mem_mcp/api/gui.py")
+        body = self._gui_function("live_stream")
         self.assertEqual(body.count("db_client_correction_rules"), 1,
                          msg="a per-segment lookup would put a Neo4j round trip "
                              "in front of the microphone")

@@ -6,8 +6,8 @@ the request models they validate, the ASR-token probe helpers and the
 server-status snapshot helpers.
 
 ``_asr_url_with_language`` and the websockets client selection are here
-because the ASR-token probe calls them; gui.py imports both back for the live
-proxy, which has not moved yet.
+because the ASR-token probe calls them; routes_live.py imports both for the
+live WebSocket proxy.
 
 This module must never import gui.py: the dependency direction is
 gui -> routes_admin -> deps / auth / domain modules.

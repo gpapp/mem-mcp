@@ -239,7 +239,8 @@ class FacadeExportTests(unittest.TestCase):
 
         gui = ast.parse(
             source_lookup.read("src/mem_mcp/api/gui.py") + "\n"
-            + source_lookup.read("src/mem_mcp/api/routes_admin.py"))
+            + source_lookup.read("src/mem_mcp/api/routes_admin.py") + "\n"
+            + source_lookup.read("src/mem_mcp/api/routes_live.py"))
         exported = exported_names(os.path.join(_HERE, "src/mem_mcp/domain/memory.py"))
         used = {node.attr for node in ast.walk(gui)
                 if isinstance(node, ast.Attribute)

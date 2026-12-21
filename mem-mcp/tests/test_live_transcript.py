@@ -4217,7 +4217,7 @@ class MemoryReexportTests(unittest.TestCase):
                 for alias in node.names:
                     from_live_manager.add(alias.asname or alias.name)
 
-        gui = ast.parse(source_lookup.read("src/mem_mcp/api/gui.py"))
+        gui = ast.parse(source_lookup.read("src/mem_mcp/api/routes_live.py"))
         gui_uses = {
             node.attr for node in ast.walk(gui)
             if isinstance(node, ast.Attribute)
