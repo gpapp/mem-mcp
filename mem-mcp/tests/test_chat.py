@@ -154,3 +154,37 @@ class AdapterTests(unittest.TestCase):
             }))
         self.assertEqual(result, "neighbours")
         self.assertEqual(captured, {"factId": "f1", "depth": 2})
+
+
+class PromptAndLimitsTests(unittest.TestCase):
+    def test_history_keeps_only_real_turns_capped(self):
+        history = [{"role": "system", "content": "x"}]
+        history += [{"role": "user", "content": f"m{i}"} for i in range(10)]
+        history += [{"role": "tool", "content": "t"}, {"role": "assistant", "content": ""}]
+        cleaned = chat_manager.sanitize_history(history)
+        self.assertEqual(len(cleaned), 8)
+        self.assertEqual([t["content"] for t in cleaned], [f"m{i}" for i in range(2, 10)])
+        long = chat_manager.sanitize_history([{"role": "user", "content": "a" * 5000}])
+        self.assertEqual(len(long[0]["content"]), chat_manager.MAX_HISTORY_CHARS)
+
+    def test_cap_result_truncates_with_a_note(self):
+        capped = chat_manager.cap_result("a" * 7000)
+        self.assertTrue(capped.startswith("a" * 6000))
+        self.assertIn("truncated 1000 characters", capped)
+        self.assertEqual(chat_manager.cap_result("short"), "short")
+
+    def test_dispatch_caps_the_tool_result(self):
+        async def huge(**kwargs):
+            return "a" * 7000
+        result = asyncio.run(chat_manager.dispatch_tool(
+            "search_facts", {"query": "q"}, chat_manager.Scope(), {"search_facts": huge}))
+        self.assertEqual(len(result), chat_manager.MAX_TOOL_RESULT_CHARS + len("\n… [truncated 1000 characters]"))
+
+    def test_system_prompt_states_the_scope_and_read_only_rule(self):
+        scoped = chat_manager.build_system_prompt(
+            chat_manager.Scope(client="Acme", context="Web"))
+        self.assertIn("Acme", scoped)
+        self.assertIn("Web", scoped)
+        self.assertIn("read-only", scoped)
+        empty = chat_manager.build_system_prompt(chat_manager.Scope())
+        self.assertIn("whole vault", empty)
