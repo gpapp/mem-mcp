@@ -336,7 +336,8 @@ async def get_gui(request: Request):
 # file without an entry is a 404.
 DASHBOARD_ASSETS = {"dashboard.css": "dashboard.css", "core.js": "js/core.js",
                     "status_ui.js": "js/status_ui.js",
-                    "service_admin.js": "js/service_admin.js"}
+                    "service_admin.js": "js/service_admin.js",
+                    "clients.js": "js/clients.js"}
 
 
 def _dashboard_asset(name: str, media_type: str, user_id: str) -> Response:
