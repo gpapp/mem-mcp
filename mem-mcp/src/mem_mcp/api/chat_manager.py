@@ -243,7 +243,27 @@ def tool_schemas() -> list[dict]:
 MAX_HISTORY_TURNS = 8
 MAX_HISTORY_CHARS = 4000
 MAX_HISTORY_TOTAL_CHARS = 12000
+MAX_HISTORY_STEPS = 3
+MAX_HISTORY_STEP_CHARS = 600
+MAX_HISTORY_TURN_CHARS = 6000
 MAX_TOOL_RESULT_CHARS = 6000
+
+
+def _fold_steps(steps) -> str:
+    """Earlier tool rounds, one compact line each - the next turn's memory of them."""
+    if not isinstance(steps, list):
+        return ""
+    kept = []
+    for step in steps[-MAX_HISTORY_STEPS:]:
+        if not isinstance(step, dict):
+            continue
+        tool, result = step.get("tool"), step.get("result")
+        if not isinstance(tool, str) or not tool or not isinstance(result, str) or not result:
+            continue
+        if len(result) > MAX_HISTORY_STEP_CHARS:
+            result = result[:MAX_HISTORY_STEP_CHARS] + "…"
+        kept.append(f"[Tool {tool} returned]\n{result}")
+    return "\n\n".join(kept)
 
 
 def sanitize_history(history) -> list[dict]:
@@ -257,7 +277,12 @@ def sanitize_history(history) -> list[dict]:
         content = content.strip()
         if not content:
             continue
-        cleaned.append({"role": role, "content": content[:MAX_HISTORY_CHARS]})
+        content = content[:MAX_HISTORY_CHARS]
+        if role == "assistant":
+            folded = _fold_steps(turn.get("steps"))
+            if folded:
+                content = (content + "\n\n" + folded)[:MAX_HISTORY_TURN_CHARS]
+        cleaned.append({"role": role, "content": content})
     kept = []
     total = 0
     # The per-turn cap alone still allows 8 x 4000 chars; walk the newest turns

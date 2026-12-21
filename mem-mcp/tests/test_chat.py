@@ -201,6 +201,42 @@ class PromptAndLimitsTests(unittest.TestCase):
         self.assertEqual([t["content"][:1] for t in chat_manager.sanitize_history(mixed)],
                          ["b", "c", "d"])
 
+    def test_steps_fold_into_the_assistant_turn(self):
+        turns = chat_manager.sanitize_history([{
+            "role": "assistant", "content": "A",
+            "steps": [{"tool": "search_facts", "result": "R1"},
+                      {"tool": "diary_search_entries", "result": "R2"}]}])
+        self.assertEqual(len(turns), 1)
+        text = turns[0]["content"]
+        self.assertTrue(text.startswith("A"))
+        self.assertIn("[Tool search_facts returned]\nR1", text)
+        self.assertIn("[Tool diary_search_entries returned]\nR2", text)
+        self.assertLess(text.index("R1"), text.index("R2"))
+
+    def test_only_the_newest_three_steps_are_kept(self):
+        steps = [{"tool": f"t{i}", "result": f"r{i}"} for i in range(5)]
+        text = chat_manager.sanitize_history(
+            [{"role": "assistant", "content": "A", "steps": steps}])[0]["content"]
+        self.assertNotIn("r0", text)
+        self.assertNotIn("r1", text)
+        for kept in ("r2", "r3", "r4"):
+            self.assertIn(kept, text)
+
+    def test_a_long_step_result_is_capped_with_an_ellipsis(self):
+        text = chat_manager.sanitize_history([{
+            "role": "assistant", "content": "A",
+            "steps": [{"tool": "search_facts", "result": "x" * 701}]}])[0]["content"]
+        self.assertIn("x" * 600 + "…", text)
+        self.assertNotIn("x" * 601, text)
+
+    def test_steps_on_user_turns_and_malformed_steps_are_ignored(self):
+        turns = chat_manager.sanitize_history([
+            {"role": "user", "content": "U", "steps": [{"tool": "t", "result": "r"}]},
+            {"role": "assistant", "content": "A",
+             "steps": ["nope", {"tool": ""}, {"result": "x"}, {"tool": "t", "result": 7}]}])
+        self.assertEqual(turns, [{"role": "user", "content": "U"},
+                                 {"role": "assistant", "content": "A"}])
+
     def test_cap_result_truncates_with_a_note(self):
         capped = chat_manager.cap_result("a" * 7000)
         self.assertTrue(capped.startswith("a" * 6000))
@@ -420,6 +456,7 @@ class FrontendTests(unittest.TestCase):
         with open(path, encoding="utf-8") as handle:
             source = handle.read()
         self.assertIn("DOMPurify.sanitize", source)
+        self.assertNotIn("slice(-8)", source)
 
 
 class ScopeMatchTests(unittest.TestCase):

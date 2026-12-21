@@ -329,10 +329,15 @@
       active.primedAt = localIsoString(new Date(active.updatedAt || Date.now()));
     }
 
+    // The server owns the history budget: it sanitises, caps and folds the
+    // tool rounds, so the browser sends everything and slices nothing.
     const history = active.messages
       .filter(m => (m.role === "user" || m.role === "assistant") && m.content)
-      .slice(-8)
-      .map(m => ({role: m.role, content: m.content}));
+      .map(m => ({
+        role: m.role,
+        content: m.content,
+        steps: (m.steps || []).map(s => ({tool: s.tool, result: s.result})),
+      }));
 
     active.messages.push({role: "user", content: message, steps: []});
     const placeholder = {role: "assistant", content: "", steps: []};
