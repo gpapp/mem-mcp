@@ -329,16 +329,17 @@ async def run_chat_job(job, *, user, message, preset, scope, history,
     gate = gate if gate is not None else _live_gate()
     factory = llm_factory or LLMCall
     token = MCP_CALL_USER.set(user)
+
+    def _cancel():
+        if job.task is not None:
+            job.task.cancel()
+
     try:
         model, base_url = resolve_preset(preset)
         if gate.blocks_work(user):
             job.emit({"type": "blocked",
                       "message": "Live notes is recording; chat waits until it stops."})
             return
-
-        def _cancel():
-            if job.task is not None:
-                job.task.cancel()
 
         if not gate.register_llm_cancel(user, _cancel):
             job.emit({"type": "blocked",
@@ -370,6 +371,6 @@ async def run_chat_job(job, *, user, message, preset, scope, history,
         job.emit({"type": "error", "message": str(exc)})
     finally:
         MCP_CALL_USER.reset(token)
-        gate.clear_llm_cancel(user)
+        gate.clear_llm_cancel(user, _cancel)
         job.emit({"type": "done"})
         job.finish()

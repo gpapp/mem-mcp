@@ -194,6 +194,7 @@ class FakeGate:
     def __init__(self, blocked=False, registered=True):
         self.blocked, self.registered = blocked, registered
         self.cleared = False
+        self.cleared_with = "unset"
 
     def blocks_work(self, user):
         return self.blocked
@@ -202,8 +203,9 @@ class FakeGate:
         self.callback = callback
         return self.registered
 
-    def clear_llm_cancel(self, user):
+    def clear_llm_cancel(self, user, callback=None):
         self.cleared = True
+        self.cleared_with = callback
 
 
 class FakeCall:
@@ -303,4 +305,5 @@ class JobTests(unittest.TestCase):
             job = self._run(gate=gate)
         self.assertEqual(_drain(job)[0]["type"], "blocked")
         self.assertTrue(gate.cleared)
+        self.assertIs(gate.cleared_with, gate.callback)
         self.assertEqual(FakeCall.instances, [])
