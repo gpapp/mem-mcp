@@ -25,7 +25,9 @@ mem-mcp/
 ├── mcp_skills.py          # MCP prompts and resource definitions for skills
 ├── skill_catalogue.py     # Stdlib-only: reads skills/, front matter, fallback descriptions
 ├── mcp_logging.py         # MCP tool call logging/monitoring
+├── call_context.py        # The in-process user bridge for MCP tool calls (ContextVar)
 ├── gui.py                 # FastAPI web app: REST API, Landing Page, and Dashboard
+├── chat_manager.py        # Chat with your data: presets, read-only tool registry, job loop, routes
 ├── matching_utils.py      # Dependency-light matching, merge, prompt and date parsing helpers
 ├── roster.py              # Stdlib-only: role parsing, staleness, roster Markdown
 ├── timeline.py            # Stdlib-only: the merge, month grouping and ordering rules
@@ -51,7 +53,7 @@ mem-mcp/
 ├── search_diagnostics.py  # CLI: trace one query through Neo4j, Qdrant and the merge, to a jsonl log
 ├── search_batch_test.py   # CLI: run a fixed query suite and print a pass/fail summary table
 ├── search_report.py       # CLI: render that jsonl log as a markdown report
-├── test_*.py              # 33 dependency-light regression suites (see Testing)
+├── test_*.py              # 35 dependency-light regression suites (see Testing)
 ├── skills/                # Markdown skill workflows, loaded at request time
 ├── templates/             # Landing page and dashboard
 ├── requirements.txt
@@ -378,12 +380,13 @@ Keep `MEM_EMBEDDER_MODEL` on `nomic-embed-text` regardless of card size.
 ## Testing
 
 Run the focused dependency-light regression suite. Any `python` or `python3` on
-`PATH` runs all thirty-three of them, and none of them needs Neo4j, Qdrant or
+`PATH` runs all thirty-five of them, and none of them needs Neo4j, Qdrant or
 Ollama:
 
 ```bash
 cd mem-mcp
 MEM_SESSION_DIR=/tmp/mem-vault-test-sessions python3 -m unittest -v \
+  test_call_context test_chat \
   test_matching_regressions test_embedding_reliability test_chunking \
   test_cypher_safety test_backup_compression test_people_extraction \
   test_graph_scope test_mobile_layout test_llm_reliability test_llm_harness \

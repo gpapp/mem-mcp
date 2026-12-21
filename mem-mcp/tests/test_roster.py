@@ -39,8 +39,19 @@ def _stub_common():
     return stub
 
 
+_saved_common = sys.modules.get("common")
 _stub_common()
-import roster_manager  # noqa: E402  (after the stub, by necessity)
+try:
+    import roster_manager  # noqa: E402  (after the stub, by necessity)
+finally:
+    # The stub exists only to get roster_manager imported. Leaving it in
+    # sys.modules makes every later suite that resolves `common` inside a
+    # function (chat_manager does, by its import discipline) see a module
+    # without the real attributes.
+    if _saved_common is not None:
+        sys.modules["common"] = _saved_common
+    else:
+        sys.modules.pop("common", None)
 
 
 class _FakeResult:
