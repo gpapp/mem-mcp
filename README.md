@@ -55,7 +55,7 @@ mem-mcp/
 ├── search_report.py       # CLI: render that jsonl log as a markdown report
 ├── test_*.py              # 35 dependency-light regression suites (see Testing)
 ├── skills/                # Markdown skill workflows, loaded at request time
-├── templates/             # Landing page and dashboard
+├── templates/             # Landing page, dashboard, chat and live frontends, prompt files
 ├── requirements.txt
 ├── Dockerfile
 └── .dockerignore

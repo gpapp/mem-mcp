@@ -110,6 +110,29 @@ refresh not appended, the round cap returning the last content, the prefix
 never rewritten between rounds, and each tool round logged with the
 conversation id.
 
+`test_chat.py` is the chat-tab suite. It is dependency-light - fake tool
+callables and a fake LLM call, no database driver - because `chat_manager`
+resolves `mcp_tools` and the managers inside the functions that need them, never
+at import time. Its classes are `PresetTests` (the tiny/small/large mapping and
+that only configured presets are listed), `RegistryTests` (the registry names
+pinned against the read-only allow-list and the absence of scope/limit keys from
+every model-visible schema), `AdapterTests` (the argument filter, each scope rule
+- prioritise, filter, root check, client-needed note - and the result cap),
+`PromptAndLimitsTests` (the system prompt with and without a primed clock line,
+`format_context_time` for garbage/oversized/offset values, history sanitisation
+with folded tool rounds under the per-step and total budgets, the marker kept
+outside them, the compact transcript carrying no timestamp but keeping tool
+lines and the previous summary, chunk folding with a fake LLM, and the compact
+prompt's target length), `JobTests` (the chat job's event order, the usage event
+and its absence when counts are missing, blocked/preset/cancel paths, and the
+compact job's progress/summary events), `FrontendTests` (dashboard registration,
+the partial's controls and assets, `node --check` on `chat.js` plus the
+no-client-slice and null-count guards, the compact controls, and the explicit
+step toggle), `ScopeMatchTests`, `JobStoreTests` (ownership, TTL sweep) and
+`RouteTests` (models payload `contextTokens` / `overheadTokens`, message and
+compact request validation, job creation and foreign-job rejection, the event
+stream draining and closing, and the asset routes).
+
 `test_docs_trees.py::DocTreeDriftTests` guards the lists nothing else guards:
 the module tree in `README.md` and the suite count the README claims. Every
 list in this repo that is maintained by hand drifts — a new module landed
