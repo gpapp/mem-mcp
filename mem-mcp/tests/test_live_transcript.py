@@ -3181,9 +3181,8 @@ class _JsonResponse:
 def _gui_route_namespace(mem, **extra):
     import asyncio
 
-    # Functions lifted out of routes_admin.py carry @router.* decorators;
-    # the ones still lifted out of gui.py carry @web_app.*. Both are stubs
-    # that just hand the function back.
+    # Functions lifted out of routes_admin.py and routes_live.py carry
+    # @router.* decorators; the stubs below just hand the function back.
     routes = types.SimpleNamespace(
         get=lambda *a, **k: (lambda fn: fn),
         post=lambda *a, **k: (lambda fn: fn),
@@ -3207,7 +3206,7 @@ def _gui_route_namespace(mem, **extra):
         "_live_stream_info",
         "_decorate_live_control",
         "_live_control_conflict",
-    }, namespace)
+    }, namespace, path="src/mem_mcp/api/routes_live.py")
     return namespace
 
 
@@ -3262,7 +3261,7 @@ class LiveApiRouteTests(unittest.TestCase):
             "api_create_live_transcription",
             "api_update_live_transcription",
             "api_delete_live_transcription",
-        }, ns)
+        }, ns, path="src/mem_mcp/api/routes_live.py")
         request = types.SimpleNamespace()
 
         created = asyncio.run(ns["api_create_live_transcription"](
@@ -3316,7 +3315,8 @@ class LiveApiRouteTests(unittest.TestCase):
             transcript_job_status=lambda tid, uid: dict(job),
         )
         ns = {"mem": mem}
-        gui_functions({"_live_detail"}, ns)
+        gui_functions({"_live_detail"}, ns,
+                      path="src/mem_mcp/api/routes_live.py")
         detail = ns["_live_detail"]("tr-1", "alice")
         self.assertEqual(
             detail["transcript"],
@@ -3342,7 +3342,8 @@ class LiveApiRouteTests(unittest.TestCase):
         )
         ns = _gui_route_namespace(mem)
         gui_functions({"api_summarize_live_transcription",
-                       "api_reprocess_live_transcription"}, ns)
+                       "api_reprocess_live_transcription"}, ns,
+                      path="src/mem_mcp/api/routes_live.py")
         request = types.SimpleNamespace()
         with self.assertRaises(_HttpError) as caught:
             asyncio.run(ns["api_summarize_live_transcription"](request, "tr-1"))
@@ -3374,11 +3375,13 @@ class LiveApiRouteTests(unittest.TestCase):
 
         gui_functions({"api_summarize_live_transcription",
                        "api_reprocess_live_transcription"},
-                      _gui_route_namespace(make_mem(True)))
+                      _gui_route_namespace(make_mem(True)),
+                      path="src/mem_mcp/api/routes_live.py")
         # Lift again for each namespace because exec writes functions there.
         active_ns = _gui_route_namespace(make_mem(True))
         gui_functions({"api_summarize_live_transcription",
-                       "api_reprocess_live_transcription"}, active_ns)
+                       "api_reprocess_live_transcription"}, active_ns,
+                      path="src/mem_mcp/api/routes_live.py")
         request = types.SimpleNamespace()
         with self.assertRaises(_HttpError) as caught:
             asyncio.run(active_ns["api_summarize_live_transcription"](
@@ -3392,7 +3395,8 @@ class LiveApiRouteTests(unittest.TestCase):
 
         queued_ns = _gui_route_namespace(make_mem(False))
         gui_functions({"api_summarize_live_transcription",
-                       "api_reprocess_live_transcription"}, queued_ns)
+                       "api_reprocess_live_transcription"}, queued_ns,
+                      path="src/mem_mcp/api/routes_live.py")
         response = asyncio.run(queued_ns["api_summarize_live_transcription"](
             request, "tr-1"))
         self.assertEqual(response.status_code, 202)
@@ -3431,7 +3435,8 @@ class LiveApiRouteTests(unittest.TestCase):
             schedule_note_pipeline=lambda *a: None,
         )
         namespace = _gui_route_namespace(mem)
-        gui_functions({"api_reprocess_live_transcription"}, namespace)
+        gui_functions({"api_reprocess_live_transcription"}, namespace,
+                      path="src/mem_mcp/api/routes_live.py")
         request = types.SimpleNamespace()
         response = asyncio.run(namespace["api_reprocess_live_transcription"](
             request, "tr-1", types.SimpleNamespace(mode="all", force=False)))
@@ -3475,7 +3480,8 @@ class LiveApiRouteTests(unittest.TestCase):
             notify_live_segments_stored=lambda *a: _async_record(notified, a),
         )
         ns = _gui_route_namespace(mem)
-        gui_functions({"api_update_live_segment", "api_delete_live_segment"}, ns)
+        gui_functions({"api_update_live_segment", "api_delete_live_segment"}, ns,
+                      path="src/mem_mcp/api/routes_live.py")
         request = types.SimpleNamespace()
         body = types.SimpleNamespace(text="new", speaker="Ana")
 
@@ -3563,7 +3569,8 @@ class LiveApiRouteTests(unittest.TestCase):
             schedule_note_pipeline=lambda *a: None,
         )
         ns = _gui_route_namespace(mem)
-        gui_functions({"api_update_live_segment", "api_delete_live_segment"}, ns)
+        gui_functions({"api_update_live_segment", "api_delete_live_segment"}, ns,
+                      path="src/mem_mcp/api/routes_live.py")
         request = types.SimpleNamespace()
         body = types.SimpleNamespace(text="changed", speaker="Ana")
         for route, args in (
@@ -3580,7 +3587,7 @@ class LiveApiRouteTests(unittest.TestCase):
 
     def test_correction_apply_offloads_active_check_and_refuses_note_job(self):
         import ast
-        source = source_lookup.read("src/mem_mcp/api/gui.py")
+        source = source_lookup.read("src/mem_mcp/api/routes_live.py")
         tree = ast.parse(source)
         node = next(n for n in tree.body
                     if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
@@ -3604,7 +3611,8 @@ class LiveApiRouteTests(unittest.TestCase):
             db_apply_corrections_to_client=fake_apply,
         )
         ns = _gui_route_namespace(mem)
-        gui_functions({"api_apply_corrections"}, ns)
+        gui_functions({"api_apply_corrections"}, ns,
+                      path="src/mem_mcp/api/routes_live.py")
         request = types.SimpleNamespace()
         body = types.SimpleNamespace(clientId="c1")
         with self.assertRaises(_HttpError) as caught:
@@ -3728,7 +3736,7 @@ class LiveApiRouteTests(unittest.TestCase):
         gui_functions({
             "api_delete_live_transcription",
             "api_update_live_transcription",
-        }, ns)
+        }, ns, path="src/mem_mcp/api/routes_live.py")
         request = types.SimpleNamespace(
             session=types.SimpleNamespace(session_id="desktop-session"))
         with self.assertRaises(_HttpError) as caught:
@@ -3780,7 +3788,7 @@ class LiveApiRouteTests(unittest.TestCase):
             "_live_detail",
             "api_list_live_transcriptions",
             "api_get_live_transcription",
-        }, ns)
+        }, ns, path="src/mem_mcp/api/routes_live.py")
         req = types.SimpleNamespace(
             session=types.SimpleNamespace(session_id="desktop-session"))
         listing = asyncio.run(ns["api_list_live_transcriptions"](req))
@@ -3815,7 +3823,8 @@ class LiveApiRouteTests(unittest.TestCase):
         mem.db_delete_transcription = fake_delete
         mem.publish_db_event = fake_publish
         ns = _gui_route_namespace(mem)
-        gui_functions({"api_delete_live_transcription"}, ns)
+        gui_functions({"api_delete_live_transcription"}, ns,
+                      path="src/mem_mcp/api/routes_live.py")
         request = types.SimpleNamespace()
         with self.assertRaises(_HttpError) as caught:
             asyncio.run(ns["api_delete_live_transcription"](request, "tr-1"))
@@ -4006,7 +4015,8 @@ class LiveApiRouteTests(unittest.TestCase):
             db_apply_corrections_to_client=fake_apply,
         )
         ns = _gui_route_namespace(mem)
-        gui_functions({"api_apply_corrections"}, ns)
+        gui_functions({"api_apply_corrections"}, ns,
+                      path="src/mem_mcp/api/routes_live.py")
         request = types.SimpleNamespace()
         body = types.SimpleNamespace(clientId="c1")
         with self.assertRaises(_HttpError) as caught:
@@ -4023,7 +4033,7 @@ class LiveApiRouteTests(unittest.TestCase):
         self.assertEqual(releases, ["alice", "alice"])
 
         import ast
-        source = source_lookup.read("src/mem_mcp/api/gui.py")
+        source = source_lookup.read("src/mem_mcp/api/routes_live.py")
         tree = ast.parse(source)
         node = next(n for n in tree.body
                     if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))

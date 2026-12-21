@@ -1126,7 +1126,8 @@ class BackgroundSummarizeTests(unittest.TestCase):
             transcript_job_status=lambda tid, uid: {"status": "idle"},
         )
         ns = {"mem": mem}
-        gui_functions({"_live_detail"}, ns)
+        gui_functions({"_live_detail"}, ns,
+                      path="src/mem_mcp/api/routes_live.py")
         out = ns["_live_detail"]("t1", "alice")
         self.assertTrue(out["backgroundSummarize"])
         self.assertEqual(out["transcript"],
@@ -1639,7 +1640,7 @@ class TranscriptRegenerationTests(unittest.TestCase):
 
     def test_the_regenerate_route_hands_failures_to_the_shared_helpers(self):
         import ast
-        source = source_lookup.read("src/mem_mcp/api/gui.py")
+        source = source_lookup.read("src/mem_mcp/api/routes_live.py")
         tree = ast.parse(source)
         node = next(n for n in tree.body
                     if isinstance(n, ast.AsyncFunctionDef)
@@ -1676,7 +1677,7 @@ class SegmentMutationRegenerationTests(unittest.TestCase):
         )
         namespace = {
             "asyncio": asyncio, "mem": mem,
-            "web_app": types.SimpleNamespace(
+            "router": types.SimpleNamespace(
                 patch=lambda *a, **k: (lambda fn: fn),
                 delete=lambda *a, **k: (lambda fn: fn)),
             "JSONResponse": type("JSONResponse", (), {}),
@@ -1686,7 +1687,8 @@ class SegmentMutationRegenerationTests(unittest.TestCase):
             "HTTPException": type("HTTPException", (Exception,), {}),
             "_conflict": lambda exc: exc,
         }
-        gui_functions({"api_update_live_segment"}, namespace)
+        gui_functions({"api_update_live_segment"}, namespace,
+                      path="src/mem_mcp/api/routes_live.py")
         body = types.SimpleNamespace(text="hello", speaker="Ana")
         asyncio.run(namespace["api_update_live_segment"](object(), "tr-1", "seg-1", body))
         return scheduled, notified
@@ -1719,7 +1721,7 @@ class SegmentMutationRegenerationTests(unittest.TestCase):
 
     def test_the_delete_route_uses_the_same_condition(self):
         import ast
-        source = source_lookup.read("src/mem_mcp/api/gui.py")
+        source = source_lookup.read("src/mem_mcp/api/routes_live.py")
         tree = ast.parse(source)
         node = next(n for n in tree.body
                     if isinstance(n, ast.AsyncFunctionDef)
@@ -2116,10 +2118,11 @@ class AsrProxyTests(unittest.TestCase):
             "Request": object,      # only ever an annotation
             "mem": types.SimpleNamespace(
                 logger=types.SimpleNamespace(warning=messages.append)),
-            "web_app": types.SimpleNamespace(
+            "router": types.SimpleNamespace(
                 get=lambda *args, **kwargs: (lambda fn: fn)),
         }
-        gui_functions({"live_stream_needs_upgrade"}, namespace)
+        gui_functions({"live_stream_needs_upgrade"}, namespace,
+                      path="src/mem_mcp/api/routes_live.py")
         response = asyncio.run(namespace["live_stream_needs_upgrade"](
             "t1", types.SimpleNamespace(method="GET")))
         self.assertEqual(response.status_code, 426)
@@ -2229,7 +2232,7 @@ class LiveLanguagePayloadTests(unittest.TestCase):
                 get_asr_token=lambda user_id: token),
         }
         gui_functions({"_live_language_fallback", "_live_languages_payload"},
-                      namespace)
+                      namespace, path="src/mem_mcp/api/routes_live.py")
         return namespace["_live_languages_payload"], calls, messages
 
     def test_success_returns_the_asr_language_list(self):
@@ -4218,7 +4221,7 @@ class LiveGateRaceTests(unittest.TestCase):
         # response and then discarded: the access log records the status and
         # nothing records which of the two conditions produced it.
         namespace = {
-            "web_app": types.SimpleNamespace(
+            "router": types.SimpleNamespace(
                 post=lambda *a, **k: (lambda fn: fn)),
             "_conflict": lambda exc: exc,
             "mem": types.SimpleNamespace(RecordingActiveError=ln.RecordingActiveError),
@@ -4226,11 +4229,12 @@ class LiveGateRaceTests(unittest.TestCase):
             "JSONResponse": type("JSONResponse", (), {}),
         }
         gui_functions({"api_summarize_live_transcription",
-                       "api_reprocess_live_transcription"}, namespace)
+                       "api_reprocess_live_transcription"}, namespace,
+                      path="src/mem_mcp/api/routes_live.py")
         for name in ("api_summarize_live_transcription",
                      "api_reprocess_live_transcription"):
             with self.subTest(route=name):
-                source = source_lookup.read("src/mem_mcp/api/gui.py")
+                source = source_lookup.read("src/mem_mcp/api/routes_live.py")
                 tree = __import__("ast").parse(source)
                 node = [n for n in tree.body
                         if isinstance(n, (__import__("ast").FunctionDef,
