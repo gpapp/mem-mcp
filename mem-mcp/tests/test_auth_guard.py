@@ -608,7 +608,7 @@ class AuthGuardLoggingTests(unittest.TestCase):
                 BASE_URL="", logger=logging.getLogger("memory-vault")),
             "Request": object,
         }
-        return _lift("src/mem_mcp/api/gui.py", "auth_guard", namespace)
+        return _lift("src/mem_mcp/api/middleware.py", "auth_guard", namespace)
 
     @staticmethod
     async def _call(guard, request):
@@ -974,13 +974,12 @@ def _module_node(relative_path, node_name):
 def _lift_undecorated(relative_path, node_name, namespace):
     """As `_lift`, but drops decorators.
 
-    `@web_app.middleware("http")` is how these functions are registered, and
-    `ast.get_source_segment` includes it — so exec'ing the segment as written
-    would call `web_app.middleware` on a stub and register nothing, returning
-    the *undecorated* function. Which happens to be what a test wants, but only
-    by accident, and only for this decorator. Dropping it explicitly means the
-    test reads as "the function itself", and a future decorator on the function
-    under test does not silently change what is being exercised.
+    A decorator is part of `ast.get_source_segment`'s output, so exec'ing the
+    segment as written would run it first and could register or wrap the
+    function instead of handing back the function itself. Dropping decorators
+    explicitly means the test reads as "the function itself", and a future
+    decorator on the function under test does not silently change what is
+    being exercised.
     """
     source = source_lookup.read(relative_path)
     tree = ast.parse(source)
@@ -1518,7 +1517,7 @@ class ApiAuthTests(unittest.TestCase):
         ns2 = dict(ns)
         ns2["_check_session_auth"] = cls.check
         cls.auth_guard = staticmethod(
-            _lift_undecorated("src/mem_mcp/api/gui.py", "auth_guard", ns2))
+            _lift_undecorated("src/mem_mcp/api/middleware.py", "auth_guard", ns2))
 
     @classmethod
     def _registered(cls, username, password):
@@ -1698,7 +1697,7 @@ class ApiAuthTests(unittest.TestCase):
         # satisfy or break the assertion. A substring search over the function
         # source would match that comment and report green on the bug it was
         # written to catch.
-        node = _module_node("src/mem_mcp/api/gui.py", "auth_guard")
+        node = _module_node("src/mem_mcp/api/middleware.py", "auth_guard")
         literals = {
             child.value for child in ast.walk(node)
             if isinstance(child, ast.Constant)
@@ -1731,7 +1730,7 @@ class ApiAuthTests(unittest.TestCase):
         comment directly above that allow-list names `/api/events` on purpose,
         and a substring search would read it as an allow-list entry.
         """
-        node = _module_node("src/mem_mcp/api/gui.py", "auth_guard")
+        node = _module_node("src/mem_mcp/api/middleware.py", "auth_guard")
         literals = {
             child.value for child in ast.walk(node)
             if isinstance(child, ast.Constant)
@@ -1779,7 +1778,7 @@ class CorsAndDocsTests(unittest.TestCase):
 
     def _origins_for(self, base_url):
         ns = {"mem": types.SimpleNamespace(BASE_URL=base_url), "urlsplit": urlsplit}
-        fn = _lift("server.py", "_cors_origins", ns)
+        fn = _lift("src/mem_mcp/api/middleware.py", "_cors_origins", ns)
         return fn()
 
     def test_cors_origins_are_the_base_urls_scheme_and_host_and_nothing_else(self):
@@ -1807,7 +1806,7 @@ class CorsAndDocsTests(unittest.TestCase):
         # and registered last, so it is the OUTERMOST middleware: it answered
         # before auth_guard or McpAuthGuard ran, and let any site read and
         # mutate a named user's vault from the victim's browser.
-        tree = ast.parse(_read("server.py"))
+        tree = ast.parse(source_lookup.read("src/mem_mcp/api/middleware.py"))
         calls = [
             node for node in ast.walk(tree)
             if isinstance(node, ast.Call)
@@ -1853,13 +1852,14 @@ class CorsAndDocsTests(unittest.TestCase):
 # ---------------------------------------------------------------------------
 
 class MiddlewareOrderTests(unittest.TestCase):
-    """`VaultSessionMiddleware` must be registered AFTER the two http gates.
+    """`install_middleware` must build CORS -> session -> log -> auth_guard.
 
     Starlette's `add_middleware()` inserts at position 0, so registration order
     is the reverse of execution order and the LAST registration is the OUTERMOST
-    middleware. Registered above `auth_guard`, the session middleware runs
-    *inside* it — `auth_guard` then calls `request.session` with nothing in
-    `scope["session"]` and every `/gui` and `/api` request raises
+    middleware. The session middleware must wrap both http gates: registered
+    above `auth_guard` it runs *inside* it, and `auth_guard` then calls
+    `request.session` with nothing in `scope["session"]` -- every `/gui` and
+    `/api` request raises
 
         AssertionError: SessionMiddleware must be installed ...
 
@@ -1868,50 +1868,56 @@ class MiddlewareOrderTests(unittest.TestCase):
     The guard below is on the *source order*, which is the only place the
     property exists: the two functions are identical once FastAPI has built the
     stack, and the app 500s either way.
+
+    It reads the one `install_middleware` sequence instead of decorator line
+    numbers, and reverses it to get the stack a request actually meets.
     """
 
     @classmethod
     def setUpClass(cls):
-        cls.source = source_lookup.read("src/mem_mcp/api/gui.py")
+        cls.source = source_lookup.read("src/mem_mcp/api/middleware.py")
         cls.tree = ast.parse(cls.source)
 
-    def _session_registration_line(self):
-        for node in ast.walk(self.tree):
+    def _install_sequence(self):
+        """The layers `install_middleware` registers, in call order.
+
+        A registration is `app.add_middleware(Cls, ...)` (the layer is `Cls`)
+        or `app.middleware("http")(fn)` (the layer is `fn`).
+        """
+        installer = None
+        for node in self.tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                    and node.name == "install_middleware":
+                installer = node
+                break
+        self.assertIsNotNone(installer, "middleware.py defines no install_middleware")
+        found = []
+        for node in ast.walk(installer):
             if not isinstance(node, ast.Call):
                 continue
             func = node.func
-            if not (isinstance(func, ast.Attribute) and func.attr == "add_middleware"):
-                continue
-            if not node.args:
-                continue
-            target = node.args[0]
-            if isinstance(target, ast.Name) and target.id == "VaultSessionMiddleware":
-                return node.lineno
-        self.fail("gui.py registers no VaultSessionMiddleware")
-
-    def _gate_lines(self):
-        found = {}
-        for node in self.tree.body:
-            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                continue
-            for decorator in node.decorator_list:
-                if (isinstance(decorator, ast.Call)
-                        and isinstance(decorator.func, ast.Attribute)
-                        and decorator.func.attr == "middleware"):
-                    found[node.name] = node.lineno
-        return found
+            if isinstance(func, ast.Attribute) and func.attr == "add_middleware":
+                target = node.args[0] if node.args else None
+                if isinstance(target, ast.Name):
+                    found.append((node.lineno, target.id))
+            elif (isinstance(func, ast.Call)
+                    and isinstance(func.func, ast.Attribute)
+                    and func.func.attr == "middleware"
+                    and node.args and isinstance(node.args[0], ast.Name)):
+                found.append((node.lineno, node.args[0].id))
+        return [name for _, name in sorted(found)]
 
     def test_the_session_middleware_is_registered_after_every_http_gate(self):
-        gates = self._gate_lines()
-        self.assertEqual(sorted(gates), ["auth_guard", "log_gui_requests"],
-                         msg="the http gates this test knows about have changed")
-        session_line = self._session_registration_line()
-        for name, line in gates.items():
-            self.assertGreater(
-                session_line, line,
-                msg=(f"VaultSessionMiddleware is registered above {name} "
-                     f"(line {line}), so it runs inside the gate and "
-                     f"request.session raises on every request"))
+        registered = self._install_sequence()
+        # add_middleware() prepends, so a request meets them in reverse order.
+        stack = list(reversed(registered))
+        self.assertEqual(
+            stack,
+            ["CORSMiddleware", "VaultSessionMiddleware",
+             "log_gui_requests", "auth_guard"],
+            msg=(f"the middleware stack is {stack}, not CORS -> session -> "
+                 f"log_gui_requests -> auth_guard: the session middleware "
+                 f"must wrap both http gates or request.session raises"))
 
 
 class MiddlewareOrderGuardTests(unittest.TestCase):
@@ -1933,15 +1939,15 @@ class MiddlewareOrderGuardTests(unittest.TestCase):
         }
         # `staticmethod`, or the lifted function binds as a method and every
         # call gains an unexpected `self`.
-        cls.check = staticmethod(_lift("src/mem_mcp/api/gui.py", "assert_middleware_order", namespace))
+        cls.check = staticmethod(_lift("src/mem_mcp/api/middleware.py", "assert_middleware_order", namespace))
 
     def _app(self, *classes):
         return types.SimpleNamespace(
             user_middleware=[types.SimpleNamespace(cls=cls) for cls in classes])
 
     def test_the_shipped_order_is_accepted(self):
-        # Outermost first, as Starlette builds it: CORS is added last in
-        # server.py, the session next, then the gates.
+        # Outermost first, as Starlette builds it: CORS is added last by
+        # install_middleware, the session next, then the gates.
         self.check(self._app(self.cors_cls, self.session_cls,
                              self.gate_cls, self.gate_cls))
 

@@ -29,6 +29,7 @@ mem-mcp/
 ├── gui.py                 # FastAPI web app: REST API, Landing Page, and Dashboard
 ├── auth.py                # Credentials, the bearer ladder, auth routes and the MCP guard
 ├── deps.py                # Request-scoped identity helpers shared by gui.py and the route modules
+├── middleware.py          # The HTTP middleware chain, installed in one explicit order
 ├── chat_manager.py        # Chat with your data: presets, read-only tool registry, job loop, routes
 ├── matching_utils.py      # Dependency-light matching, merge, prompt and date parsing helpers
 ├── roster.py              # Stdlib-only: role parsing, staleness, roster Markdown

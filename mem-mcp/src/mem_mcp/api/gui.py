@@ -57,17 +57,25 @@ from auth import (
     registration_config,
     resolve_bearer_token,
 )
+# The HTTP middleware chain lives in middleware.py now. install_middleware is
+# the one registration; assert_middleware_order is re-exported for server.py and
+# toggle_strict_slashes for the startup event below. Scaffolding -- remove an
+# entry once nothing imports it from here.
+from middleware import (
+    assert_middleware_order,
+    install_middleware,
+    toggle_strict_slashes,
+)
 from migrate_client_context import (
     start_reclassify_scope, get_reclassify_status,
     reclassify_single_fact, reclassify_single_diary,
 )
 from fastapi import Request, HTTPException, FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response, JSONResponse, HTMLResponse, RedirectResponse
-from starlette.middleware.base import BaseHTTPMiddleware
 from pydantic import BaseModel
 from memory import SESSION_MAX_AGE # Import from memory.py
 import sessions as vault_sessions
-from sessions import (VaultSession, VaultSessionMiddleware, create_session,
+from sessions import (VaultSession, create_session,
                       get_credentials,
                       delete_session, load_session, delete_sessions_for_user,
                       create_psk, list_psks,
@@ -130,15 +138,8 @@ web_app = FastAPI(
 # Persistent sessions, not cookie sessions. See sessions.py for why, and for the
 # one thing that changed as a result: `request.session["pass"]` no longer exists
 # and cannot be written, so the Setup page shows a PSK instead of the password.
-#
-# It is registered further down, immediately below `log_gui_requests`, and that
-# placement is load-bearing rather than stylistic: `add_middleware()` inserts at
-# position 0, so the middleware registered LAST is the OUTERMOST one, and a
-# session middleware registered here runs *inside* both @web_app.middleware("http")
-# gates below. `auth_guard` then reads `request.session` before anything has set
-# `scope["session"]`, and every /gui and /api request dies with
-# `AssertionError: SessionMiddleware must be installed`. `assert_middleware_order`
-# at the bottom of that section turns the same mistake into a refusal to start.
+# The chain -- including where VaultSessionMiddleware must sit relative to the
+# two http gates -- is installed by middleware.install_middleware below.
 
 # The draft is the ONE LLM call that json.dumps the full text of every selected
 # record with no cap, so its output budget cannot come from a window either. It
@@ -197,109 +198,12 @@ templates = Environment(
     autoescape=select_autoescape(["html", "xml"])
 )
 
-# Helper functions must be defined BEFORE middleware that uses them
-def assert_middleware_order(app) -> None:
-    """Refuse to serve unless the session middleware wraps the two gates.
-
-    `add_middleware()` inserts at position 0, so the middleware registered LAST
-    is the OUTERMOST one and registration order is the reverse of execution
-    order. `VaultSessionMiddleware` sat above these gates for a long time, which
-    put it *inside* them: `auth_guard` called `request.session` before anything
-    had put `"session"` in the scope, and every `/gui` and `/api` request raised
-
-        AssertionError: SessionMiddleware must be installed to access request.session
-
-    Nothing caught it, because the same gate's path test was also broken at the
-    time (`_request_path` above) and it never reached that line — one defect was
-    hiding the other. Fixing the path exposed this one on the next deploy.
-
-    Raising at import is deliberate: a process that 500s every request looks
-    like a dozen unrelated bugs, while one that refuses to start names the two
-    lines that are in the wrong order.
-    """
-    entries = list(getattr(app, "user_middleware", None) or [])
-    classes = [getattr(entry, "cls", None) for entry in entries]
-    if VaultSessionMiddleware not in classes:
-        return
-    session_at = classes.index(VaultSessionMiddleware)
-    gates = [i for i, cls in enumerate(classes)
-             if isinstance(cls, type) and issubclass(cls, BaseHTTPMiddleware)]
-    if not gates or session_at < min(gates):
-        return
-    raise RuntimeError(
-        "middleware order: VaultSessionMiddleware is registered before the "
-        '@web_app.middleware("http") gates, so it runs inside them and '
-        "request.session raises on every request. Register the session "
-        "middleware after the gates (gui.py, below log_gui_requests)."
-    )
-
-
-# Auth guard middleware - protect /gui routes
-@web_app.middleware("http")
-async def auth_guard(request: Request, call_next):
-    path = _request_path(request)
-    if path.startswith("/gui") or path.startswith("/api"):
-        user = _check_session_auth(request)
-        if user:
-            request.state.user = user # Set user in request state
-        elif path.startswith("/api/auth"):
-            # Only the credential exchange itself is open. `/api/events` used to
-            # be on this list, which is how an SSE stream was readable without a
-            # session: the handler's own `_require_user` filtered events per
-            # user correctly, but the *user id it filtered by* came from the
-            # unverified header sources, so the filter selected an attacker-
-            # chosen vault's change feed. Filtering by a value the caller chose
-            # is not access control. `/api/ping` was here too and has no route.
-            pass
-        elif path.startswith("/api/"):
-            # A refusal is a security event, and the MCP guard next door logs
-            # its own. Without this the access log shows a 401 and nothing
-            # says which path or why.
-            mem.logger.warning(
-                f"auth: refused unauthenticated {request.method} {path}")
-            return JSONResponse({"detail": "Not authenticated"}, status_code=401)
-        else:
-            # A first visit with no cookie is normal, so this is INFO: it is
-            # visible when an operator turns the level down, not noise at the
-            # documented production WARNING.
-            mem.logger.info(
-                f"auth: no session for {request.method} {path}, redirecting to login")
-            return RedirectResponse(url=mem.BASE_URL or "/", status_code=302)
-    return await call_next(request)
-
-# Suppress noisy uvicorn access logs for the root path (MCP heartbeats)
-class EndpointFilter(logging.Filter):
-    def filter(self, record: logging.LogRecord) -> bool:
-        msg = record.getMessage()
-        return msg.find("GET / ") == -1 and msg.find("GET /api/ping") == -1
-
-logging.getLogger("uvicorn.access").addFilter(EndpointFilter())
-
-@web_app.middleware("http")
-async def log_gui_requests(request: Request, call_next):
-    # Log only interesting GUI/API requests
-    path = _request_path(request)
-    if path not in ["/", "/api/ping", "/favicon.ico"]:
-        mem.logger.info(f"[GUI] {request.method} {path}")
-    return await call_next(request)
-
-# Registered here, below both gates, so that it WRAPS them. `add_middleware()`
-# inserts at position 0 — the last registration is the outermost middleware — so
-# this one statement is what decides whether `request.session` exists by the time
-# `auth_guard` reads it. `assert_middleware_order()` enforces it at boot, and
-# `test_auth_guard.MiddlewareOrderTests` pins the source order, because the
-# failure mode is a 500 on every request with nothing else in the log to say why.
-# server.py then adds CORS after importing this module, making the final order
-# CORS -> session -> log_gui_requests -> auth_guard -> routes.
-web_app.add_middleware(VaultSessionMiddleware, max_age=SESSION_MAX_AGE,
-                       cookie_name=vault_sessions.SESSION_COOKIE)
-
-# Allow both /path and /path/ for all routes
-from fastapi.routing import APIRoute
-def toggle_strict_slashes(app: FastAPI):
-    for route in app.routes:
-        if isinstance(route, APIRoute):
-            route.path_strict_slashes = False
+# The whole HTTP middleware chain -- CORS, the persistent session, the request
+# log and the auth guard -- is installed by middleware.install_middleware in the
+# one order it is allowed to run in: CORS -> session -> log_gui_requests ->
+# auth_guard -> routes. assert_middleware_order() (called by server.py once the
+# stack is complete) refuses to start if that order is ever reversed.
+install_middleware(web_app)
 
 @web_app.on_event("startup")
 async def startup_event():

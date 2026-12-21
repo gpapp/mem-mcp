@@ -197,8 +197,8 @@ Wrapping `send` is what lets a `Set-Cookie` be appended to the response start
 message without touching the body. It reads and writes `scope["headers"]`
 directly, which is also what keeps the starlette import out of the file.
 
-**It is registered *after* the two `@web_app.middleware("http")` gates, and that
-ordering is the whole reason `request.session` works.** `add_middleware()`
+**It is registered *after* the two http gates, and that ordering is the whole
+reason `request.session` works.** `add_middleware()`
 inserts at position 0, so the middleware registered **last** is the **outermost**
 one — registration order is the reverse of execution order. `VaultSessionMiddleware`
 sat near the top of `gui.py` for a long time, which put it *inside* `auth_guard`,
@@ -209,11 +209,12 @@ request. **Nothing noticed for the whole life of the bug, because the same gate'
 path test was also broken** (`_request_path`, see Authentication): both prefix
 tests were false, so the gate never reached that line. Fixing the path exposed
 the ordering on the next deploy, which is what a second defect hiding behind the
-first looks like — one layer up from the usual case. The registration now sits
-immediately below `log_gui_requests`, `assert_middleware_order(web_app)` runs in
+first looks like — one layer up from the usual case. The registration now lives
+in `middleware.install_middleware`, `assert_middleware_order(web_app)` runs in
 `server.py` once the stack is complete (so a reorder refuses to start instead of
-serving 500s), and `test_auth_guard.MiddlewareOrderTests` pins the source order
-with the guard itself driven against both lists in `MiddlewareOrderGuardTests`.
+serving 500s), and `test_auth_guard.MiddlewareOrderTests` pins the install
+sequence with the guard itself driven against both lists in
+`MiddlewareOrderGuardTests`.
 The final order is `CORS -> session -> log_gui_requests -> auth_guard -> routes`.
 
 - **Sessions are server-side; the cookie is only an opaque id.** That is what
