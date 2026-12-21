@@ -21,6 +21,7 @@ have no structural relationship. So this suite derives the set from
 variable is covered the moment it is documented.
 """
 
+import asyncio
 import os
 import re
 import unittest
@@ -154,6 +155,110 @@ class DashboardRenderTests(unittest.TestCase):
                         f"bare identifier may appear there -- never an ellipsis, "
                         f"not even inside a comment."
                     )
+
+
+class _FakeResponse:
+    """The bits of fastapi's Response the asset route touches."""
+
+    def __init__(self, content=None, media_type=None, headers=None):
+        self.body = content.encode("utf-8") if isinstance(content, str) else content
+        self.media_type = media_type
+        self.headers = headers or {}
+
+
+class _FakeHTTPException(Exception):
+    def __init__(self, status_code, detail=""):
+        super().__init__(detail)
+        self.status_code = status_code
+        self.detail = detail
+
+
+class DashboardAssetRouteTests(unittest.TestCase):
+    """The dashboard's CSS and JS are rendered through the page's context.
+
+    The JS embeds Jinja constants ({{BASE_URL}} in apiBase and logout,
+    {{PSK_PREFIX}}, {{MCP_URL}}, {{MERGE_MAX_CLUSTER}}, {{SESSION_MAX_AGE_DAYS}}),
+    so serving it as a static file would ship the braces literally and break
+    the page. The route renders the whitelisted template through the same
+    environment and context as the page, and anything not whitelisted is a
+    404 -- a request name never becomes a path.
+    """
+
+    def _namespace(self):
+        try:
+            from jinja2 import Environment, FileSystemLoader, select_autoescape
+        except ImportError:
+            self.skipTest("jinja2 is not installed")
+        import types
+        env = Environment(loader=FileSystemLoader(TEMPLATES),
+                          autoescape=select_autoescape(["html", "xml"]))
+        ns = {
+            "templates": env,
+            # The probe entry: chat_tab.html is a real template embedding
+            # {{BASE_URL}}, so the substitution is observable end to end.
+            "DASHBOARD_ASSETS": {"probe.js": "chat_tab.html"},
+            "mem": types.SimpleNamespace(
+                BASE_URL="/mem-mcp", is_admin_user=lambda user: user == "boss"),
+            "sharing": types.SimpleNamespace(sharing_enabled=lambda: True),
+            "vault_sessions": types.SimpleNamespace(PSK_PREFIX="mvk_"),
+            "MERGE_MAX_CLUSTER": 12,
+            "SESSION_MAX_AGE": 30 * 86400,
+            "Response": _FakeResponse,
+            "HTTPException": _FakeHTTPException,
+        }
+        for name in ("dashboard_context", "_dashboard_asset"):
+            ns[name] = source_lookup.lift("src/mem_mcp/api/gui.py", name, ns)
+        return ns
+
+    def test_the_one_context_carries_the_keys_the_page_and_assets_read(self):
+        ctx = self._namespace()["dashboard_context"]("boss")
+        self.assertEqual(ctx, {
+            "AUTH_USER": "boss",
+            "PSK_PREFIX": "mvk_",
+            "MCP_URL": "/mem-mcp/mcp",
+            "BASE_URL": "/mem-mcp",
+            "MERGE_MAX_CLUSTER": 12,
+            "SESSION_MAX_AGE_DAYS": 30,
+            "IS_ADMIN": True,
+            "SHARING_ENABLED": True,
+        })
+
+    def test_a_whitelisted_template_is_rendered_with_the_dashboard_context(self):
+        ns = self._namespace()
+        response = ns["_dashboard_asset"]("probe.js", "application/javascript", "boss")
+        body = response.body.decode("utf-8")
+        self.assertIn('window.CHAT_CFG = {base: "/mem-mcp"};', body)
+        self.assertNotIn("{{BASE_URL}}", body,
+                         msg="BASE_URL reached the browser unsubstituted")
+        self.assertEqual(response.media_type, "application/javascript")
+        self.assertEqual(response.headers["Cache-Control"], "no-cache")
+
+    def test_an_unknown_name_is_a_404(self):
+        route = self._namespace()["_dashboard_asset"]
+        for name in ("missing.js", "../dashboard.html", "js/../../dashboard.html"):
+            with self.subTest(name=name):
+                with self.assertRaises(_FakeHTTPException) as caught:
+                    route(name, "application/javascript", "boss")
+                self.assertEqual(caught.exception.status_code, 404)
+
+    def test_the_routes_pass_the_name_and_media_type(self):
+        import types
+        calls = []
+        ns = {"_require_user": lambda request: "boss",
+              "Request": object,
+              "Response": _FakeResponse,
+              # The handlers are decorated routes; lift() executes the
+              # decorator, so it must resolve. Identity keeps the function.
+              "web_app": types.SimpleNamespace(
+                  get=lambda *a, **k: (lambda fn: fn)),
+              "_dashboard_asset": lambda name, media_type, user_id: calls.append(
+                  (name, media_type, user_id))}
+        css = source_lookup.lift("src/mem_mcp/api/gui.py", "get_dashboard_css", ns)
+        js = source_lookup.lift("src/mem_mcp/api/gui.py", "get_dashboard_js", ns)
+        asyncio.run(css(object()))
+        asyncio.run(js("core.js", object()))
+        self.assertEqual(calls, [("dashboard.css", "text/css", "boss"),
+                                 ("core.js", "application/javascript", "boss")])
 
 
 class ModelRoleRoutingTests(unittest.TestCase):

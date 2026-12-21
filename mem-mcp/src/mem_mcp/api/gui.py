@@ -93,7 +93,7 @@ from routes_live import router as live_router
 from migrate_client_context import (
     reclassify_single_fact,
 )
-from fastapi import Request, FastAPI
+from fastapi import Request, FastAPI, HTTPException
 from fastapi.responses import Response, HTMLResponse, RedirectResponse
 from memory import SESSION_MAX_AGE # Import from memory.py
 import sessions as vault_sessions
@@ -239,6 +239,37 @@ def _get_auth_context(request: Request):
     }
 
 
+def dashboard_context(user_id: str) -> dict:
+    """The one context dashboard.html, its partials, CSS and JS render with.
+
+    The page and every asset it loads must be rendered from this, not from
+    their own copies: the JS embeds Jinja constants (BASE_URL, PSK_PREFIX,
+    MCP_URL, MERGE_MAX_CLUSTER, SESSION_MAX_AGE_DAYS), so an asset rendered
+    with a different context would ship literal braces to the browser.
+    """
+    ctx = {
+        "AUTH_USER": user_id,
+        "PSK_PREFIX": vault_sessions.PSK_PREFIX,
+        "MCP_URL": f"{mem.BASE_URL}/mcp",
+        "BASE_URL": mem.BASE_URL or "/",
+        # One source of truth for the cluster cap: the input's max attribute, the
+        # client-side validation and the server-side 400 must not disagree.
+        "MERGE_MAX_CLUSTER": MERGE_MAX_CLUSTER,
+        # Shown next to the session count so the number the UI promises and the one
+        # the store enforces come from the same place.
+        "SESSION_MAX_AGE_DAYS": SESSION_MAX_AGE // 86400,
+        # Whether the Service tab is rendered at all. The tab and its page are
+        # omitted for a non-admin rather than shown and refused, so the option is
+        # not advertised to someone who cannot use it.
+        "IS_ADMIN": mem.is_admin_user(user_id),
+    }
+    # Same reasoning as IS_ADMIN, for the same reason: with sharing off, every
+    # share route answers 404 and "Shared with me" renders "⚠️ Could not load."
+    # on every page load — a card advertising a feature that is not deployed.
+    ctx["SHARING_ENABLED"] = sharing.sharing_enabled()
+    return ctx
+
+
 @web_app.get("/favicon.svg", response_class=Response)
 async def get_favicon():
     path = os.path.join(os.path.dirname(__file__), "..", "..", "..", "templates", "favicon.svg")
@@ -280,21 +311,40 @@ async def get_gui(request: Request):
     creds = _check_session_auth(request)
     if not creds:
         return RedirectResponse(url=mem.BASE_URL or "/", status_code=302)
-    ctx = _get_auth_context(request)
-    ctx["BASE_URL"] = mem.BASE_URL or "/"
-    # One source of truth for the cluster cap: the input's max attribute, the
-    # client-side validation and the server-side 400 must not disagree.
-    ctx["MERGE_MAX_CLUSTER"] = MERGE_MAX_CLUSTER
-    # Shown next to the session count so the number the UI promises and the one
-    # the store enforces come from the same place.
-    ctx["SESSION_MAX_AGE_DAYS"] = SESSION_MAX_AGE // 86400
-    # Whether the Service tab is rendered at all. The tab and its page are
-    # omitted for a non-admin rather than shown and refused, so the option is
-    # not advertised to someone who cannot use it.
-    ctx["IS_ADMIN"] = mem.is_admin_user(creds)
-    # Same reasoning as IS_ADMIN, for the same reason: with sharing off, every
-    # share route answers 404 and "Shared with me" renders "⚠️ Could not load."
-    # on every page load — a card advertising a feature that is not deployed.
-    ctx["SHARING_ENABLED"] = sharing.sharing_enabled()
-    html = _render("dashboard", **ctx)
+    html = _render("dashboard", **dashboard_context(creds))
     return HTMLResponse(content=html)
+
+
+# ---------------------------------------------------------------------------
+# Dashboard assets
+# ---------------------------------------------------------------------------
+
+# The dashboard's CSS and JS are whitelisted by name -> template, and rendered
+# rather than served as static files: the JS embeds Jinja constants
+# ({{BASE_URL}}, {{PSK_PREFIX}}, {{MCP_URL}}, {{MERGE_MAX_CLUSTER}},
+# {{SESSION_MAX_AGE_DAYS}}), so a raw file would ship the braces literally and
+# break apiBase, logout and the PSK display.
+#
+# A literal dict, never a path built from the request. Each entry is added in
+# the same commit as the file it names: an entry without a file is a 500, a
+# file without an entry is a 404.
+DASHBOARD_ASSETS = {}
+
+
+def _dashboard_asset(name: str, media_type: str, user_id: str) -> Response:
+    template_name = DASHBOARD_ASSETS.get(name)
+    if template_name is None:
+        raise HTTPException(status_code=404, detail=f"Unknown dashboard asset: {name}")
+    body = templates.get_template(template_name).render(**dashboard_context(user_id))
+    return Response(content=body, media_type=media_type,
+                    headers={"Cache-Control": "no-cache"})
+
+
+@web_app.get("/gui/dashboard.css", response_class=Response)
+async def get_dashboard_css(request: Request):
+    return _dashboard_asset("dashboard.css", "text/css", _require_user(request))
+
+
+@web_app.get("/gui/js/{name}", response_class=Response)
+async def get_dashboard_js(name: str, request: Request):
+    return _dashboard_asset(name, "application/javascript", _require_user(request))

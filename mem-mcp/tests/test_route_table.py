@@ -140,6 +140,8 @@ PINNED_ROUTES = [  # (method, path), captured from gui.py before the split
     ('get', '/api/whoami'),
     ('get', '/favicon.svg'),
     ('get', '/gui'),
+    ('get', '/gui/dashboard.css'),
+    ('get', '/gui/js/{name}'),
     ('get', '/share/{token}'),
 ]
 
