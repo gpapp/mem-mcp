@@ -32,7 +32,6 @@ import httpx
 import memory as mem
 import brief_jobs
 from asr_corrections import apply_corrections
-from backup import list_savepoints, start_backup, start_restore, get_backup_status
 from chat_manager import register_chat_routes
 # The split's facade: request identity helpers now live in deps.py. Imported
 # here for the routes below and re-exported for anything that still reads them
@@ -66,8 +65,9 @@ from middleware import (
 # routes in routes_diary.py, the client/context routes in routes_clients.py,
 # the commitment/deliverable/decision routes in routes_registers.py, the
 # graph routes in routes_graph.py, the sharing/audit routes in
-# routes_sharing.py and the admin/settings/maintenance/status/events/skills
-# routes in routes_admin.py now. Imported here for the includes below;
+# routes_sharing.py, the admin/settings/maintenance/status/events/skills
+# routes in routes_admin.py and the backup/restore routes in
+# routes_backup.py now. Imported here for the includes below;
 # MERGE_MAX_CLUSTER is re-exported for the template context, _conflict for
 # the routes still defined here, _roster_with_actions for the facade, and the
 # ASR websocket client and URL helper for the live proxy (they live beside
@@ -85,6 +85,7 @@ from routes_admin import router as admin_router
 from routes_admin import (
     _asr_url_with_language, _ws_connect, _WS_HEADER_KWARG,
 )
+from routes_backup import router as backup_router
 from migrate_client_context import (
     reclassify_single_fact,
 )
@@ -169,74 +170,7 @@ web_app.include_router(clients_router)
 web_app.include_router(registers_router)
 
 
-# ---------------------------------------------------------------------------
-# Backup & restore
-#
-# Savepoints hold the whole vault, not one user: the Qdrant snapshot API only
-# works per collection and the graph export is a full-store dump. The GUI
-# session still gates who may trigger them, but a restore is vault-wide.
-# ---------------------------------------------------------------------------
-@web_app.get("/api/backup/savepoints", response_class=JSONResponse)
-async def api_list_savepoints(request: Request):
-    """List available savepoints, newest first, plus the schedule in effect."""
-    _require_admin(request)
-    from backup import backup_config, get_backup_status
-    return {
-        "savepoints": list_savepoints(),
-        "config": backup_config(),
-        "status": get_backup_status(_require_admin(request)),
-    }
-
-
-@web_app.post("/api/backup/run", response_class=JSONResponse)
-async def api_run_backup(request: Request):
-    """Create a savepoint now (409 if a maintenance job is already running)."""
-    try:
-        result = start_backup(_require_admin(request))
-        if not result["started"]:
-            detail = ("A reclassification, backup or restore is already running."
-                      if result.get("conflict") == "maintenance"
-                      else "A backup is already running.")
-            raise HTTPException(status_code=409, detail=detail)
-        return result["job"]
-    except HTTPException:
-        raise
-    except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
-    except RuntimeError as e:
-        raise _service_unavailable(e)
-
-
-@web_app.post("/api/backup/restore/{savepoint_id}", response_class=JSONResponse)
-async def api_run_restore(savepoint_id: str, request: Request):
-    """Overwrite the vault with a savepoint. Destructive — confirm in the UI."""
-    try:
-        result = start_restore(_require_admin(request), savepoint_id)
-        if not result["started"]:
-            detail = ("A reclassification or backup is running — wait for it to finish."
-                      if result.get("conflict") == "maintenance"
-                      else "A restore is already running.")
-            raise HTTPException(status_code=409, detail=detail)
-        return result["job"]
-    except HTTPException:
-        raise
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-    except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
-    except RuntimeError as e:
-        raise _service_unavailable(e)
-
-
-@web_app.get("/api/backup/status", response_class=JSONResponse)
-async def api_backup_status(request: Request):
-    """Current (or last) backup/restore job status."""
-    try:
-        return get_backup_status(_require_admin(request))
-    except PermissionError as e:
-        raise HTTPException(status_code=403, detail=str(e))
-    except RuntimeError as e:
-        raise _service_unavailable(e)
+web_app.include_router(backup_router)
 
 
 web_app.include_router(graph_router)
