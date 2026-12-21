@@ -581,6 +581,31 @@ class JobTests(unittest.TestCase):
         events = [e for e in _drain(job) if e]
         self.assertEqual(events[-2], {"type": "summary", "markdown": "last"})
 
+    def test_the_part_budget_reserves_the_running_summary(self):
+        budgets = []
+
+        class SummaryCall:
+            def __init__(self, **kwargs):
+                pass
+
+            async def run(self):
+                return "summary"
+
+        def fake_split(text, budget):
+            budgets.append(budget)
+            return ["part"]
+
+        with mock.patch.object(chat_manager, "CHAT_CONTEXT_TOKENS", 4000), \
+             mock.patch.object(chat_manager, "split_transcript", fake_split):
+            window = chat_manager.CHAT_CONTEXT_TOKENS * 3
+            self._run_compact([{"role": "user", "content": "q"}], SummaryCall)
+        # Worst case for a later part: a full chunk plus the longest running
+        # summary, the system prompt and the answer reserve must fit the window.
+        worst_prompt = chat_manager.build_compact_prompt(
+            "x" * budgets[0], "s" * chat_manager.MAX_COMPACT_SUMMARY_CHARS)
+        self.assertLessEqual(
+            len(worst_prompt) + len(chat_manager.COMPACT_SYSTEM_PROMPT) + 4000, window)
+
     def test_an_empty_conversation_is_an_error_not_a_summary(self):
         job = self._run_compact([{"role": "user", "content": "  "}], FakeCall)
         types = [e["type"] for e in _drain(job) if e]

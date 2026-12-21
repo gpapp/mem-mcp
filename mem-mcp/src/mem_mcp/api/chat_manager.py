@@ -256,6 +256,8 @@ MAX_COMPACT_STEPS = 8
 MAX_COMPACT_STEP_CHARS = 1500
 COMPACT_TARGET_CHARS = 3000
 MAX_COMPACT_SUMMARY_CHARS = 3900
+# The target-length line and the separators build_compact_prompt adds around it.
+COMPACT_PROMPT_RESERVE = 100
 COMPACT_PREFIX = "[Compacted context from earlier]\n"
 # The chat window, in tokens. Must track OLLAMA_CONTEXT_LENGTH like
 # MEM_MERGE_CONTEXT_TOKENS does - see .env.example.
@@ -565,7 +567,12 @@ async def run_compact_job(job, *, user, preset, messages, gate=None, llm_factory
         if not transcript.strip():
             job.emit({"type": "error", "message": "There is nothing to compact yet."})
             return
-        room = max(1000, CHAT_CONTEXT_TOKENS * 3 - len(COMPACT_SYSTEM_PROMPT) - 4000)
+        # Reserve the system prompt, the worst-case running summary, the
+        # target-length line and the answer: a later part's prompt also carries
+        # the summary, and overflow would cut the answer - losing the newest
+        # state from the summary.
+        room = max(1000, CHAT_CONTEXT_TOKENS * 3 - len(COMPACT_SYSTEM_PROMPT)
+                   - MAX_COMPACT_SUMMARY_CHARS - COMPACT_PROMPT_RESERVE - 4000)
         parts = split_transcript(transcript, room)
         summary = ""
         for index, part in enumerate(parts, 1):
