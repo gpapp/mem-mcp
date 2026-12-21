@@ -1,0 +1,52 @@
+<div id="page-diary" class="page">
+  <div class="diary-layout">
+    <div class="diary-sidebar">
+      <div class="diary-sidebar-header">
+        <span>Calendar</span>
+      </div>
+      <div class="diary-search-box">
+        <input type="search" id="diary-search-input" placeholder="Search entries…" oninput="onDiarySearch(this.value)" autocomplete="off">
+      </div>
+      <div class="diary-month-pager">
+        <button class="btn-month" onclick="prevMonth()">◀</button>
+        <span class="diary-month-label" id="diary-month-label" onclick="onDiaryMonthClick()"></span>
+        <button class="btn-month" onclick="nextMonth()">▶</button>
+        <button class="btn-month" onclick="goToToday()" title="Jump to today">📅</button>
+      </div>
+      <div class="diary-month-dates" id="diary-month-dates"></div>
+      <!-- Server status, on the same bottom edge as the Memories tab. The
+           calendar grid above it is not a scroller, so this is the only
+           element in the rail that can take the free space. -->
+      <div class="srv-status" data-srv></div>
+    </div>
+    <div class="diary-list-col">
+      <div class="diary-list-head">
+        <span>Entries</span>
+        <span class="diary-list-count" id="diary-list-count"></span>
+        <button class="btn btn-primary btn-sm" onclick="showDiaryEditor()">＋ New</button>
+      </div>
+      <div id="diary-dates-list"></div>
+    </div>
+    <div class="diary-main">
+      <div id="diary-editor" class="diary-editor-card" style="display:none;">
+        <input type="hidden" id="diary-id">
+        <div style="margin-bottom: 1rem;">
+          <label for="diary-name">Title</label>
+          <input type="text" id="diary-name" placeholder="Meeting with...">
+        </div>
+        <div style="margin-bottom: 1rem;">
+          <label for="diary-timestamp">Date & Time</label>
+          <input type="datetime-local" id="diary-timestamp">
+        </div>
+        <textarea id="diary-content" placeholder="Today I…" style="min-height: 250px;"></textarea>
+        <div style="margin-top:.75rem; display: flex; justify-content: space-between;">
+          <button class="btn btn-ghost" onclick="cancelDiaryEdit()">Cancel</button>
+          <button class="btn btn-primary" onclick="saveDiary(this)">💾 Save Entry</button>
+        </div>
+      </div>
+      <div id="diary-viewer" class="diary-view-card">
+        <div id="diary-view-content" class="diary-view-content empty">Select an entry from the list.</div>
+      </div>
+    </div>
+  </div>
+</div>

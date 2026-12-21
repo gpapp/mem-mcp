@@ -5721,6 +5721,13 @@ class LiveTranscriptPanelTests(unittest.TestCase):
             raise unittest.SkipTest("node is required to execute the dashboard JS")
         cls.source = (Path(__file__).resolve().parent.parent
                       / "templates" / "dashboard.html").read_text(encoding="utf-8")
+        # The page sections moved into partials and the stylesheet into
+        # dashboard.css. SOURCE stays the entry file for the JS (the block
+        # indexes below depend on it); markup and CSS assertions read the
+        # text where it lives now.
+        cls.page = source_lookup.dashboard_source()
+        cls.css = (Path(__file__).resolve().parent.parent
+                   / "templates" / "dashboard.css").read_text(encoding="utf-8")
         cls.blocks = re.findall(r"<script[^>]*>(.*?)</script>", cls.source, re.S)
 
     def _body(self, name):
@@ -5767,31 +5774,31 @@ class LiveTranscriptPanelTests(unittest.TestCase):
         return json.loads(proc.stdout)
 
     def test_transcription_pane_renders_reconstructed_primary_and_collapsible_raw_segments(self):
-        pane = self.source.index('id="live-pane-transcription"')
-        primary = self.source.index('id="live-reconstructed-transcript"', pane)
-        state = self.source.index('id="live-transcript-state"', primary)
-        details = self.source.index('<details id="live-raw-segments"', state)
-        summary = self.source.index("<summary>", details)
-        count = self.source.index('id="live-raw-count"', summary)
-        segments = self.source.index('id="live-segments"', count)
-        close = self.source.index("</details>", segments)
+        pane = self.page.index('id="live-pane-transcription"')
+        primary = self.page.index('id="live-reconstructed-transcript"', pane)
+        state = self.page.index('id="live-transcript-state"', primary)
+        details = self.page.index('<details id="live-raw-segments"', state)
+        summary = self.page.index("<summary>", details)
+        count = self.page.index('id="live-raw-count"', summary)
+        segments = self.page.index('id="live-segments"', count)
+        close = self.page.index("</details>", segments)
         self.assertLess(primary, details)
         self.assertLess(state, details)
         self.assertLess(details, count)
         self.assertLess(count, segments)
         self.assertLess(segments, close)
         self.assertIn('<div class="empty">No reconstructed speech yet.</div>',
-                      self.source[primary:state])
-        css_start = self.source.index(".live-reconstructed-transcript {")
-        css_end = self.source.index("}", css_start)
-        css = self.source[css_start:css_end]
+                      self.page[primary:state])
+        css_start = self.css.index(".live-reconstructed-transcript {")
+        css_end = self.css.index("}", css_start)
+        css = self.css[css_start:css_end]
         self.assertIn("white-space: pre-wrap", css)
         self.assertIn("overflow-wrap: anywhere", css)
         self.assertIn("font-size: .9rem", css)
-        self.assertIn(".live-pending-raw", self.source)
-        pending_css = self.source[
-            self.source.index(".live-pending-raw"):
-            self.source.index("}", self.source.index(".live-pending-raw"))]
+        self.assertIn(".live-pending-raw", self.css)
+        pending_css = self.css[
+            self.css.index(".live-pending-raw"):
+            self.css.index("}", self.css.index(".live-pending-raw"))]
         self.assertIn("color:", pending_css)
 
         result = self._run([("render", """

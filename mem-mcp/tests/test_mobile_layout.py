@@ -17,14 +17,16 @@ import os
 import re
 import unittest
 
-TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "templates", "dashboard.html")
+import source_lookup
+
 # The stylesheet moved out of dashboard.html into its own template, served
 # through the dashboard asset route, so the CSS assertions read it from there.
-# SOURCE stays the page: the markup and JS assertions below still look in it.
 STYLESHEET = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "templates", "dashboard.css")
 
-# The files are CRLF; normalise to \n so the patterns below stay readable.
-SOURCE = open(TEMPLATE, "rb").read().decode("utf-8").replace("\r\n", "\n")
+# The page is an entry template with partial pages now, so the markup and JS
+# assertions read the whole front end through source_lookup.dashboard_source()
+# (entry + partials + js) rather than the entry file alone.
+SOURCE = source_lookup.dashboard_source()
 CSS = open(STYLESHEET, "rb").read().decode("utf-8").replace("\r\n", "\n")
 
 

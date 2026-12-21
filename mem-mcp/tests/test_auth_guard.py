@@ -640,7 +640,7 @@ class WiringTests(unittest.TestCase):
         cls.server = _read("server.py")
         cls.gui = source_lookup.api_source()
         cls.nginx = _read("..", "nginx_snippet.conf")
-        cls.dashboard = _read("templates", "dashboard.html")
+        cls.dashboard = source_lookup.dashboard_source()
 
     def test_the_mcp_app_is_mounted_behind_the_guard(self):
         self.assertIn("McpAuthGuard(mcp_app)", self.server)

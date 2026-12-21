@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 
 import chat_manager
 import common
+import source_lookup
 
 
 class PresetTests(unittest.TestCase):
@@ -625,7 +626,9 @@ def _template(name):
 
 class FrontendTests(unittest.TestCase):
     def test_dashboard_registers_the_chat_tab_and_include(self):
-        source = _template("dashboard.html")
+        # The chat include moves with the live page into its partial; the
+        # concatenation follows the includes so this still reads the page.
+        source = source_lookup.dashboard_source()
         self.assertIn('data-tab="chat"', source)
         self.assertIn('{% include "chat_tab.html" %}', source)
 

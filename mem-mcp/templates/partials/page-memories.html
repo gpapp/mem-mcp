@@ -1,0 +1,78 @@
+<div id="page-memories" class="page active">
+  <div class="memories-layout">
+
+    <!-- Col 1: Categories -->
+    <div class="memories-sidebar" style="padding: .75rem .5rem;">
+      <div style="font-size:.7rem; font-weight:700; text-transform:uppercase; letter-spacing:.5px; color:var(--muted); padding:.25rem .5rem .6rem;">Categories</div>
+      <div id="categories-sidebar" class="chips-container"></div>
+      <!-- Server status: rendered from the SSE snapshot, never polled. -->
+      <div class="srv-status" data-srv></div>
+    </div>
+
+    <!-- Col 2: Fact list -->
+    <div class="memories-list-col">
+      <div class="search-row" style="margin-bottom:0;">
+        <div class="search-input-wrapper" style="flex:1;">
+          <input type="text" id="search-query" class="search-input" placeholder="Search…" oninput="renderMemories()">
+        </div>
+        <select id="sort-order" class="sort-select" onchange="renderMemories()">
+          <option value="newest">Newest</option>
+          <option value="oldest">Oldest</option>
+          <option value="alphabetical">A–Z</option>
+          <option value="category">Category</option>
+        </select>
+      </div>
+      <div id="alphabet-filter" class="alphabet-filter" style="margin:.4rem 0;"></div>
+      <div id="memories-list" class="memories-list-scroll"></div>
+    </div>
+
+    <!-- Col 3: Fact detail / add-fact pane -->
+    <div id="fact-pane" class="memories-main fact-pane">
+      <!-- Rendered by renderFactPane() -->
+      <div class="fact-pane-empty">
+        <h3>No fact selected</h3>
+        <p>Pick a fact from the list, or add a new one below.</p>
+        <div style="width:100%; margin-top:1rem;">
+          <div id="add-fact-inline" class="add-fact-form">
+            <div class="fact-edit-field">
+              <label for="new-name">Title</label>
+              <input id="new-name" placeholder="Short name…">
+            </div>
+            <div class="fact-edit-field">
+              <label for="new-text">Fact / Memory</label>
+              <textarea id="new-text" placeholder="e.g. I prefer dark mode editors" style="min-height:80px;"></textarea>
+            </div>
+            <div class="fact-edit-row">
+              <div class="fact-edit-field">
+                <label for="new-category">Category</label>
+                <input id="new-category" list="category-datalist" placeholder="General" value="General">
+                <datalist id="category-datalist"></datalist>
+              </div>
+              <div class="fact-edit-field">
+                <label for="new-tags">Tags</label>
+                <input id="new-tags" placeholder="tag1, tag2">
+              </div>
+            </div>
+            <div class="fact-edit-row">
+              <div class="fact-edit-field">
+                <label for="new-client">Client</label>
+                <select id="new-client" onchange="onNewClientChange()">
+                  <option value="">— No client —</option>
+                  ${clientListCache.map(c => `<option value="${c.id}">${escHtml(c.name)}${c.crossClient ? ' [cross]' : ''}</option>`).join('')}
+                </select>
+              </div>
+              <div class="fact-edit-field">
+                <label for="new-project">Project</label>
+                <select id="new-project"><option value="">— No project —</option></select>
+              </div>
+            </div>
+            <div style="display:flex; justify-content:flex-end;">
+              <button class="btn btn-primary" onclick="addMemory()">＋ Add Fact</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>

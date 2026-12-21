@@ -20,6 +20,8 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import source_lookup
+
 from asr_corrections import (
     CorrectionRuleError,
     apply_corrections,
@@ -961,9 +963,9 @@ class CorrectionSurfaceTests(unittest.TestCase):
         self.fail(f"not found in {path}: {name}")
 
     def _template(self):
-        with open(os.path.join(self.HERE, "templates", "dashboard.html"),
-                  "r", encoding="utf-8") as handle:
-            return handle.read()
+        # The page sections live in partials now; follow the includes so the
+        # #page-live slice below still reads the live page.
+        return source_lookup.dashboard_source()
 
     def test_every_route_requires_a_session(self):
         for name in ("api_list_corrections", "api_create_correction",

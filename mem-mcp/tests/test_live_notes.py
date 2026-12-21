@@ -4344,8 +4344,8 @@ class LiveGateRaceTests(unittest.TestCase):
         pause = self._js("templates/dashboard.html", "pauseLiveRecording")
         self.assertIn("await summarizeLive()", pause,
                       msg="the pause fallback means 'summarise the note', not 'redo the transcript'")
-        import test_share_endpoints
-        html = test_share_endpoints._read("mem-mcp/templates/dashboard.html")
+        # The live page's markup moved into its partial; follow the includes.
+        html = source_lookup.dashboard_source()
         self.assertIn('onclick="regenerateLiveTranscript()"', html)
 
 
