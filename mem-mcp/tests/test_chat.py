@@ -321,6 +321,21 @@ class PromptAndLimitsTests(unittest.TestCase):
             [{"role": "user", "content": "small"} for _ in range(500)])
         self.assertEqual(many.count("USER:"), chat_manager.MAX_COMPACT_MESSAGES)
 
+    def test_the_newest_assistant_turn_is_capped_like_a_user_turn(self):
+        text = chat_manager.compact_transcript(
+            [{"role": "assistant", "content": "a" * (chat_manager.MAX_MESSAGE_CHARS + 500)}])
+        self.assertIn("a" * chat_manager.MAX_MESSAGE_CHARS, text)
+        self.assertNotIn("a" * (chat_manager.MAX_MESSAGE_CHARS + 1), text)
+
+    def test_split_transcript_packs_whole_lines_under_the_budget(self):
+        parts = chat_manager.split_transcript("aaa\nbbb\nccc\n", 8)
+        self.assertEqual(parts, ["aaa\nbbb\n", "ccc\n"])
+        self.assertTrue(all(len(part) <= 8 for part in parts))
+        self.assertEqual(chat_manager.split_transcript("", 10), [""])
+        long_line = "x" * 50 + "\n"
+        self.assertEqual(chat_manager.split_transcript("short\n" + long_line + "tail\n", 10),
+                         ["short\n", long_line, "tail\n"])
+
     def test_a_marker_becomes_one_context_turn_and_drops_earlier_turns(self):
         turns = chat_manager.sanitize_history([
             {"role": "user", "content": "old"},
@@ -545,6 +560,26 @@ class JobTests(unittest.TestCase):
                          ["compact-progress", "compact-progress", "summary", "done"])
         self.assertEqual([e["part"] for e in events[:2]], [1, 2])
         self.assertIn("part2", prompts[1])        # the second call folds the first summary in
+        self.assertIn("conversation so far:\nsummary", prompts[1])
+        self.assertNotIn("conversation so far", prompts[0])
+
+    def test_an_empty_part_keeps_the_running_summary(self):
+        prompts = []
+
+        class FlakyCall:
+            def __init__(self, **kwargs):
+                prompts.append(kwargs["prompt"])
+
+            async def run(self):
+                return {0: "first", 1: "", 2: "last"}[len(prompts) - 1]
+
+        with mock.patch.object(chat_manager, "split_transcript",
+                               lambda text, budget: ["p1", "p2", "p3"]):
+            job = self._run_compact([{"role": "user", "content": "q"}], FlakyCall)
+        # The empty answer of part 2 must not discard part 1's summary.
+        self.assertIn("conversation so far:\nfirst", prompts[2])
+        events = [e for e in _drain(job) if e]
+        self.assertEqual(events[-2], {"type": "summary", "markdown": "last"})
 
     def test_an_empty_conversation_is_an_error_not_a_summary(self):
         job = self._run_compact([{"role": "user", "content": "  "}], FakeCall)

@@ -362,7 +362,7 @@ def compact_transcript(messages) -> str:
         elif role == "user":
             lines.append("USER:\n" + content[:MAX_MESSAGE_CHARS])
         else:
-            text = "ASSISTANT:\n" + content
+            text = "ASSISTANT:\n" + content[:MAX_MESSAGE_CHARS]
             folded = _fold_steps(entry.get("steps"),
                                  MAX_COMPACT_STEPS, MAX_COMPACT_STEP_CHARS)
             lines.append(text + ("\n\n" + folded if folded else ""))
@@ -574,7 +574,10 @@ async def run_compact_job(job, *, user, preset, messages, gate=None, llm_factory
                            system=COMPACT_SYSTEM_PROMPT, model=model, base_url=base_url,
                            options={"temperature": 0.2}, num_predict=1200,
                            timeout=_llm_timeout(), label="chat-compact")
-            summary = (await call.run() or "").strip()
+            new = (await call.run() or "").strip()
+            # An empty answer from one part must not discard what earlier parts
+            # established: keep the running summary and let the next part refine it.
+            summary = new or summary
         if not summary:
             job.emit({"type": "error", "message": "The model returned an empty summary."})
             return
@@ -593,7 +596,11 @@ async def run_compact_job(job, *, user, preset, messages, gate=None, llm_factory
 
 
 def split_transcript(text, budget) -> list:
-    """Whole lines packed into parts of at most `budget` characters."""
+    """Whole lines packed into parts of at most `budget` characters.
+
+    A single line longer than the budget is kept whole in a part of its own
+    (splitting mid-line would corrupt a record id or a tool header).
+    """
     parts, current, size = [], [], 0
     for line in text.splitlines(keepends=True):
         if current and size + len(line) > budget:
