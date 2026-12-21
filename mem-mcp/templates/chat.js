@@ -90,6 +90,14 @@
     return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   }
 
+  function localIsoString(date) {
+    const pad = (n) => String(Math.floor(Math.abs(n))).padStart(2, "0");
+    const offset = -date.getTimezoneOffset();
+    const base = new Date(date.getTime() - date.getTimezoneOffset() * 60000)
+      .toISOString().slice(0, 19);
+    return base + (offset >= 0 ? "+" : "-") + pad(offset / 60) + ":" + pad(offset % 60);
+  }
+
   function conversationTitle(message) {
     const text = String(message || "").replace(/\s+/g, " ").trim();
     return text.length > 40 ? text.slice(0, 40) + "…" : (text || "New chat");
@@ -307,11 +315,18 @@
         id: newConversationId(),
         title: conversationTitle(message),
         updatedAt: Date.now(),
+        primedAt: localIsoString(new Date()),
         model: el("chat-model").value,
         scope: {clientId: el("chat-client").value, contextId: el("chat-context").value},
         messages: [],
       };
       conversations.push(active);
+    }
+
+    // The server appends this to the system prompt verbatim so the prompt
+    // prefix stays byte-stable between turns; it only changes at compaction.
+    if (!active.primedAt) {
+      active.primedAt = localIsoString(new Date(active.updatedAt || Date.now()));
     }
 
     const history = active.messages
@@ -347,6 +362,7 @@
           clientId: conversation.scope.clientId || null,
           contextId: conversation.scope.contextId || null,
           history: history,
+          contextTime: conversation.primedAt,
         }),
       });
       startStream(data.jobId, placeholder);

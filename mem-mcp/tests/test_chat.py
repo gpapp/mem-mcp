@@ -223,6 +223,22 @@ class PromptAndLimitsTests(unittest.TestCase):
         empty = chat_manager.build_system_prompt(chat_manager.Scope())
         self.assertIn("whole vault", empty)
 
+    def test_the_clock_line_is_appended_last_only_when_it_parses(self):
+        prompt = chat_manager.build_system_prompt(
+            chat_manager.Scope(), "2026-12-21T13:05:00+01:00")
+        self.assertEqual(prompt.splitlines()[-1],
+                         "Current time: 2026-12-21 13:05 (UTC+01:00)")
+        self.assertNotIn("Current time", chat_manager.build_system_prompt(chat_manager.Scope()))
+
+    def test_garbage_clock_values_are_ignored(self):
+        for value in ("", "yesterday", "x" * 200, None, 123):
+            self.assertEqual(chat_manager.format_context_time(value), "")
+
+    def test_the_clock_line_is_byte_stable_for_one_conversation(self):
+        a = chat_manager.build_system_prompt(chat_manager.Scope(), "2026-12-21T13:05:00+01:00")
+        b = chat_manager.build_system_prompt(chat_manager.Scope(), "2026-12-21T13:05:00+01:00")
+        self.assertEqual(a, b)
+
 
 class FakeGate:
     def __init__(self, blocked=False, registered=True):
@@ -277,12 +293,12 @@ class JobTests(unittest.TestCase):
     def _job(self):
         return chat_manager.ChatJob(id="j1", user="alice", created_at=0.0)
 
-    def _run(self, gate=None, history=None, factory=FakeCall):
+    def _run(self, gate=None, history=None, factory=FakeCall, **extra):
         job = self._job()
         asyncio.run(chat_manager.run_chat_job(
             job, user="alice", message="hi", preset="small",
             scope=chat_manager.Scope(), history=history or [], fns=self.fns,
-            gate=gate or FakeGate(), llm_factory=factory))
+            gate=gate or FakeGate(), llm_factory=factory, **extra))
         return job
 
     def test_job_wires_llmcall_and_streams_step_answer_done(self):
@@ -359,6 +375,13 @@ class JobTests(unittest.TestCase):
             job = self._run(factory=NoisyCall)
         step = next(e for e in _drain(job) if e and e["type"] == "step")
         self.assertEqual(step["args"], {"query": "q"})
+
+    def test_the_primed_clock_reaches_the_system_prompt(self):
+        with mock.patch.object(chat_manager, "resolve_preset", return_value=("m", "http://m")), \
+             mock.patch.object(chat_manager, "_llm_timeout", return_value=300):
+            self._run(context_time="2026-12-21T13:05:00+01:00")
+        self.assertIn("Current time: 2026-12-21 13:05 (UTC+01:00)",
+                      FakeCall.instances[0].kwargs["system"])
 
 
 import os
