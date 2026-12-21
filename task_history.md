@@ -5,6 +5,34 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Chat with my data
+
+**Why.** The dashboard only offered fixed registers; there was no way to ask the
+vault a question in natural language and have it look things up across the read
+tools. Chat adds a read-only agent, scoped to the client/project selected in the
+sidebar, so the answer is grounded in the owner's own records.
+
+**What shipped.** A Chat tab: `src/mem_mcp/api/chat_manager.py` (six read-only
+tools - search facts/diary, diary listing, fact neighbourhood, roster, timeline -
+with server-owned scope and only model-visible arguments; tiny/small/large
+presets; history and tool-result caps; a cancellable SSE job loop that honours
+the live-notes priority gate and clears only its own cancel hook; HTTP/SSE
+routes), `core/call_context.py` (the in-process MCP user bridge, set by the job
+and read by `mcp_tools._current_user`), `templates/chat_tab.html`, `chat.js`
+(Markdown through marked, sanitised by DOMPurify) and `chat.css`,
+`docs/features.md`, and `tests/test_chat.py` + `tests/test_call_context.py`.
+The model never sees or sets client/context/limit/top_p and cannot reach a
+mutating tool.
+
+**Verification.** Focused suite (full AGENTS.md list plus the two chat suites,
+with `MEM_REGISTRATION_ENABLED` neutralised) OK; chat alone 44 OK; `py_compile`,
+`node --check templates/chat.js` and the whitespace diff check clean. Built over
+nine plan tasks (`docs/superpowers/plans/2026-12-21-chat-with-data.md`), ending
+at `abf9b25`; the final whole-branch review's fixes are in the commit that moved
+this entry.
+
+---
+
 # Live note sections reconcile with transcript edits and deletions
 
 **Why.** Editing or deleting a live transcript segment removed or changed the

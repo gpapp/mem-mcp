@@ -241,6 +241,7 @@ def tool_schemas() -> list[dict]:
 
 MAX_HISTORY_TURNS = 8
 MAX_HISTORY_CHARS = 4000
+MAX_HISTORY_TOTAL_CHARS = 12000
 MAX_TOOL_RESULT_CHARS = 6000
 
 
@@ -256,7 +257,16 @@ def sanitize_history(history) -> list[dict]:
         if not content:
             continue
         cleaned.append({"role": role, "content": content[:MAX_HISTORY_CHARS]})
-    return cleaned[-MAX_HISTORY_TURNS:]
+    kept = []
+    total = 0
+    # The per-turn cap alone still allows 8 x 4000 chars; walk the newest turns
+    # backwards under a running total so the prompt stays bounded.
+    for turn in reversed(cleaned[-MAX_HISTORY_TURNS:]):
+        if total + len(turn["content"]) > MAX_HISTORY_TOTAL_CHARS:
+            break
+        kept.append(turn)
+        total += len(turn["content"])
+    return list(reversed(kept))
 
 
 def cap_result(text: str) -> str:
@@ -289,18 +299,26 @@ def build_system_prompt(scope: Scope) -> str:
     ])
 
 
+def filter_tool_args(name: str, args: dict) -> dict:
+    """Keep only the arguments the model-visible schema declares for ``name``."""
+    tool = CHAT_TOOLS.get(name)
+    if tool is None:
+        return {}
+    raw = args if isinstance(args, dict) else {}
+    allowed = set(tool.parameters.get("properties") or {})
+    return {key: value for key, value in raw.items() if key in allowed}
+
+
 async def dispatch_tool(name: str, args: dict, scope: Scope, fns: Mapping[str, Any]) -> str:
     tool = CHAT_TOOLS.get(name)
     if tool is None:
         return f"Unknown tool: {name}."
-    raw = args if isinstance(args, dict) else {}
-    allowed = set(tool.parameters.get("properties") or {})
-    filtered = {key: value for key, value in raw.items() if key in allowed}
+    filtered = filter_tool_args(name, args)
     try:
         return cap_result(await tool.adapter(filtered, scope, fns))
     except Exception as exc:
         logger.exception("Chat tool %s failed", name)
-        return f"Tool {name} failed: {exc}"
+        return cap_result(f"Tool {name} failed: {exc}")
 
 
 @dataclass
@@ -367,7 +385,8 @@ async def run_chat_job(job, *, user, message, preset, scope, history,
             label="chat",
             max_rounds=4,
             on_tool=lambda name, args, result: job.emit(
-                {"type": "step", "tool": name, "args": args, "result": result}),
+                {"type": "step", "tool": name,
+                 "args": filter_tool_args(name, args), "result": result}),
         )
         answer = await call.run()
         job.emit({"type": "answer", "markdown": answer or ""})
@@ -405,6 +424,7 @@ def create_job(user: str) -> ChatJob:
 
 
 def get_job(job_id: str, user: str) -> Optional[ChatJob]:
+    sweep_jobs(time.monotonic())
     job = JOBS.get(job_id)
     return job if job is not None and job.user == user else None
 
@@ -452,8 +472,11 @@ def _list_clients_for_user(user: str) -> list:
 
 def _asset(name: str, media_type: str) -> Response:
     path = os.path.join(os.path.dirname(__file__), "..", "..", "..", "templates", name)
-    with open(path, "rb") as handle:
-        body = handle.read()
+    try:
+        with open(path, "rb") as handle:
+            body = handle.read()
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail=f"Asset not found: {name}")
     return Response(content=body, media_type=media_type,
                     headers={"Cache-Control": "no-cache"})
 
@@ -470,7 +493,7 @@ def register_chat_routes(web_app, require_user, current_user, list_clients=None)
     @web_app.get("/api/chat/models")
     async def get_chat_models(request: Request):
         require_user(request)
-        return JSONResponse({"models": chat_models()})
+        return JSONResponse({"models": chat_models(), "default": "small"})
 
     @web_app.post("/api/chat/messages")
     async def post_chat_message(request: Request, body: ChatMessageRequest):

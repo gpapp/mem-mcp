@@ -4,8 +4,10 @@
  * This file is served raw by GET /api/chat/app.js: it never goes through
  * Jinja, so it cannot see the dashboard's inline globals (escHtml, api, ...)
  * and every URL must be built from window.CHAT_CFG.base, which chat_tab.html
- * sets to the deployment's BASE_URL. The only shared global is `marked`, the
- * Markdown renderer the dashboard already loads from its CDN.
+ * sets to the deployment's BASE_URL. The shared globals are `marked`, the
+ * Markdown renderer the dashboard already loads from its CDN, and `DOMPurify`,
+ * which sanitises the rendered HTML - assistant Markdown can quote tool results
+ * from records shared by another user, so it is never trusted as raw HTML.
  *
  * Conversations and the toolbar preferences live in localStorage, keyed by
  * the signed-in user so two people sharing one browser do not share chats.
@@ -126,6 +128,14 @@
 
   // ── rendering ──────────────────────────────────────────────────────────
 
+  function renderMarkdown(text) {
+    // Without both libraries there is no safe rendering path: escape instead.
+    if (window.marked && window.DOMPurify) {
+      return DOMPurify.sanitize(marked.parse(text));
+    }
+    return "<p>" + chatEsc(text) + "</p>";
+  }
+
   function renderMessage(message) {
     if (message.role === "user") {
       return '<div class="chat-msg chat-msg-user">' + chatEsc(message.content) + "</div>";
@@ -138,7 +148,7 @@
       "<pre>" + chatEsc(JSON.stringify(step.result, null, 2)) + "</pre></details>").join("");
     let body = "";
     if (message.content) {
-      body = window.marked ? marked.parse(message.content) : "<p>" + chatEsc(message.content) + "</p>";
+      body = renderMarkdown(message.content);
     } else if (running && running.placeholder === message) {
       body = '<div class="chat-thinking">Thinking…</div>';
     }
@@ -175,7 +185,11 @@
     const send = el("chat-send");
     const stop = el("chat-stop");
     if (send) send.disabled = busy || !models.length;
-    if (stop) stop.hidden = !busy;
+    if (stop) {
+      // Stop only exists once the server has given the run a job id.
+      stop.hidden = !busy || !running || !running.jobId;
+      if (!busy) stop.disabled = false;
+    }
   }
 
   // ── conversations ─────────────────────────────────────────────────────
@@ -269,6 +283,7 @@
   function startStream(jobId, placeholder) {
     const source = new EventSource(CFG.base + "/api/chat/jobs/" + encodeURIComponent(jobId) + "/events");
     running = {jobId: jobId, source: source, placeholder: placeholder};
+    setComposerBusy(true);  // the job id exists now, so Stop can be shown
     source.onmessage = (event) => {
       let data = null;
       try { data = JSON.parse(event.data); } catch (_) { return; }
@@ -354,9 +369,8 @@
     try {
       await chatApi("chat/jobs/" + encodeURIComponent(jobId) + "/cancel", {method: "POST"});
     } catch (_) {
-      /* the stream's error/done events still end the run */
-    } finally {
-      if (stop) stop.disabled = false;
+      // The run is still going: its stream's error/done events end it, and the
+      // done path is the only place that re-enables the composer.
     }
   }
 

@@ -3,7 +3,7 @@ import asyncio
 import unittest
 from unittest import mock
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
 import chat_manager
@@ -79,6 +79,18 @@ class RegistryTests(unittest.TestCase):
         result = asyncio.run(chat_manager.dispatch_tool(
             "search_facts", {"query": "q"}, chat_manager.Scope(), {"search_facts": broken}))
         self.assertIn("neo4j down", result)
+
+    def test_dispatch_caps_the_failure_message(self):
+        async def broken(**kwargs):
+            raise RuntimeError("x" * 7000)
+
+        result = asyncio.run(chat_manager.dispatch_tool(
+            "search_facts", {"query": "q"}, chat_manager.Scope(), {"search_facts": broken}))
+        message = "Tool search_facts failed: " + "x" * 7000
+        hidden = len(message) - chat_manager.MAX_TOOL_RESULT_CHARS
+        self.assertTrue(result.startswith("Tool search_facts failed: "))
+        self.assertEqual(len(result), chat_manager.MAX_TOOL_RESULT_CHARS +
+                         len(f"\n… [truncated {hidden} characters]"))
 
 
 class AdapterTests(unittest.TestCase):
@@ -169,6 +181,25 @@ class PromptAndLimitsTests(unittest.TestCase):
         self.assertEqual([t["content"] for t in cleaned], [f"m{i}" for i in range(2, 10)])
         long = chat_manager.sanitize_history([{"role": "user", "content": "a" * 5000}])
         self.assertEqual(len(long[0]["content"]), chat_manager.MAX_HISTORY_CHARS)
+
+    def test_history_has_a_total_budget_accumulated_from_the_newest_turn(self):
+        long = [{"role": "user",
+                 "content": f"m{i}" + "x" * (chat_manager.MAX_HISTORY_CHARS - 2)}
+                for i in range(10)]
+        cleaned = chat_manager.sanitize_history(long)
+        # The 8-turn cap leaves m2..m9; the total budget keeps only the newest
+        # three 4000-char turns (12000 chars) and drops the rest.
+        self.assertEqual([t["content"][:2] for t in cleaned], ["m7", "m8", "m9"])
+        self.assertLessEqual(sum(len(t["content"]) for t in cleaned),
+                             chat_manager.MAX_HISTORY_TOTAL_CHARS)
+        mixed = [{"role": "user", "content": "a" * 4000},
+                 {"role": "assistant", "content": "b" * 4000},
+                 {"role": "user", "content": "c" * 4000},
+                 {"role": "assistant", "content": "d" * 1000}]
+        # Newest first: d(1000) + c(4000) + b(4000) = 9000; a would exceed the
+        # budget, so it is dropped. The surviving turns keep their order.
+        self.assertEqual([t["content"][:1] for t in chat_manager.sanitize_history(mixed)],
+                         ["b", "c", "d"])
 
     def test_cap_result_truncates_with_a_note(self):
         capped = chat_manager.cap_result("a" * 7000)
@@ -316,6 +347,19 @@ class JobTests(unittest.TestCase):
         self.assertIs(gate.cleared_with, gate.callback)
         self.assertEqual(FakeCall.instances, [])
 
+    def test_step_event_forwards_only_the_executed_arguments(self):
+        class NoisyCall(FakeCall):
+            async def run(self, sampling=None):
+                self.kwargs["on_tool"]("search_facts",
+                                       {"query": "q", "limit": 99, "client": "Evil"},
+                                       "results")
+                return "ok"
+
+        with mock.patch.object(chat_manager, "resolve_preset", return_value=("m", "http://m")):
+            job = self._run(factory=NoisyCall)
+        step = next(e for e in _drain(job) if e and e["type"] == "step")
+        self.assertEqual(step["args"], {"query": "q"})
+
 
 import os
 import subprocess
@@ -343,12 +387,16 @@ class FrontendTests(unittest.TestCase):
         self.assertIn("window.CHAT_CFG", source)
         self.assertIn("/api/chat/app.js", source)
         self.assertIn("/api/chat/app.css", source)
+        self.assertIn("dompurify", source)
 
     def test_chat_js_parses(self):
         here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        result = subprocess.run(["node", "--check", os.path.join(here, "templates", "chat.js")],
-                                capture_output=True, text=True)
+        path = os.path.join(here, "templates", "chat.js")
+        result = subprocess.run(["node", "--check", path], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
+        with open(path, encoding="utf-8") as handle:
+            source = handle.read()
+        self.assertIn("DOMPurify.sanitize", source)
 
 
 class ScopeMatchTests(unittest.TestCase):
@@ -393,6 +441,16 @@ class JobStoreTests(unittest.TestCase):
         finally:
             chat_manager.drop_job(running.id)
 
+    def test_get_job_sweeps_finished_jobs_past_their_ttl(self):
+        old = chat_manager.create_job("alice")
+        old.created_at = 0.0
+        old.finish()
+        try:
+            self.assertIsNone(chat_manager.get_job(old.id, "alice"))
+            self.assertNotIn(old.id, chat_manager.JOBS)
+        finally:
+            chat_manager.drop_job(old.id)
+
 
 class RouteTests(unittest.TestCase):
     def setUp(self):
@@ -407,7 +465,7 @@ class RouteTests(unittest.TestCase):
         with mock.patch.object(chat_manager, "chat_models", return_value=[{"id": "small"}]):
             response = self.client.get("/api/chat/models")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"models": [{"id": "small"}]})
+        self.assertEqual(response.json(), {"models": [{"id": "small"}], "default": "small"})
 
     def test_message_validation(self):
         for body in ({"message": "   "},
@@ -437,7 +495,7 @@ class RouteTests(unittest.TestCase):
 
     def test_events_stream_drains_and_closes(self):
         job = chat_manager.create_job("alice")
-        job.emit({"type": "answer", "content": "the answer"})
+        job.emit({"type": "answer", "markdown": "the answer"})
         job.finish()
         response = self.client.get(f"/api/chat/jobs/{job.id}/events")
         self.assertEqual(response.status_code, 200)
@@ -457,3 +515,9 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(js.headers["content-type"].split(";")[0], "application/javascript")
         self.assertEqual(js.headers["cache-control"], "no-cache")
         self.assertEqual(self.client.get("/api/chat/app.css").status_code, 200)
+
+    def test_a_renamed_asset_is_a_404_not_a_500(self):
+        with self.assertRaises(HTTPException) as caught:
+            chat_manager._asset("does-not-exist.js", "application/javascript")
+        self.assertEqual(caught.exception.status_code, 404)
+        self.assertIn("does-not-exist.js", caught.exception.detail)
