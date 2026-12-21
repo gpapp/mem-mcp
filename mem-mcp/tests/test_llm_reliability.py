@@ -892,8 +892,10 @@ class ConflictLoggingTests(unittest.TestCase):
                             "templates", "dashboard.html")
 
     def _gui_source(self):
-        with open(GUI_PY, "r", encoding="utf-8") as handle:
-            return handle.read()
+        # The 409 helper moved to routes_clients.py with its routes.
+        # api_source() concatenates every api module, so these assertions
+        # still scan the source that ships rather than a copy of it.
+        return source_lookup.api_source()
 
     def _html(self):
         with open(self.TEMPLATE, "r", encoding="utf-8") as handle:

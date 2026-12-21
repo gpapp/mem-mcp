@@ -528,20 +528,20 @@ class MaterialWindowTests(unittest.TestCase):
 
 class RouteWiringTests(unittest.TestCase):
     def test_both_brief_routes_exist(self):
-        source = _source("src/mem_mcp/api/gui.py")
-        self.assertIn('@web_app.get("/api/clients/{client_id}/brief"', source)
-        self.assertIn('@web_app.get("/api/contexts/{context_id}/brief"', source)
+        source = _source("src/mem_mcp/api/routes_clients.py")
+        self.assertIn('@router.get("/api/clients/{client_id}/brief"', source)
+        self.assertIn('@router.get("/api/contexts/{context_id}/brief"', source)
 
     def test_the_brief_routes_accept_post_and_get(self):
-        gui = _source("src/mem_mcp/api/gui.py")
-        for decorator in ('@web_app.post("/api/clients/{client_id}/brief"',
-                          '@web_app.post("/api/contexts/{context_id}/brief"',
-                          '@web_app.get("/api/clients/{client_id}/brief"',
-                          '@web_app.get("/api/contexts/{context_id}/brief"'):
+        gui = _source("src/mem_mcp/api/routes_clients.py")
+        for decorator in ('@router.post("/api/clients/{client_id}/brief"',
+                          '@router.post("/api/contexts/{context_id}/brief"',
+                          '@router.get("/api/clients/{client_id}/brief"',
+                          '@router.get("/api/contexts/{context_id}/brief"'):
             self.assertIn(decorator, gui)
 
     def test_the_get_routes_read_brief_state_without_starting_work(self):
-        gui = _source("src/mem_mcp/api/gui.py")
+        gui = _source("src/mem_mcp/api/routes_clients.py")
         for name in ("api_client_brief", "api_context_brief"):
             body = _function_body(gui, name)
             self.assertIn("brief_resync", body)
@@ -549,7 +549,7 @@ class RouteWiringTests(unittest.TestCase):
                              msg="GET is the state read; the POST starts work")
 
     def test_the_post_routes_start_or_join_the_job(self):
-        gui = _source("src/mem_mcp/api/gui.py")
+        gui = _source("src/mem_mcp/api/routes_clients.py")
         for name in ("api_client_brief_start", "api_context_brief_start"):
             body = _function_body(gui, name)
             self.assertIn("start_brief_job", body)

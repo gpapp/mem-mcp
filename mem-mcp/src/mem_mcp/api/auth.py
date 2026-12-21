@@ -318,7 +318,7 @@ def _request_path(request) -> str:
 
 # The 503 helper is here because api_register raises through it and this module
 # may not import gui.py. gui.py imports it back for its own routes; _conflict,
-# which no moved route uses, stays there.
+# the 409 sibling, lives in routes_clients.py with the routes that raise it.
 def _service_unavailable(exc: Exception) -> HTTPException:
     """Log a RuntimeError that is about to become a 503, and build the response.
 
