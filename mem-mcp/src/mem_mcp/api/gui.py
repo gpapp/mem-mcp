@@ -66,16 +66,18 @@ from middleware import (
     toggle_strict_slashes,
 )
 # The fact and duplicate routes live in routes_memories.py, the diary
-# routes in routes_diary.py and the client/context routes in
-# routes_clients.py now. Imported here for the includes below;
-# MERGE_MAX_CLUSTER is re-exported for the template context, _conflict for
-# the routes still defined here, and _roster_with_actions for the facade.
-# Scaffolding -- remove an entry once nothing imports it from here.
+# routes in routes_diary.py, the client/context routes in routes_clients.py
+# and the commitment/deliverable/decision routes in routes_registers.py now.
+# Imported here for the includes below; MERGE_MAX_CLUSTER is re-exported for
+# the template context, _conflict for the routes still defined here, and
+# _roster_with_actions for the facade. Scaffolding -- remove an entry once
+# nothing imports it from here.
 from routes_memories import router as memories_router
 from routes_memories import MERGE_MAX_CLUSTER
 from routes_diary import router as diary_router
 from routes_clients import router as clients_router
 from routes_clients import _conflict, _roster_with_actions
+from routes_registers import router as registers_router
 from migrate_client_context import (
     start_reclassify_scope, get_reclassify_status,
     reclassify_single_fact,
@@ -358,211 +360,7 @@ async def api_admin_repair(request: Request):
 web_app.include_router(memories_router)
 web_app.include_router(diary_router)
 web_app.include_router(clients_router)
-
-
-@web_app.get("/api/action-items", response_class=JSONResponse)
-async def api_list_action_items(request: Request, clientId: str = "", contextId: str = "",
-                                status: str = "", dueBefore: str = "", sourceId: str = ""):
-    """Commitments, filtered by engagement.
-
-    ``clientId`` / ``contextId`` **filter** here, unlike search scope: the panel
-    asks a closed question, so an item from another engagement is a wrong answer
-    rather than a lower-ranked one. `dueBefore` and `status` narrow further;
-    `sourceId` narrows to the items one record raised — the read half of the
-    `RAISED_IN` edge, which is what lets the source show what it extracted.
-    """
-    user_id = _require_user(request)
-    try:
-        rows = mem.db_list_action_items(user_id, client_id=clientId or None,
-                                        context_id=contextId or None,
-                                        status=status or None,
-                                        due_before=dueBefore or None,
-                                        source_id=sourceId or None)
-        return {"items": [mem.describe_action_item(r) for r in rows]}
-    except RuntimeError as e:
-        raise _service_unavailable(e)
-
-
-class _ActionItemBody(BaseModel):
-    text: str = ""
-    owner: Optional[str] = None
-    dueAt: Optional[str] = None
-    clientId: Optional[str] = None
-    contextId: Optional[str] = None
-    status: Optional[str] = None
-
-
-@web_app.post("/api/action-items", response_class=JSONResponse)
-async def api_create_action_item(body: _ActionItemBody, request: Request):
-    user_id = _require_user(request)
-    if not (body.text or "").strip():
-        raise HTTPException(status_code=400, detail="An action item needs text.")
-    result = mem.db_create_action_item(user_id, body.text, owner=body.owner,
-                                       due_at=body.dueAt, client_id=body.clientId,
-                                       context_id=body.contextId,
-                                       status=body.status or "open")
-    if not result.get("ok"):
-        raise HTTPException(status_code=400, detail=result.get("reason") or "Could not save.")
-    await mem.publish_db_event(user_id, "actions_changed", {"action": "add"})
-    return result["item"]
-
-
-@web_app.post("/api/action-items/{item_id}", response_class=JSONResponse)
-async def api_update_action_item(item_id: str, body: _ActionItemBody, request: Request):
-    user_id = _require_user(request)
-    result = mem.db_update_action_item(item_id, user_id, status=body.status,
-                                       due_at=body.dueAt, owner=body.owner,
-                                       text=(body.text or None))
-    if not result.get("ok"):
-        raise HTTPException(status_code=404, detail=result.get("reason") or "No such action item.")
-    await mem.publish_db_event(user_id, "actions_changed", {"action": "update", "id": item_id})
-    return result["item"]
-
-
-@web_app.get("/api/deliverables", response_class=JSONResponse)
-async def api_list_deliverables(request: Request, clientId: str = "", contextId: str = "",
-                                status: str = "", kind: str = "", sourceId: str = ""):
-    """Artifacts shipped for one engagement.
-
-    ``clientId`` / ``contextId`` **filter**, like commitments and decisions and
-    unlike search scope. Newest first, undated last.
-    """
-    user_id = _require_user(request)
-    try:
-        rows = mem.db_list_deliverables(user_id, client_id=clientId or None,
-                                        context_id=contextId or None,
-                                        status=status or None, kind=kind or None,
-                                        source_id=sourceId or None)
-        return {"items": [mem.describe_deliverable(r) for r in rows]}
-    except RuntimeError as e:
-        raise _service_unavailable(e)
-
-
-class _DeliverableBody(BaseModel):
-    name: str = ""
-    kind: Optional[str] = None
-    status: Optional[str] = None
-    deliveredAt: Optional[str] = None
-    clientId: Optional[str] = None
-    contextId: Optional[str] = None
-
-
-@web_app.post("/api/deliverables", response_class=JSONResponse)
-async def api_create_deliverable(body: _DeliverableBody, request: Request):
-    user_id = _require_user(request)
-    if not (body.name or "").strip():
-        raise HTTPException(status_code=400, detail="A deliverable needs a name.")
-    try:
-        result = mem.db_create_deliverable(user_id, body.name, kind=body.kind,
-                                           status=body.status,
-                                           delivered_at=body.deliveredAt,
-                                           client_id=body.clientId,
-                                           context_id=body.contextId)
-    except RuntimeError as e:
-        raise _service_unavailable(e)
-    if not result.get("ok"):
-        raise HTTPException(status_code=400, detail=result.get("reason") or "Could not save.")
-    await mem.publish_db_event(user_id, "deliverables_changed", {"action": "add"})
-    return result["item"]
-
-
-@web_app.post("/api/deliverables/{item_id}", response_class=JSONResponse)
-async def api_update_deliverable(item_id: str, body: _DeliverableBody, request: Request):
-    user_id = _require_user(request)
-    try:
-        result = mem.db_update_deliverable(item_id, user_id,
-                                           name=(body.name or None),
-                                           kind=body.kind, status=body.status,
-                                           delivered_at=body.deliveredAt)
-    except RuntimeError as e:
-        raise _service_unavailable(e)
-    if not result.get("ok"):
-        raise HTTPException(status_code=404, detail=result.get("reason") or "No such deliverable.")
-    await mem.publish_db_event(user_id, "deliverables_changed",
-                               {"action": "update", "id": item_id})
-    return result["item"]
-
-
-@web_app.get("/api/decisions", response_class=JSONResponse)
-async def api_list_decisions(request: Request, clientId: str = "", contextId: str = "",
-                             status: str = "", includeInactive: bool = True):
-    """The decision log, filtered by engagement.
-
-    ``clientId`` / ``contextId`` **filter**, like commitments and unlike search
-    scope. Superseded decisions are returned by default: a log that hides them
-    shows the current answer with no history, which is the state this exists to
-    escape.
-    """
-    user_id = _require_user(request)
-    try:
-        rows = mem.db_list_decisions(user_id, client_id=clientId or None,
-                                     context_id=contextId or None,
-                                     status=status or None,
-                                     include_inactive=includeInactive)
-        return {"items": [mem.describe_decision(r) for r in rows]}
-    except RuntimeError as e:
-        raise _service_unavailable(e)
-
-
-class _DecisionBody(BaseModel):
-    text: str = ""
-    decider: Optional[str] = None
-    decidedAt: Optional[str] = None
-    clientId: Optional[str] = None
-    contextId: Optional[str] = None
-    status: Optional[str] = None
-
-
-@web_app.post("/api/decisions", response_class=JSONResponse)
-async def api_create_decision(body: _DecisionBody, request: Request):
-    user_id = _require_user(request)
-    if not (body.text or "").strip():
-        raise HTTPException(status_code=400, detail="A decision needs text.")
-    result = mem.db_create_decision(user_id, body.text, decider=body.decider,
-                                    decided_at=body.decidedAt,
-                                    client_id=body.clientId,
-                                    context_id=body.contextId,
-                                    status=body.status or "active")
-    if not result.get("ok"):
-        raise HTTPException(status_code=400, detail=result.get("reason") or "Could not save.")
-    await mem.publish_db_event(user_id, "decisions_changed", {"action": "add"})
-    return result["item"]
-
-
-@web_app.post("/api/decisions/{item_id}", response_class=JSONResponse)
-async def api_update_decision(item_id: str, body: _DecisionBody, request: Request):
-    user_id = _require_user(request)
-    result = mem.db_update_decision(item_id, user_id, status=body.status,
-                                    text=(body.text or None),
-                                    decider=body.decider)
-    if not result.get("ok"):
-        raise HTTPException(status_code=404,
-                            detail=result.get("reason") or "No such decision.")
-    await mem.publish_db_event(user_id, "decisions_changed",
-                               {"action": "update", "id": item_id})
-    return result["item"]
-
-
-class _SupersedeBody(BaseModel):
-    supersededBy: str = ""
-
-
-@web_app.post("/api/decisions/{item_id}/supersede", response_class=JSONResponse)
-async def api_supersede_decision(item_id: str, body: _SupersedeBody, request: Request):
-    """Say that one decision replaced another, explicitly.
-
-    This is the only path that creates the link without a human writing the
-    sentence, and it is still a human's click — nothing is inferred.
-    """
-    user_id = _require_user(request)
-    result = mem.db_supersede_decision(item_id, body.supersededBy, user_id)
-    if not result.get("ok"):
-        raise HTTPException(status_code=400,
-                            detail=result.get("reason") or "Could not supersede.")
-    await mem.publish_db_event(user_id, "decisions_changed",
-                               {"action": "supersede", "id": item_id,
-                                "supersededBy": body.supersededBy})
-    return result
+web_app.include_router(registers_router)
 
 
 @web_app.post("/api/maintenance/reclassify", response_class=JSONResponse)
