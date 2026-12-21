@@ -745,7 +745,7 @@ class SetupPageAuthGuidanceTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.dashboard = _read("templates/dashboard.html")
+        cls.dashboard = source_lookup.dashboard_source()
         cls.landing = _read("templates/landing.html")
 
     def _between(self, start, end):

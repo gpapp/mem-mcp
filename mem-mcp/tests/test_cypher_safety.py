@@ -939,8 +939,7 @@ class MergeDraftBudgetTests(unittest.TestCase):
             ast.unparse(entries["MERGE_MAX_CLUSTER"]), "MERGE_MAX_CLUSTER",
             msg="the template context must read the server's constant, not a literal",
         )
-        with open(os.path.join(HERE, "templates", "dashboard.html"), encoding="utf-8") as handle:
-            html = handle.read()
+        html = source_lookup.dashboard_source()
         self.assertIn('max="{{MERGE_MAX_CLUSTER}}"', html)
         self.assertIn("maxCluster > MERGE_MAX_CLUSTER", html)
         self.assertFalse(
@@ -1111,8 +1110,7 @@ class DedupUnderServiceTests(unittest.TestCase):
     """
 
     def setUp(self):
-        with open(os.path.join(HERE, "templates", "dashboard.html"), encoding="utf-8") as handle:
-            self.html = handle.read()
+        self.html = source_lookup.dashboard_source()
         self.script = "\n".join(
             re.findall(r"<script>(.*?)</script>", self.html, re.S))
 

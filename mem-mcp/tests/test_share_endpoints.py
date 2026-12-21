@@ -923,7 +923,7 @@ class SharingAffordanceGatingTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.src = _read("mem-mcp/templates/dashboard.html")
+        cls.src = source_lookup.dashboard_source()
         cls.gui = source_lookup.read("src/mem_mcp/api/gui.py")
 
     def _render(self, sharing_enabled):

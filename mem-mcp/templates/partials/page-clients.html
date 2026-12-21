@@ -1,0 +1,26 @@
+<div id="page-clients" class="page">
+  <div class="clients-layout">
+    <div class="clients-sidebar">
+      <div class="clients-sidebar-header">Clients</div>
+      <div class="clients-sidebar-note">
+        Inactive clients are deprioritized in unscoped search. Toggle pins the status.
+      </div>
+      <div class="srv-status" data-srv></div>
+    </div>
+    <div class="clients-main">
+      <div class="card">
+        <div style="display:flex;gap:.5rem;margin-bottom:.75rem;">
+          <input id="new-client-name" type="text" placeholder="New client name…" style="max-width:240px;width:auto;flex:1;" onkeydown="if(event.key==='Enter') createClient()">
+          <button class="btn btn-primary btn-sm" onclick="createClient()">＋ Add Client</button>
+        </div>
+        <div id="client-list"><p class="empty">Loading…</p></div>
+      </div>
+      {% if SHARING_ENABLED %}
+      <div class="card">
+        <h2 style="margin-top:0;">🔗 Shared with me</h2>
+        <div id="shared-with-me"><p class="empty">Loading…</p></div>
+      </div>
+      {% endif %}
+    </div>
+  </div>
+</div>

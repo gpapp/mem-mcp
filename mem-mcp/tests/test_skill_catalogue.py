@@ -324,9 +324,7 @@ class GuiSkillSurfaceTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.gui = source_lookup.read("src/mem_mcp/api/routes_admin.py")
-        with open(os.path.join(HERE, "templates", "dashboard.html"),
-                  "r", encoding="utf-8") as handle:
-            cls.template = handle.read()
+        cls.template = source_lookup.dashboard_source()
 
     def test_the_endpoint_sits_on_the_gui_app_and_calls_the_catalogue(self):
         segment = _function_source(self.gui, "api_list_skills")
