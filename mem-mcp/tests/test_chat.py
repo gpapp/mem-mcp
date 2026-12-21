@@ -307,3 +307,37 @@ class JobTests(unittest.TestCase):
         self.assertTrue(gate.cleared)
         self.assertIs(gate.cleared_with, gate.callback)
         self.assertEqual(FakeCall.instances, [])
+
+
+import os
+import subprocess
+
+
+def _template(name):
+    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with open(os.path.join(here, "templates", name), encoding="utf-8") as handle:
+        return handle.read()
+
+
+class FrontendTests(unittest.TestCase):
+    def test_dashboard_registers_the_chat_tab_and_include(self):
+        source = _template("dashboard.html")
+        self.assertIn('data-tab="chat"', source)
+        self.assertIn('{% include "chat_tab.html" %}', source)
+
+    def test_chat_partial_has_the_controls_and_assets(self):
+        source = _template("chat_tab.html")
+        for element_id in ("chat-model", "chat-client", "chat-context", "chat-new",
+                           "chat-conversations", "chat-messages", "chat-starters",
+                           "chat-input", "chat-send", "chat-stop"):
+            self.assertIn(f'id="{element_id}"', source)
+        self.assertIn('class="srv-status" data-srv', source)
+        self.assertIn("window.CHAT_CFG", source)
+        self.assertIn("/api/chat/app.js", source)
+        self.assertIn("/api/chat/app.css", source)
+
+    def test_chat_js_parses(self):
+        here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        result = subprocess.run(["node", "--check", os.path.join(here, "templates", "chat.js")],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)

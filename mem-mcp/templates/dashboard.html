@@ -1046,6 +1046,7 @@
   <button class="tab-btn active" data-tab="memories" onclick="switchTab('memories')">📝 Memories</button>
   <button class="tab-btn" data-tab="diary" onclick="switchTab('diary')">📖 Diary</button>
   <button class="tab-btn" data-tab="live" onclick="switchTab('live')">🎙️ Live notes</button>
+  <button class="tab-btn" data-tab="chat" onclick="switchTab('chat')">💬 Chat</button>
   <button class="tab-btn" data-tab="graph" onclick="switchTab('graph')">🕸️ Graph</button>
   <button class="tab-btn" data-tab="clients" onclick="switchTab('clients')">🏢 Clients</button>
   <button class="tab-btn" data-tab="actions" onclick="switchTab('actions')">✅ Actions</button>
@@ -1314,6 +1315,8 @@
     </section>
   </div>
 </div><!-- /page-live -->
+
+{% include "chat_tab.html" %}
 
 <!-- ═══ GRAPH PAGE ═══ -->
 <div id="page-graph" class="page">

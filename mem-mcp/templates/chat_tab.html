@@ -1,0 +1,35 @@
+<link rel="stylesheet" href="{{BASE_URL}}/api/chat/app.css">
+<div id="page-chat" class="page">
+  <div class="chat-layout">
+    <aside class="chat-sidebar">
+      <button id="chat-new" class="chat-new" type="button">＋ New chat</button>
+      <label class="chat-field">Model
+        <select id="chat-model"></select>
+      </label>
+      <label class="chat-field">Client
+        <select id="chat-client"><option value="">All clients</option></select>
+      </label>
+      <label class="chat-field">Project
+        <select id="chat-context"><option value="">All projects</option></select>
+      </label>
+      <div id="chat-conversations" class="chat-conversations"></div>
+      <div class="srv-status" data-srv></div>
+    </aside>
+    <section class="chat-main">
+      <div id="chat-messages" class="chat-messages">
+        <div id="chat-starters" class="chat-starters">
+          <button type="button" data-starter="What should I know about this client right now?">What should I know about this client right now?</button>
+          <button type="button" data-starter="Summarise the most recent diary entries.">Summarise the most recent diary entries.</button>
+          <button type="button" data-starter="Who are the stakeholders here?">Who are the stakeholders here?</button>
+        </div>
+      </div>
+      <form id="chat-composer" class="chat-composer">
+        <textarea id="chat-input" rows="1" placeholder="Ask your vault…"></textarea>
+        <button id="chat-send" type="submit">Send</button>
+        <button id="chat-stop" type="button" hidden>Stop</button>
+      </form>
+    </section>
+  </div>
+</div>
+<script>window.CHAT_CFG = {base: "{{BASE_URL}}"};</script>
+<script src="{{BASE_URL}}/api/chat/app.js" defer></script>

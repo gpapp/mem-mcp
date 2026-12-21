@@ -932,7 +932,10 @@ class SharingAffordanceGatingTests(unittest.TestCase):
         the first place, and a substring test cannot tell those apart.
         """
         import jinja2
-        env = jinja2.Environment()
+        # Same loader as the app: the dashboard now {% include %}-s its tab
+        # partials, and an include needs a loader to resolve them.
+        env = jinja2.Environment(loader=jinja2.FileSystemLoader(
+            os.path.join(ROOT, "mem-mcp", "templates")))
         tpl = env.from_string(self.src)
         return {
             flag: tpl.render(SHARING_ENABLED=flag, IS_ADMIN=False, BASE_URL="",
@@ -1037,7 +1040,8 @@ class ShareDialogContentsTests(unittest.TestCase):
 
     def _rendered(self):
         import jinja2
-        env = jinja2.Environment()
+        env = jinja2.Environment(loader=jinja2.FileSystemLoader(
+            os.path.join(ROOT, "mem-mcp", "templates")))
         return env.from_string(self.src).render(
             SHARING_ENABLED=True, IS_ADMIN=False, BASE_URL="",
             MERGE_MAX_CLUSTER=12, SESSION_MAX_AGE_DAYS=30)

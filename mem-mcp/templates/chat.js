@@ -1,0 +1,459 @@
+/**
+ * Chat with your data - dashboard behaviour.
+ *
+ * This file is served raw by GET /api/chat/app.js: it never goes through
+ * Jinja, so it cannot see the dashboard's inline globals (escHtml, api, ...)
+ * and every URL must be built from window.CHAT_CFG.base, which chat_tab.html
+ * sets to the deployment's BASE_URL. The only shared global is `marked`, the
+ * Markdown renderer the dashboard already loads from its CDN.
+ *
+ * Conversations and the toolbar preferences live in localStorage, keyed by
+ * the signed-in user so two people sharing one browser do not share chats.
+ * The server owns scope: this file only sends the selected client/context ids.
+ */
+(function () {
+  "use strict";
+
+  const CFG = window.CHAT_CFG || {base: ""};
+
+  let user = "";
+  let models = [];
+  let clients = [];
+  let conversations = [];
+  let active = null;          // the open conversation object, or null
+  let running = null;        // {jobId, source, placeholder} while a job runs
+  let startersEl = null;
+
+  // ── helpers ────────────────────────────────────────────────────────────
+
+  function chatEsc(text) {
+    return String(text == null ? "" : text)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  async function chatApi(path, options) {
+    const init = Object.assign({credentials: "same-origin"}, options || {});
+    const response = await fetch(CFG.base + "/api/" + path, init);
+    if (!response.ok) {
+      let detail = "";
+      try {
+        const body = await response.clone().json();
+        detail = (body && body.detail) || "";
+      } catch (_) { /* not JSON: the status is all we have */ }
+      throw new Error(detail || ("HTTP " + response.status));
+    }
+    return response.json();
+  }
+
+  function chatStorageKey(kind) {
+    return "memvault.chat." + kind + "." + (user || "anonymous");
+  }
+
+  function loadStored(kind, fallback) {
+    try {
+      const raw = localStorage.getItem(chatStorageKey(kind));
+      return raw ? JSON.parse(raw) : fallback;
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  function saveStored(kind, value) {
+    try {
+      localStorage.setItem(chatStorageKey(kind), JSON.stringify(value));
+    } catch (_) { /* storage full or disabled: the chat still works this tab */ }
+  }
+
+  function saveConversations() {
+    saveStored("conversations", conversations);
+  }
+
+  function savePrefs() {
+    saveStored("prefs", {
+      model: el("chat-model").value,
+      clientId: el("chat-client").value,
+      contextId: el("chat-context").value,
+    });
+  }
+
+  function el(id) {
+    return document.getElementById(id);
+  }
+
+  function newConversationId() {
+    return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+  }
+
+  function conversationTitle(message) {
+    const text = String(message || "").replace(/\s+/g, " ").trim();
+    return text.length > 40 ? text.slice(0, 40) + "…" : (text || "New chat");
+  }
+
+  // ── toolbar ────────────────────────────────────────────────────────────
+
+  function fillClientSelect() {
+    const select = el("chat-client");
+    const current = select.value;
+    select.innerHTML = '<option value="">All clients</option>' + clients.map(c =>
+      '<option value="' + chatEsc(c.id) + '">' + chatEsc(c.name) + "</option>").join("");
+    select.value = current;
+  }
+
+  function fillContextSelect() {
+    const clientSel = el("chat-client");
+    const select = el("chat-context");
+    const client = clients.find(c => c.id === clientSel.value);
+    const contexts = (client && client.contexts) || [];
+    const current = select.value;
+    select.innerHTML = '<option value="">All projects</option>' + contexts.map(c =>
+      '<option value="' + chatEsc(c.id) + '">' + chatEsc(c.name) + "</option>").join("");
+    select.value = contexts.some(c => c.id === current) ? current : "";
+  }
+
+  function onToolbarChange() {
+    savePrefs();
+    if (active) {
+      active.model = el("chat-model").value;
+      active.scope = {clientId: el("chat-client").value, contextId: el("chat-context").value};
+      active.updatedAt = Date.now();
+      saveConversations();
+    }
+  }
+
+  // ── rendering ──────────────────────────────────────────────────────────
+
+  function renderMessage(message) {
+    if (message.role === "user") {
+      return '<div class="chat-msg chat-msg-user">' + chatEsc(message.content) + "</div>";
+    }
+    if (message.role === "system") {
+      return '<div class="chat-system">' + chatEsc(message.content) + "</div>";
+    }
+    const steps = (message.steps || []).map(step =>
+      '<details class="chat-step"><summary>🔧 ' + chatEsc(step.tool) + "</summary>" +
+      "<pre>" + chatEsc(JSON.stringify(step.result, null, 2)) + "</pre></details>").join("");
+    let body = "";
+    if (message.content) {
+      body = window.marked ? marked.parse(message.content) : "<p>" + chatEsc(message.content) + "</p>";
+    } else if (running && running.placeholder === message) {
+      body = '<div class="chat-thinking">Thinking…</div>';
+    }
+    return '<div class="chat-msg chat-msg-assistant"><div class="markdown-body">' + body +
+      "</div>" + steps + "</div>";
+  }
+
+  function chatRenderMessages() {
+    const box = el("chat-messages");
+    if (!box) return;
+    const messages = active ? active.messages : [];
+    box.innerHTML = "";
+    if (!messages.length) {
+      if (startersEl) box.appendChild(startersEl);
+      return;
+    }
+    box.innerHTML = messages.map(renderMessage).join("");
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function renderConversations() {
+    const box = el("chat-conversations");
+    if (!box) return;
+    const sorted = conversations.slice().sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+    box.innerHTML = sorted.map(c =>
+      '<div class="chat-conv' + (active && active.id === c.id ? " active" : "") +
+      '" data-conv="' + chatEsc(c.id) + '">' +
+      '<span class="chat-conv-title">' + chatEsc(c.title || "New chat") + "</span>" +
+      '<button type="button" class="chat-conv-delete" data-delete="' + chatEsc(c.id) +
+      '" title="Delete conversation">🗑</button></div>').join("");
+  }
+
+  function setComposerBusy(busy) {
+    const send = el("chat-send");
+    const stop = el("chat-stop");
+    if (send) send.disabled = busy || !models.length;
+    if (stop) stop.hidden = !busy;
+  }
+
+  // ── conversations ─────────────────────────────────────────────────────
+
+  function newChat() {
+    active = null;
+    chatRenderMessages();
+    renderConversations();
+  }
+
+  function openConversation(id) {
+    const conversation = conversations.find(c => c.id === id);
+    if (!conversation) return;
+    active = conversation;
+    if (active.model) {
+      const known = Array.from(el("chat-model").options).some(o => o.value === active.model);
+      if (known) el("chat-model").value = active.model;
+    }
+    el("chat-client").value = (active.scope && active.scope.clientId) || "";
+    fillContextSelect();
+    el("chat-context").value = (active.scope && active.scope.contextId) || "";
+    savePrefs();
+    chatRenderMessages();
+    renderConversations();
+  }
+
+  function deleteConversation(id) {
+    if (!window.confirm("Delete this conversation?")) return;
+    conversations = conversations.filter(c => c.id !== id);
+    if (active && active.id === id) active = null;
+    saveConversations();
+    chatRenderMessages();
+    renderConversations();
+  }
+
+  // ── sending and the job stream ────────────────────────────────────────
+
+  function conversationOf(placeholder) {
+    // The user may switch conversations while a job streams, so the
+    // placeholder's owner is looked up by membership, not assumed to be the
+    // one on screen.
+    if (!placeholder) return active;
+    return conversations.find(c => c.messages.indexOf(placeholder) !== -1) || active;
+  }
+
+  function finishRun(note) {
+    if (!running) return;
+    const {source, placeholder} = running;
+    running = null;
+    if (source) { try { source.close(); } catch (_) { /* already closed */ } }
+    const conversation = conversationOf(placeholder);
+    if (conversation) {
+      if (note) conversation.messages.push({role: "system", content: note, steps: []});
+      // A blocked or failed job leaves an empty placeholder behind; drop it
+      // rather than render an assistant bubble with nothing in it.
+      if (placeholder && !placeholder.content && !(placeholder.steps || []).length) {
+        conversation.messages = conversation.messages.filter(m => m !== placeholder);
+      }
+      conversation.updatedAt = Date.now();
+      saveConversations();
+    }
+    setComposerBusy(false);
+    chatRenderMessages();
+    renderConversations();
+  }
+
+  function handleEvent(data, placeholder) {
+    if (!data || !data.type) return;
+    if (data.type === "step") {
+      placeholder.steps.push({tool: data.tool, args: data.args, result: data.result});
+      chatRenderMessages();
+      return;
+    }
+    if (data.type === "answer") {
+      placeholder.content = data.markdown || "";
+      const conversation = conversationOf(placeholder);
+      if (conversation) conversation.updatedAt = Date.now();
+      saveConversations();
+      chatRenderMessages();
+      return;
+    }
+    if (data.type === "blocked" || data.type === "error") {
+      finishRun(data.message || (data.type === "blocked" ? "Chat is blocked right now." : "Something went wrong."));
+      return;
+    }
+    if (data.type === "done") {
+      finishRun(null);
+    }
+  }
+
+  function startStream(jobId, placeholder) {
+    const source = new EventSource(CFG.base + "/api/chat/jobs/" + encodeURIComponent(jobId) + "/events");
+    running = {jobId: jobId, source: source, placeholder: placeholder};
+    source.onmessage = (event) => {
+      let data = null;
+      try { data = JSON.parse(event.data); } catch (_) { return; }
+      if (running && running.source === source) handleEvent(data, placeholder);
+    };
+    source.onerror = () => {
+      // EventSource retries on its own; a chat answer is not worth a
+      // reconnect storm, so one drop ends the run with a visible note.
+      if (running && running.source === source) finishRun("The answer stream was interrupted.");
+    };
+  }
+
+  async function chatSend() {
+    if (running || !models.length) return;
+    const input = el("chat-input");
+    const message = input.value.trim();
+    if (!message) return;
+
+    if (!active) {
+      active = {
+        id: newConversationId(),
+        title: conversationTitle(message),
+        updatedAt: Date.now(),
+        model: el("chat-model").value,
+        scope: {clientId: el("chat-client").value, contextId: el("chat-context").value},
+        messages: [],
+      };
+      conversations.push(active);
+    }
+
+    const history = active.messages
+      .filter(m => (m.role === "user" || m.role === "assistant") && m.content)
+      .slice(-8)
+      .map(m => ({role: m.role, content: m.content}));
+
+    active.messages.push({role: "user", content: message, steps: []});
+    const placeholder = {role: "assistant", content: "", steps: []};
+    active.messages.push(placeholder);
+    active.model = el("chat-model").value;
+    active.scope = {clientId: el("chat-client").value, contextId: el("chat-context").value};
+    active.updatedAt = Date.now();
+
+    input.value = "";
+    autoGrow(input);
+    // Reserve the run before the POST resolves so a second Enter cannot
+    // start a parallel job; jobId is filled in when the server answers.
+    const conversation = active;
+    running = {jobId: "", source: null, placeholder: placeholder};
+    setComposerBusy(true);
+    chatRenderMessages();
+    renderConversations();
+    saveConversations();
+
+    try {
+      const data = await chatApi("chat/messages", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+          message: message,
+          preset: conversation.model,
+          clientId: conversation.scope.clientId || null,
+          contextId: conversation.scope.contextId || null,
+          history: history,
+        }),
+      });
+      startStream(data.jobId, placeholder);
+    } catch (err) {
+      running = null;
+      conversation.messages = conversation.messages.filter(m => m !== placeholder);
+      conversation.messages.push({role: "system", content: "Could not send: " + ((err && err.message) || err), steps: []});
+      saveConversations();
+      setComposerBusy(false);
+      chatRenderMessages();
+      renderConversations();
+    }
+  }
+
+  async function stopRun() {
+    if (!running || !running.jobId) return;
+    const jobId = running.jobId;
+    const stop = el("chat-stop");
+    if (stop) stop.disabled = true;
+    try {
+      await chatApi("chat/jobs/" + encodeURIComponent(jobId) + "/cancel", {method: "POST"});
+    } catch (_) {
+      /* the stream's error/done events still end the run */
+    } finally {
+      if (stop) stop.disabled = false;
+    }
+  }
+
+  function autoGrow(input) {
+    input.style.height = "auto";
+    input.style.height = Math.min(input.scrollHeight, 160) + "px";
+  }
+
+  // ── init ──────────────────────────────────────────────────────────────
+
+  async function chatInit() {
+    if (!el("page-chat")) return;
+
+    try {
+      const who = await chatApi("whoami");
+      user = who.user || "";
+    } catch (_) { user = ""; }
+
+    const stored = loadStored("conversations", []);
+    conversations = Array.isArray(stored) ? stored : [];
+    const prefs = loadStored("prefs", {}) || {};
+
+    try {
+      const data = await chatApi("chat/models");
+      models = (data && data.models) || [];
+    } catch (_) { models = []; }
+
+    try {
+      const list = await chatApi("clients");
+      clients = Array.isArray(list) ? list : [];
+    } catch (_) { clients = []; }
+
+    const modelSel = el("chat-model");
+    modelSel.innerHTML = models.map(m =>
+      '<option value="' + chatEsc(m.id) + '">' + chatEsc(m.label) + "</option>").join("");
+    if (!models.length) {
+      modelSel.innerHTML = '<option value="">No model configured</option>';
+      el("chat-input").disabled = true;
+      el("chat-input").placeholder = "No chat model is configured on this server.";
+    } else {
+      modelSel.value = models.some(m => m.id === prefs.model)
+        ? prefs.model
+        : (models.some(m => m.id === "small") ? "small" : models[0].id);
+    }
+
+    fillClientSelect();
+    el("chat-client").value = clients.some(c => c.id === prefs.clientId) ? prefs.clientId : "";
+    fillContextSelect();
+    const contextOptions = Array.from(el("chat-context").options).map(o => o.value);
+    el("chat-context").value = contextOptions.includes(prefs.contextId) ? prefs.contextId : "";
+
+    startersEl = el("chat-starters");
+    if (startersEl) {
+      startersEl.addEventListener("click", (event) => {
+        const button = event.target.closest("[data-starter]");
+        if (!button) return;
+        const input = el("chat-input");
+        input.value = button.dataset.starter;
+        input.focus();
+        autoGrow(input);
+      });
+    }
+
+    el("chat-composer").addEventListener("submit", (event) => {
+      event.preventDefault();
+      chatSend();
+    });
+    el("chat-input").addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        chatSend();
+      }
+    });
+    el("chat-input").addEventListener("input", (event) => autoGrow(event.target));
+    el("chat-stop").addEventListener("click", stopRun);
+    el("chat-new").addEventListener("click", newChat);
+    el("chat-model").addEventListener("change", onToolbarChange);
+    el("chat-client").addEventListener("change", () => {
+      fillContextSelect();
+      onToolbarChange();
+    });
+    el("chat-context").addEventListener("change", onToolbarChange);
+    el("chat-conversations").addEventListener("click", (event) => {
+      const remove = event.target.closest("[data-delete]");
+      if (remove) { deleteConversation(remove.dataset.delete); return; }
+      const row = event.target.closest("[data-conv]");
+      if (row) openConversation(row.dataset.conv);
+    });
+
+    setComposerBusy(false);
+    renderConversations();
+    chatRenderMessages();
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", chatInit);
+  } else {
+    chatInit();
+  }
+})();
