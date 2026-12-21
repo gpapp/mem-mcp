@@ -39,6 +39,7 @@ import status_monitor
 from asr_corrections import apply_corrections
 from prompts import load_prompt
 from backup import list_savepoints, start_backup, start_restore, get_backup_status
+from chat_manager import register_chat_routes
 from migrate_client_context import (
     start_reclassify_scope, get_reclassify_status,
     reclassify_single_fact, reclassify_single_diary,
@@ -630,6 +631,11 @@ def _require_user(request: Request) -> str:
     if user == "anonymous" or not user:
         raise HTTPException(status_code=401, detail="Unauthorized")
     return user
+
+
+# The chat tab lives in its own module; it registers its routes here so
+# gui.py stays the one place the app is assembled.
+register_chat_routes(web_app, _require_user, _user)
 
 
 def _require_admin(request: Request) -> str:

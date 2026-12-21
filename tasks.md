@@ -28,14 +28,15 @@ not written to match the implementation.
 
 ---
 
-## Chat with my data (in design)
+## Chat with my data (in progress)
 
 Dashboard Chat tab: a read-only agent over six simplified MCP read tools (search
 facts/diary, diary listing, fact neighborhood, stakeholder roster, client
 timeline), live client/context scope, tiny/small/large model presets, chat-style
 UI using the standard tab layout. New code is modular (own Python module, Jinja
 partial, JS/CSS assets). Design:
-`docs/superpowers/specs/2026-12-21-chat-with-data-design.md` (pending approval).
+`docs/superpowers/specs/2026-12-21-chat-with-data-design.md`.
+Plan: `docs/superpowers/plans/2026-12-21-chat-with-data.md`.
 
 ## Monolith refactor (after chat, agreed 2026-12-21)
 

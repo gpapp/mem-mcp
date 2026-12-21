@@ -1516,3 +1516,79 @@ selection happened once beforehand), a `note_predict_cap()` answer limit and
 per-window progress on `live_note_job`. Incremental updates
 (`mode: "unconsumed"`) are unchanged. The full contract is in
 `docs/live-notes.md` under "Status, rebuilds and restarts".
+
+### Chat with your data
+
+A **💬 Chat** tab beside Live notes: a read-only conversation with the vault,
+backed by `api/chat_manager.py`, which owns the model presets, the tool
+registry, the job store, the agent loop and its own route registration.
+`gui.py` gains one import and one call,
+`register_chat_routes(web_app, _require_user, _user)`, so it stays the one
+place the app is assembled. Design:
+`docs/superpowers/specs/2026-12-21-chat-with-data-design.md`.
+
+**Read-only is an allow-list, not a prompt.** `CHAT_TOOLS` is a literal dict of
+exactly six tools — `search_facts`, `diary_search_entries`, `list_diary_entries`,
+`get_fact_neighborhood`, `stakeholder_roster`, `client_timeline` — and no
+mutating MCP tool (add/update/delete/link/unlink/merge/save/create) is reachable
+from chat. The model can look things up and nothing else.
+
+**Scope is server-owned.** `client`, `context`, `clientId`, `contextId`,
+`limit`, `top_p`, `names_only`, `after` and `before` never appear in a
+model-visible schema, and the dispatch filters incoming arguments to the
+schema's declared properties, so a model that invents them cannot smuggle them
+in. The selected scope arrives as ids in the request body, is resolved against
+the caller's own accessible clients (owned and shared), and reaches the tools as
+canonical names; an unknown client or project is a 400, and a project without
+its client is refused rather than guessed. Enforcement is the agreed hybrid:
+
+- `search_facts` / `diary_search_entries` keep the vault's rule that scope
+  **prioritises and never excludes** — in-scope records rank higher, others may
+  still appear, and the prompt tells the model to say when a result is outside.
+- `list_diary_entries` **filters**: the adapter drops entries whose own
+  client/project is outside the selection.
+- `get_fact_neighborhood` **checks the root**: a fact outside the selected
+  scope is refused with a plain message instead of walking its neighbourhood.
+- `stakeholder_roster` / `client_timeline` **need a client**; with none selected
+  they return a note telling the user to pick one, and the model relays it.
+
+**Presets, not model names.** The selector offers `tiny` / `small` / `large`,
+resolved server-side to the configured `TINY` / `SMALL` / `LARGE` model and LLM
+URL; `small` is the default, only configured presets are listed, and the browser
+never sends a model name.
+
+**The job protocol is POST-then-SSE.** `POST /api/chat/messages` (message,
+preset, scope ids, history) validates and starts an asyncio job, answering
+`{jobId}`; `GET /api/chat/jobs/{job_id}/events` is the SSE stream, and
+`POST .../cancel` is Stop. Events are `step` (tool name, args, full result),
+`answer` (Markdown), `blocked` (a recording is open), `error` and `done`; the
+stream ends on `done`, which is when the job is dropped. Jobs are memory-only,
+carry their owner, and the stream and cancel routes 404 for any other user. The
+LLM work goes through the live gate (`blocks_work` plus
+`register_llm_cancel` / `clear_llm_cancel`), so audio wins by default and
+`MEM_LIVE_BACKGROUND_SUMMARIZE=1` lets chat run during a recording without a
+chat-specific exception. Tool calls run through the `MCP_CALL_USER` ContextVar
+bridge so the in-process MCP tools see the chat's user instead of HTTP headers.
+
+**Limits:** messages over 8000 chars are refused; history is sanitised to the
+last 8 user/assistant turns at 4000 chars each (the browser is untrusted input);
+tool results are capped at 6000 chars with a truncation marker; one message is
+one `LLMCall` with `max_rounds=4`, `temperature=0.2`, `num_predict=1200` and
+`MEM_LLM_TIMEOUT`, because chat rounds can legitimately be long.
+
+**The frontend is three files.** `templates/chat_tab.html` is included by
+`dashboard.html`, and `chat.js` / `chat.css` are served by authenticated asset
+routes (`GET /api/chat/app.js`, `GET /api/chat/app.css`) rather than a
+`StaticFiles` mount, like the live worklet. Conversations and the toolbar
+preferences live in `localStorage`, keyed per signed-in user
+(`memvault.chat.conversations.<user>` / `memvault.chat.prefs.<user>`), so they
+survive reloads without a server-side store and two people on one browser do
+not share chats. Answers render through the already-loaded `marked`; user text
+is escaped.
+
+`test_chat.py` is dependency-light (fake tool callables, no DB driver) because
+`chat_manager` resolves `mcp_tools` and the managers inside the functions that
+need them, never at import time. It pins the registry names against the
+allow-list, the absence of scope/limit keys from every schema, the argument
+filter, each scope rule above, the preset mapping, history sanitisation and the
+result cap.
