@@ -13,6 +13,7 @@ import unittest
 from unittest import mock
 
 import live_notes as ln
+import source_lookup
 
 
 def seg(start, text, speaker="Ana", end=None):
@@ -67,26 +68,23 @@ def harness_call_class(transport):
     return _TransportBoundCall
 
 
-def gui_functions(names, namespace):
-    """Exec selected top-level functions out of gui.py into `namespace`.
+def gui_functions(names, namespace, path="src/mem_mcp/api/gui.py"):
+    """Exec selected top-level functions out of `path` into `namespace`.
 
-    gui.py cannot be imported here (no fastapi, no database drivers), so the
+    The module cannot be imported here (no fastapi, no database drivers), so the
     shipping functions are lifted with `ast` and **called**. A source assertion
     would not be able to tell a probe that checks the cheap endpoint from one
     that opens a socket, and that difference is the whole property below.
     """
     import ast
-    import os
-    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/mem_mcp/api/gui.py")
-    with open(path, "r", encoding="utf-8") as handle:
-        source = handle.read()
+    source = source_lookup.read(path)
     tree = ast.parse(source)
     wanted = [n for n in tree.body
               if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
               and n.name in names]
     missing = set(names) - {n.name for n in wanted}
     if missing:
-        raise AssertionError(f"gui.py has no top-level {sorted(missing)}")
+        raise AssertionError(f"{path} has no top-level {sorted(missing)}")
     module = ast.Module(body=wanted, type_ignores=[])
     ast.fix_missing_locations(module)
     exec(compile(module, path, "exec"), namespace)
@@ -1109,7 +1107,8 @@ class BackgroundSummarizeTests(unittest.TestCase):
         mem.fetch_ollama_status = fetch
         mem.unload_ollama_model = unload
         ns = {"mem": mem, "asyncio": asyncio}
-        gui_functions({"_unload_live_model"}, ns)
+        gui_functions({"_unload_live_model"}, ns,
+                      path="src/mem_mcp/api/routes_live.py")
         asyncio.run(ns["_unload_live_model"]())
         self.assertEqual(called, [])
 
@@ -1128,7 +1127,8 @@ class BackgroundSummarizeTests(unittest.TestCase):
             transcript_job_status=lambda tid, uid: {"status": "idle"},
         )
         ns = {"mem": mem}
-        gui_functions({"_live_detail"}, ns)
+        gui_functions({"_live_detail"}, ns,
+                      path="src/mem_mcp/api/routes_live.py")
         out = ns["_live_detail"]("t1", "alice")
         self.assertTrue(out["backgroundSummarize"])
         self.assertEqual(out["transcript"],
@@ -1641,8 +1641,7 @@ class TranscriptRegenerationTests(unittest.TestCase):
 
     def test_the_regenerate_route_hands_failures_to_the_shared_helpers(self):
         import ast
-        import test_share_endpoints
-        source = test_share_endpoints._read("mem-mcp/src/mem_mcp/api/gui.py")
+        source = source_lookup.read("src/mem_mcp/api/routes_live.py")
         tree = ast.parse(source)
         node = next(n for n in tree.body
                     if isinstance(n, ast.AsyncFunctionDef)
@@ -1679,7 +1678,7 @@ class SegmentMutationRegenerationTests(unittest.TestCase):
         )
         namespace = {
             "asyncio": asyncio, "mem": mem,
-            "web_app": types.SimpleNamespace(
+            "router": types.SimpleNamespace(
                 patch=lambda *a, **k: (lambda fn: fn),
                 delete=lambda *a, **k: (lambda fn: fn)),
             "JSONResponse": type("JSONResponse", (), {}),
@@ -1689,7 +1688,8 @@ class SegmentMutationRegenerationTests(unittest.TestCase):
             "HTTPException": type("HTTPException", (Exception,), {}),
             "_conflict": lambda exc: exc,
         }
-        gui_functions({"api_update_live_segment"}, namespace)
+        gui_functions({"api_update_live_segment"}, namespace,
+                      path="src/mem_mcp/api/routes_live.py")
         body = types.SimpleNamespace(text="hello", speaker="Ana")
         asyncio.run(namespace["api_update_live_segment"](object(), "tr-1", "seg-1", body))
         return scheduled, notified
@@ -1722,8 +1722,7 @@ class SegmentMutationRegenerationTests(unittest.TestCase):
 
     def test_the_delete_route_uses_the_same_condition(self):
         import ast
-        import test_share_endpoints
-        source = test_share_endpoints._read("mem-mcp/src/mem_mcp/api/gui.py")
+        source = source_lookup.read("src/mem_mcp/api/routes_live.py")
         tree = ast.parse(source)
         node = next(n for n in tree.body
                     if isinstance(n, ast.AsyncFunctionDef)
@@ -1862,21 +1861,15 @@ class AsrProxyTests(unittest.TestCase):
     """The parts of the proxy that can be exercised without a socket."""
 
     def _route_source(self):
-        import os
-        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/mem_mcp/api/gui.py")
-        with open(path, "r", encoding="utf-8") as handle:
-            source = handle.read()
-        start = source.index('@web_app.websocket("/api/live/stream')
-        end = source.index('@web_app.get("/api/events")', start)
-        return source[start:end]
+        source = source_lookup.read("src/mem_mcp/api/routes_live.py")
+        start = source.index('@router.websocket("/api/live/stream')
+        return source[start:]
 
     def test_url_helper_replaces_language_and_keeps_other_parameters(self):
         import ast
-        import os
         import urllib.parse
-        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/mem_mcp/api/gui.py")
-        with open(path, "r", encoding="utf-8") as handle:
-            source = handle.read()
+        path = "src/mem_mcp/api/routes_admin.py"
+        source = source_lookup.read(path)
         tree = ast.parse(source)
         node = next(n for n in tree.body
                     if isinstance(n, ast.FunctionDef)
@@ -2125,10 +2118,11 @@ class AsrProxyTests(unittest.TestCase):
             "Request": object,      # only ever an annotation
             "mem": types.SimpleNamespace(
                 logger=types.SimpleNamespace(warning=messages.append)),
-            "web_app": types.SimpleNamespace(
+            "router": types.SimpleNamespace(
                 get=lambda *args, **kwargs: (lambda fn: fn)),
         }
-        gui_functions({"live_stream_needs_upgrade"}, namespace)
+        gui_functions({"live_stream_needs_upgrade"}, namespace,
+                      path="src/mem_mcp/api/routes_live.py")
         response = asyncio.run(namespace["live_stream_needs_upgrade"](
             "t1", types.SimpleNamespace(method="GET")))
         self.assertEqual(response.status_code, 426)
@@ -2238,7 +2232,7 @@ class LiveLanguagePayloadTests(unittest.TestCase):
                 get_asr_token=lambda user_id: token),
         }
         gui_functions({"_live_language_fallback", "_live_languages_payload"},
-                      namespace)
+                      namespace, path="src/mem_mcp/api/routes_live.py")
         return namespace["_live_languages_payload"], calls, messages
 
     def test_success_returns_the_asr_language_list(self):
@@ -2344,7 +2338,9 @@ class AsrTokenProbeTests(unittest.TestCase):
             "_WS_HEADER_KWARG": "extra_headers",
             "_asr_url_with_language": lambda base, language: base,
         }
-        gui_functions({"_probe_asr_token", "_probe_asr_websocket"}, namespace)
+        gui_functions(
+            {"_probe_asr_token", "_probe_asr_websocket"}, namespace,
+            path="src/mem_mcp/api/routes_admin.py")
         return namespace["_probe_asr_token"], calls, connections
 
     def run_probe(self, **kwargs):
@@ -3940,10 +3936,11 @@ class StopCleanupTests(unittest.TestCase):
             "apply_corrections": lambda text, rules: (text, []),
             "_LIVE_AUDIO_WARN_SECONDS": 60,
             "_LIVE_TAIL_DRAIN_SECONDS": drain_timeout,
-            "web_app": types.SimpleNamespace(
+            "router": types.SimpleNamespace(
                 websocket=lambda *args, **kwargs: (lambda fn: fn)),
         }
-        gui_functions({"live_stream", "_announce_gate_release"}, namespace)
+        gui_functions({"live_stream", "_announce_gate_release"}, namespace,
+                      path="src/mem_mcp/api/routes_live.py")
         ws = FakeWebSocket()
         failure = None
         try:
@@ -4225,7 +4222,7 @@ class LiveGateRaceTests(unittest.TestCase):
         # response and then discarded: the access log records the status and
         # nothing records which of the two conditions produced it.
         namespace = {
-            "web_app": types.SimpleNamespace(
+            "router": types.SimpleNamespace(
                 post=lambda *a, **k: (lambda fn: fn)),
             "_conflict": lambda exc: exc,
             "mem": types.SimpleNamespace(RecordingActiveError=ln.RecordingActiveError),
@@ -4233,11 +4230,12 @@ class LiveGateRaceTests(unittest.TestCase):
             "JSONResponse": type("JSONResponse", (), {}),
         }
         gui_functions({"api_summarize_live_transcription",
-                       "api_reprocess_live_transcription"}, namespace)
+                       "api_reprocess_live_transcription"}, namespace,
+                      path="src/mem_mcp/api/routes_live.py")
         for name in ("api_summarize_live_transcription",
                      "api_reprocess_live_transcription"):
             with self.subTest(route=name):
-                source = self._share._read("mem-mcp/src/mem_mcp/api/gui.py")
+                source = source_lookup.read("src/mem_mcp/api/routes_live.py")
                 tree = __import__("ast").parse(source)
                 node = [n for n in tree.body
                         if isinstance(n, (__import__("ast").FunctionDef,
@@ -4943,7 +4941,7 @@ class LiveJobEventTests(unittest.TestCase):
         from pathlib import Path
         cls.source = (Path(__file__).resolve().parent.parent / "src/mem_mcp/api/live_manager.py").read_text()
         cls.tree = ast.parse(cls.source)
-        cls.gui = (Path(__file__).resolve().parent.parent / "src/mem_mcp/api/gui.py").read_text()
+        cls.gui = source_lookup.read("src/mem_mcp/api/routes_live.py")
 
     def _segment(self, name):
         import ast
@@ -6332,9 +6330,7 @@ class LivePanelPushTests(unittest.TestCase):
         self.assertTrue(result["woken"])
 
     def test_sse_connect_sends_initial_gate_state(self):
-        from pathlib import Path
-        source = (Path(__file__).resolve().parent.parent.parent /
-                  "mem-mcp/src/mem_mcp/api/gui.py").read_text()
+        source = source_lookup.read("src/mem_mcp/api/routes_admin.py")
         # The SSE route yields the current gate state before its wait loop.
         idx = source.index("async def event_generator", source.index('async def event_generator', source.index("/api/events")))
         body = source[idx:idx+800]

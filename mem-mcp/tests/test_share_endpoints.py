@@ -48,6 +48,7 @@ sys.path.insert(0, HERE)
 import audit           # noqa: E402  (stdlib-only)
 import sharing         # noqa: E402  (stdlib-only)
 import sessions        # noqa: E402  (stdlib-only)
+import source_lookup   # noqa: E402  (stdlib-only)
 
 
 def _read(relative: str) -> str:
@@ -55,7 +56,7 @@ def _read(relative: str) -> str:
         return handle.read()
 
 
-_GUI_SOURCE = _read("mem-mcp/src/mem_mcp/api/gui.py")
+_GUI_SOURCE = source_lookup.read("src/mem_mcp/api/routes_sharing.py")
 
 # A <script> element that carries a src= attribute has its inline content
 # DISCARDED by the parser -- the element is a bare fetch of the external file,
@@ -668,8 +669,8 @@ class CallSitePinTests(unittest.TestCase):
                             "side effect verified after the token exists")
 
     def test_the_landing_route_sits_outside_the_api_prefix(self):
-        self.assertIn('@web_app.get("/share/{token}"', _GUI_SOURCE)
-        self.assertIn('@web_app.post("/api/share/accept/{token}"',
+        self.assertIn('@router.get("/share/{token}"', _GUI_SOURCE)
+        self.assertIn('@router.post("/api/share/accept/{token}"',
                       _GUI_SOURCE)
         for path in ("/api/share/links", "/api/share/grants", "/api/share/mine"):
             self.assertIn(f'"{path}', _GUI_SOURCE)
@@ -922,7 +923,7 @@ class SharingAffordanceGatingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.src = _read("mem-mcp/templates/dashboard.html")
-        cls.gui = _read("mem-mcp/src/mem_mcp/api/gui.py")
+        cls.gui = source_lookup.read("src/mem_mcp/api/gui.py")
 
     def _render(self, sharing_enabled):
         """Render the dashboard both ways and return the two results.
@@ -1775,8 +1776,11 @@ class MemReexportTests(unittest.TestCase):
 
     def _mem_attrs(self):
         used = set()
-        for name in ("mem-mcp/src/mem_mcp/api/gui.py", "mem-mcp/src/mem_mcp/api/mcp_tools.py"):
-            tree = pyast.parse(_read(name))
+        for name in ("src/mem_mcp/api/routes_sharing.py",
+                     "src/mem_mcp/api/gui.py",
+                     "src/mem_mcp/api/routes_admin.py",
+                     "src/mem_mcp/api/mcp_tools.py"):
+            tree = pyast.parse(source_lookup.read(name))
             for node in pyast.walk(tree):
                 if (isinstance(node, pyast.Attribute)
                         and isinstance(node.value, pyast.Name)

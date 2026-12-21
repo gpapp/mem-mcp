@@ -10,8 +10,8 @@ right and is wrong" — a cold model labelled as running on the CPU, a
 fingerprint that fires on every poll, a publish that blocks on a browser that
 stopped reading — and none of them is visible in the shape of the code.
 
-The unload endpoint lives in gui.py, which cannot be imported here, so it is
-lifted with ast.get_source_segment and executed against stubs.
+The unload endpoint lives in routes_admin.py, which cannot be imported here,
+so it is lifted with ast.get_source_segment and executed against stubs.
 """
 
 import ast
@@ -24,6 +24,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 
 import status_monitor as sm
+import source_lookup
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -616,8 +617,7 @@ class UnloadEndpointTests(unittest.TestCase):
         module-level function the lifted body calls by name -- stubbing it away
         wholesale would skip the very branch (no snapshot yet) worth seeing.
         """
-        with open(os.path.join(HERE, "src/mem_mcp/api/gui.py"), encoding="utf-8") as handle:
-            source = handle.read()
+        source = source_lookup.read("src/mem_mcp/api/routes_admin.py")
         tree = ast.parse(source)
         func = next(
             n for n in ast.walk(tree)
@@ -662,7 +662,7 @@ class UnloadEndpointTests(unittest.TestCase):
             "_service_unavailable": lambda exc: self._HTTPException(503, str(exc)),
         }
         func.decorator_list = []
-        exec(compile(ast.Module(body=[func], type_ignores=[]), "src/mem_mcp/api/gui.py", "exec"), namespace)
+        exec(compile(ast.Module(body=[func], type_ignores=[]), "src/mem_mcp/api/routes_admin.py", "exec"), namespace)
         sm.reset()
         return namespace["api_unload_model"], unloaded
 
@@ -721,7 +721,7 @@ class UnloadEndpointTests(unittest.TestCase):
                 self.assertIn(expected_detail, caught.exception.detail)
 
     def test_an_ollama_failure_becomes_a_503_that_says_why(self):
-        """The same argument as every other RuntimeError handler in gui.py."""
+        """The same argument as every other RuntimeError handler in routes_admin.py."""
         endpoint, _ = self._runner(fail=True)
 
         async def run():
@@ -758,8 +758,7 @@ class StatusEndpointTests(unittest.TestCase):
     """
 
     def _runner(self):
-        with open(os.path.join(HERE, "src/mem_mcp/api/gui.py"), encoding="utf-8") as handle:
-            source = handle.read()
+        source = source_lookup.read("src/mem_mcp/api/routes_admin.py")
         tree = ast.parse(source)
         wanted = {"_status_snapshot", "api_status"}
         funcs = [n for n in ast.walk(tree)
@@ -778,7 +777,7 @@ class StatusEndpointTests(unittest.TestCase):
         }
         for func in funcs:
             func.decorator_list = []
-        exec(compile(ast.Module(body=funcs, type_ignores=[]), "src/mem_mcp/api/gui.py", "exec"), namespace)
+        exec(compile(ast.Module(body=funcs, type_ignores=[]), "src/mem_mcp/api/routes_admin.py", "exec"), namespace)
         sm.reset()
         return namespace["_status_snapshot"], namespace["api_status"], probes
 
@@ -1009,15 +1008,14 @@ class RouteWiringTests(unittest.TestCase):
     """
 
     def setUp(self):
-        with open(os.path.join(HERE, "src/mem_mcp/api/gui.py"), encoding="utf-8") as handle:
-            self.gui = handle.read()
+        self.gui = source_lookup.read("src/mem_mcp/api/routes_admin.py")
         with open(os.path.join(HERE, "server.py"), encoding="utf-8") as handle:
             self.server = handle.read()
 
     def test_the_three_routes_are_registered(self):
-        for route in ('@web_app.get("/api/status", response_class=JSONResponse)',
-                      '@web_app.get("/api/status/stream")',
-                      '@web_app.post("/api/status/models/unload", response_class=JSONResponse)'):
+        for route in ('@router.get("/api/status", response_class=JSONResponse)',
+                      '@router.get("/api/status/stream")',
+                      '@router.post("/api/status/models/unload", response_class=JSONResponse)'):
             self.assertIn(route, self.gui, msg=f"{route} is missing")
 
     def test_the_stream_sends_a_heartbeat(self):

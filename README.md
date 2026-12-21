@@ -27,6 +27,18 @@ mem-mcp/
 ├── mcp_logging.py         # MCP tool call logging/monitoring
 ├── call_context.py        # The in-process user bridge for MCP tool calls (ContextVar)
 ├── gui.py                 # FastAPI web app: REST API, Landing Page, and Dashboard
+├── auth.py                # Credentials, the bearer ladder, auth routes and the MCP guard
+├── deps.py                # Request-scoped identity helpers shared by gui.py and the route modules
+├── middleware.py          # The HTTP middleware chain, installed in one explicit order
+├── routes_memories.py     # Memory, duplicate-cluster and category routes
+├── routes_diary.py        # Diary routes: entries, mentions, people candidates, scope and search
+├── routes_clients.py      # Client and context routes: CRUD, roster, brief and timeline
+├── routes_registers.py    # Commitment, deliverable and decision routes
+├── routes_graph.py        # Knowledge-graph routes: graph view, neighbours, focus, connections, insights
+├── routes_sharing.py      # Share links, grants, the audit feed and the share landing page
+├── routes_admin.py        # Admin, settings, maintenance, status, events and skills routes
+├── routes_backup.py       # Backup and restore routes: savepoints, run, restore, status
+├── routes_live.py         # Live note routes: transcriptions, segments, corrections, languages, WebSocket proxy
 ├── chat_manager.py        # Chat with your data: presets, read-only tool registry, job loop, routes
 ├── matching_utils.py      # Dependency-light matching, merge, prompt and date parsing helpers
 ├── roster.py              # Stdlib-only: role parsing, staleness, roster Markdown
@@ -53,7 +65,7 @@ mem-mcp/
 ├── search_diagnostics.py  # CLI: trace one query through Neo4j, Qdrant and the merge, to a jsonl log
 ├── search_batch_test.py   # CLI: run a fixed query suite and print a pass/fail summary table
 ├── search_report.py       # CLI: render that jsonl log as a markdown report
-├── test_*.py              # 35 dependency-light regression suites (see Testing)
+├── test_*.py              # 36 dependency-light regression suites (see Testing)
 ├── skills/                # Markdown skill workflows, loaded at request time
 ├── templates/             # Landing page, dashboard, chat and live frontends, prompt files
 ├── requirements.txt

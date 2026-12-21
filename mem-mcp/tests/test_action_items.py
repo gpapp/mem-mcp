@@ -461,7 +461,7 @@ class DashboardWiringTests(unittest.TestCase):
                           "register, not this entry's items")
 
     def test_the_route_forwards_the_source_filter(self):
-        body = _source(os.path.join(HERE, "src/mem_mcp/api/gui.py"), "api_list_action_items")
+        body = _source(os.path.join(HERE, "src/mem_mcp/api/routes_registers.py"), "api_list_action_items")
         self.assertIn("source_id=", body,
                       msg="a sourceId the browser sends and the route drops is "
                           "a filter that does nothing")

@@ -951,14 +951,14 @@ class CorrectionSurfaceTests(unittest.TestCase):
 
     HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-    def _gui_function(self, name):
-        path = os.path.join(self.HERE, "src/mem_mcp/api/gui.py")
+    def _gui_function(self, name, path="src/mem_mcp/api/routes_live.py"):
+        path = os.path.join(self.HERE, path)
         with open(path, "r", encoding="utf-8") as handle:
             source = handle.read()
         for node in ast.parse(source).body:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
                 return ast.get_source_segment(source, node)
-        self.fail(f"not found in gui.py: {name}")
+        self.fail(f"not found in {path}: {name}")
 
     def _template(self):
         with open(os.path.join(self.HERE, "templates", "dashboard.html"),

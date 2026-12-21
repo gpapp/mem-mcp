@@ -84,8 +84,10 @@ then delete the section from `tasks.md`. A task that is partly done stays in
 **Source layout** (`mem-mcp/`): app modules live in `src/mem_mcp/` grouped by
 role -- `core/` (common, matching_utils, chunking, scoped_ids, sessions, audit,
 mcp_logging, status_monitor), `domain/` (memory, the `*_manager` modules,
-migrate_client_context, sharing, skill_catalogue), `api/` (gui, mcp_tools,
-mcp_skills, google_auth, live_manager, live_notes, asr_corrections, backup).
+migrate_client_context, sharing, skill_catalogue), `api/` (gui -- the
+composition root -- auth, deps, middleware, routes_* (memories, diary, clients,
+registers, graph, sharing, admin, backup, live), mcp_tools, mcp_skills,
+google_auth, live_manager, live_notes, asr_corrections, backup).
 Tests live in `tests/` (run dotted, `tests.test_*`, from `mem-mcp/`) and dev/ops
 scripts in `scripts/` (model_bench, reindex_*, search_*, migrate_vault_user).
 `server.py` stays at the package root as a shim: it puts the three src subdirs
