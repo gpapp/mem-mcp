@@ -194,11 +194,12 @@ def _shadows(earlier, later):
 
     Starlette matches method and path together: a path match with a
     different method is only a partial match and the router keeps
-    looking, so disjoint methods do not shadow.
+    looking, so disjoint methods do not shadow. The same (method, path)
+    registered twice does shadow: the later registration is unreachable.
     """
     emethod, epath = earlier
     lmethod, lpath = later
-    if epath == lpath or emethod != lmethod:
+    if emethod != lmethod:
         return False
     probe = re.sub(r"\{[^}]+\}", "x", lpath)
     return bool(_pattern(epath).match(probe))
@@ -206,9 +207,9 @@ def _shadows(earlier, later):
 
 class RouteTableTest(unittest.TestCase):
     def test_every_route_survives_the_split(self):
-        declared = sorted({(m, p) for _, m, p in declared_routes()},
+        declared = sorted(((m, p) for _, m, p in declared_routes()),
                           key=lambda r: (r[1], r[0]))
-        pinned = sorted(set(PINNED_ROUTES), key=lambda r: (r[1], r[0]))
+        pinned = sorted(PINNED_ROUTES, key=lambda r: (r[1], r[0]))
         self.assertEqual(pinned, declared)
 
     def test_no_route_shadows_a_later_one(self):
@@ -218,3 +219,17 @@ class RouteTableTest(unittest.TestCase):
                 self.assertFalse(_shadows(earlier, (method, path)),
                                  f"{earlier} shadows later {path} ({module})")
             seen.append((method, path))
+
+
+class ShadowRuleTest(unittest.TestCase):
+    def test_parameterized_route_shadows_a_later_static_one(self):
+        self.assertTrue(_shadows(("get", "/api/things/{thing_id}"),
+                                 ("get", "/api/things/search")))
+
+    def test_disjoint_methods_do_not_shadow(self):
+        self.assertFalse(_shadows(("put", "/api/things/{thing_id}"),
+                                  ("get", "/api/things/search")))
+
+    def test_duplicate_registration_shadows(self):
+        self.assertTrue(_shadows(("get", "/api/things"),
+                                 ("get", "/api/things")))
