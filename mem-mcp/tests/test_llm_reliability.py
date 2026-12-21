@@ -220,9 +220,9 @@ def _load(recorder, responder, extra=(), **overrides):
     return namespace
 
 
-def _ok(content="ok"):
+def _ok(content="ok", **payload):
     return lambda url, body, n: FakeResponse(
-        200, {"message": {"content": content}}
+        200, {"message": {"content": content}, **payload}
     )
 
 
@@ -465,6 +465,17 @@ class HappyPathTests(unittest.TestCase):
             any("timeout_s=45" in w for w in self.rec.infos),
             msg=f"no timeout_s in the request lines: {self.rec.infos}",
         )
+
+    def test_the_usage_counts_ride_on_the_returned_message(self):
+        ns = _load(self.rec, _ok("x", prompt_eval_count=11, eval_count=3))
+        message = asyncio.run(ns[_FUNCTION]("p", return_message=True))
+        self.assertEqual(message["content"], "x")
+        self.assertEqual(message["usage"], {"prompt_tokens": 11, "answer_tokens": 3})
+
+    def test_a_payload_without_counts_still_reports_usage_keys(self):
+        ns = _load(self.rec, _ok("x"))
+        message = asyncio.run(ns[_FUNCTION]("p", return_message=True))
+        self.assertEqual(message["usage"], {"prompt_tokens": None, "answer_tokens": None})
 
 
 # ---------------------------------------------------------------------------

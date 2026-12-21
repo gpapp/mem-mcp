@@ -59,6 +59,7 @@ class LLMCall:
         self.raise_tool_errors = tuple(raise_tool_errors)
         self.conversation_id = conversation_id or uuid.uuid4().hex
         self.on_tool = on_tool
+        self.usage = {}
         seed = []
         if system:
             seed.append({"role": "system", "content": system})
@@ -92,6 +93,9 @@ class LLMCall:
                    if self.response_format is not None else {}),
                 **({"tools": self.tools} if self.tools else {}),
             )
+            usage = message.get("usage") if isinstance(message, dict) else None
+            if usage:
+                self.usage = dict(usage)
             calls = message.get("tool_calls") or []
             if calls and self.run_tool is not None and round_index < rounds:
                 self.messages.append({
@@ -195,3 +199,4 @@ class LLMCall:
     def reset(self) -> None:
         """Restore the seed conversation; the conversation id is kept."""
         self.messages = [dict(message) for message in self._seed]
+        self.usage = {}

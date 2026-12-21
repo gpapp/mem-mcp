@@ -1391,7 +1391,11 @@ async def get_llm_response(prompt: str, system: str = "", model: str = "",
         # the live-note rewrite asks for this; every other caller gets a string
         # and never learns a tool channel exists.
         return {"role": "assistant", "content": content,
-                "tool_calls": tool_calls}
+                "tool_calls": tool_calls,
+                "usage": {
+                    "prompt_tokens": counts.get("prompt_eval_count"),
+                    "answer_tokens": counts.get("eval_count"),
+                }}
     return content
 
 # ---------------------------------------------------------------------------

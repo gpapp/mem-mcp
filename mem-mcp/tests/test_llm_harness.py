@@ -191,6 +191,23 @@ class LLMCallCoreTests(unittest.TestCase):
         ])
         self.assertEqual(call.conversation_id, conversation_id)
 
+    def test_the_last_round_usage_is_recorded(self):
+        async def transport(*args, **kwargs):
+            return {"role": "assistant", "content": "hi", "tool_calls": [],
+                    "usage": {"prompt_tokens": 5, "answer_tokens": 2}}
+        call = llm_harness.LLMCall(prompt="p")
+        with mock.patch.object(llm_harness, "get_llm_response", transport):
+            asyncio.run(call.run())
+        self.assertEqual(call.usage, {"prompt_tokens": 5, "answer_tokens": 2})
+
+    def test_a_message_without_usage_leaves_usage_empty(self):
+        async def transport(*args, **kwargs):
+            return {"role": "assistant", "content": "hi", "tool_calls": []}
+        call = llm_harness.LLMCall(prompt="p")
+        with mock.patch.object(llm_harness, "get_llm_response", transport):
+            asyncio.run(call.run())
+        self.assertEqual(call.usage, {})
+
 
 class LLMCallToolLoopTests(unittest.TestCase):
     """The multi-turn loop: honor a tool call, append, log, and cap."""
