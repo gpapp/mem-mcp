@@ -147,7 +147,30 @@
     return "<p>" + chatEsc(text) + "</p>";
   }
 
-  function renderMessage(message) {
+  function stepArgsPreview(args) {
+    // The call's arguments at a glance: short key=value pairs, cut at ~60
+    // chars so the toggle stays one line. The full args are in the body.
+    if (!args || typeof args !== "object") return "";
+    const pairs = Object.keys(args).map((key) => {
+      const value = args[key];
+      const text = value == null ? ""
+        : (typeof value === "object" ? JSON.stringify(value) : String(value));
+      return key + "=" + text;
+    });
+    if (!pairs.length) return "";
+    let preview = " " + pairs.join(" ");
+    if (preview.length > 60) preview = preview.slice(0, 57) + "…";
+    return chatEsc(preview);
+  }
+
+  function chatStepBody(step) {
+    // Arguments and the result in one block: the tool call is only
+    // understandable when you can see both.
+    return JSON.stringify(step.args || {}, null, 2) + "\n\n" +
+      String(step.result == null ? "" : step.result);
+  }
+
+  function renderMessage(message, index) {
     if (message.role === "user") {
       return '<div class="chat-msg chat-msg-user">' + chatEsc(message.content) + "</div>";
     }
@@ -158,17 +181,24 @@
     if (message.role === "system") {
       return '<div class="chat-system">' + chatEsc(message.content) + "</div>";
     }
-    const steps = (message.steps || []).map(step =>
-      '<details class="chat-step"><summary>🔧 ' + chatEsc(step.tool) + "</summary>" +
-      "<pre>" + chatEsc(JSON.stringify(step.result, null, 2)) + "</pre></details>").join("");
+    // Steps are an explicit toggle, not a native details element: the message
+    // list is re-rendered on every stream event, and a native twisty would
+    // collapse each time. The open flag lives on the step object (and so in
+    // localStorage) and the click handler flips it in place.
+    const steps = (message.steps || []).map((step, stepIndex) =>
+      '<div class="chat-step' + (step.open ? " open" : "") + '">' +
+      '<button type="button" class="chat-step-toggle" data-step="' + stepIndex + '" aria-expanded="' + (!!step.open) + '">🔧 ' +
+      chatEsc(step.tool) + stepArgsPreview(step.args) + "</button>" +
+      '<pre class="chat-step-body"' + (step.open ? "" : " hidden") + ">" +
+      chatEsc(chatStepBody(step)) + "</pre></div>").join("");
     let body = "";
     if (message.content) {
       body = renderMarkdown(message.content);
     } else if (running && running.placeholder === message) {
       body = '<div class="chat-thinking">Thinking…</div>';
     }
-    return '<div class="chat-msg chat-msg-assistant"><div class="markdown-body">' + body +
-      "</div>" + steps + "</div>";
+    return '<div class="chat-msg chat-msg-assistant" data-message="' + index +
+      '"><div class="markdown-body">' + body + "</div>" + steps + "</div>";
   }
 
   function lastMarkerIndex(messages) {
@@ -224,13 +254,16 @@
         !(active.messages || []).some(m => m.content);
     }
     const messages = active ? active.messages : [];
+    // Follow the stream only when the reader is already at the bottom; a
+    // re-render must not yank them away from an older step they opened.
+    const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
     box.innerHTML = "";
     if (!messages.length) {
       if (startersEl) box.appendChild(startersEl);
       return;
     }
-    box.innerHTML = messages.map(renderMessage).join("");
-    box.scrollTop = box.scrollHeight;
+    box.innerHTML = messages.map((message, index) => renderMessage(message, index)).join("");
+    if (atBottom) box.scrollTop = box.scrollHeight;
   }
 
   function renderConversations() {
@@ -356,7 +389,7 @@
       return;
     }
     if (data.type === "step") {
-      placeholder.steps.push({tool: data.tool, args: data.args, result: data.result});
+      placeholder.steps.push({tool: data.tool, args: data.args, result: data.result, open: false});
       chatRenderMessages();
       return;
     }
@@ -614,6 +647,23 @@
       if (remove) { deleteConversation(remove.dataset.delete); return; }
       const row = event.target.closest("[data-conv]");
       if (row) openConversation(row.dataset.conv);
+    });
+    el("chat-messages").addEventListener("click", (event) => {
+      // Step twisties flip in place: no re-render, so nothing can collapse.
+      // The flag is written back to localStorage so it survives a reload too.
+      const toggle = event.target.closest(".chat-step-toggle");
+      if (!toggle) return;
+      const wrapper = toggle.closest("[data-message]");
+      const message = wrapper && active ? active.messages[Number(wrapper.dataset.message)] : null;
+      const step = message && (message.steps || [])[Number(toggle.dataset.step)];
+      if (!step) return;
+      step.open = !step.open;
+      toggle.setAttribute("aria-expanded", String(!!step.open));
+      const group = toggle.closest(".chat-step");
+      if (group) group.classList.toggle("open", !!step.open);
+      const body = group && group.querySelector(".chat-step-body");
+      if (body) body.hidden = !step.open;
+      saveConversations();
     });
 
     setComposerBusy(false);

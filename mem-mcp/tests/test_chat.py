@@ -634,6 +634,13 @@ class FrontendTests(unittest.TestCase):
         for marker in ("chat/compact", "data.type === \"summary\"", "primedAt = localIsoString"):
             self.assertIn(marker, source)
 
+    def test_the_step_twisty_is_an_explicit_toggle(self):
+        source = _template("chat.js")
+        self.assertIn("chat-step-toggle", source)
+        self.assertIn("data-step", source)
+        self.assertIn("step.open", source)
+        self.assertNotIn("<details", source)
+
 
 class ScopeMatchTests(unittest.TestCase):
     CLIENTS = [
