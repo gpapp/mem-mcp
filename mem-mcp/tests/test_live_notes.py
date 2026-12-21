@@ -1138,7 +1138,7 @@ class BackgroundSummarizeTests(unittest.TestCase):
 
     def test_dashboard_uses_background_summarize_flag(self):
         import test_share_endpoints
-        body = test_share_endpoints._read("mem-mcp/templates/dashboard.html")
+        body = source_lookup.dashboard_source()
         self.assertIn("backgroundSummarize", body)
         self.assertIn("liveBackgroundSummarize", body)
 
@@ -4190,7 +4190,7 @@ class LiveGateRaceTests(unittest.TestCase):
         import test_auth_guard
         cls._share = test_share_endpoints
         cls._js = staticmethod(test_auth_guard._js_function_source)
-        cls.dashboard = test_share_endpoints._read("mem-mcp/templates/dashboard.html")
+        cls.dashboard = source_lookup.dashboard_source()
 
     def _between(self, start, end):
         i = self.dashboard.find(start)
