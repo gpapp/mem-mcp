@@ -185,7 +185,7 @@ class ModelRoleRoutingTests(unittest.TestCase):
                         msg="scope classification must use SMALL_MODEL")
 
     def test_merge_uses_large_and_live_uses_small_model(self):
-        gui = self._call_sites("src/mem_mcp/api/gui.py")
+        gui = self._call_sites("src/mem_mcp/api/routes_memories.py")
         mcp = self._call_sites("src/mem_mcp/api/mcp_tools.py")
         self.assertTrue(any("model=mem.LARGE_MODEL" in c or "model=LARGE_MODEL" in c for c in gui),
                         msg="merge draft must use LARGE_MODEL")
