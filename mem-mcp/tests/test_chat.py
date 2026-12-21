@@ -286,6 +286,73 @@ class PromptAndLimitsTests(unittest.TestCase):
         b = chat_manager.build_system_prompt(chat_manager.Scope(), "2026-12-21T13:05:00+01:00")
         self.assertEqual(a, b)
 
+    def test_the_transcript_starts_at_the_last_marker(self):
+        text = chat_manager.compact_transcript([
+            {"role": "user", "content": "old question"},
+            {"role": "assistant", "content": "old answer"},
+            {"role": "compact", "content": "old summary"},
+            {"role": "user", "content": "new question"},
+            {"role": "assistant", "content": "new answer"},
+        ])
+        self.assertNotIn("old question", text)
+        self.assertNotIn("old answer", text)
+        self.assertIn("PREVIOUS SUMMARY:\nold summary", text)
+        self.assertIn("USER:\nnew question", text)
+        self.assertIn("ASSISTANT:\nnew answer", text)
+        self.assertEqual(chat_manager.compact_transcript([{"role": "user", "content": "q"}]),
+                         "USER:\nq")
+
+    def test_the_transcript_keeps_tool_lines_with_their_own_caps(self):
+        text = chat_manager.compact_transcript([{
+            "role": "assistant", "content": "A",
+            "steps": [{"tool": f"t{i}", "result": "y" * 1600} for i in range(10)]}])
+        self.assertEqual(text.count("[Tool "), 8)          # MAX_COMPACT_STEPS
+        self.assertIn("y" * 1500, text)                     # MAX_COMPACT_STEP_CHARS
+        self.assertNotIn("y" * 1501, text)
+        self.assertNotIn("t0 returned", text)               # oldest dropped
+
+    def test_the_transcript_is_bounded_by_chars_and_messages(self):
+        long_text = chat_manager.compact_transcript(
+            [{"role": "user", "content": f"m{i} " + "z" * 1000} for i in range(300)])
+        self.assertLessEqual(len(long_text), chat_manager.MAX_COMPACT_TOTAL_CHARS + 2000)
+        self.assertIn("m299", long_text)                    # newest kept
+        self.assertNotIn("m0 ", long_text)                  # oldest dropped first
+        many = chat_manager.compact_transcript(
+            [{"role": "user", "content": "small"} for _ in range(500)])
+        self.assertEqual(many.count("USER:"), chat_manager.MAX_COMPACT_MESSAGES)
+
+    def test_a_marker_becomes_one_context_turn_and_drops_earlier_turns(self):
+        turns = chat_manager.sanitize_history([
+            {"role": "user", "content": "old"},
+            {"role": "compact", "content": "S"},
+            {"role": "user", "content": "new"}])
+        self.assertEqual([t["role"] for t in turns], ["user", "user"])
+        self.assertTrue(turns[0]["content"].startswith(chat_manager.COMPACT_PREFIX))
+        self.assertIn("S", turns[0]["content"])
+        self.assertEqual(turns[1]["content"], "new")
+
+    def test_the_last_marker_wins(self):
+        turns = chat_manager.sanitize_history([
+            {"role": "compact", "content": "first"},
+            {"role": "user", "content": "u"},
+            {"role": "compact", "content": "second"}])
+        text = "\n".join(t["content"] for t in turns)
+        self.assertNotIn("first", text)
+        self.assertIn("second", text)
+
+    def test_the_marker_survives_a_full_budget(self):
+        history = [{"role": "compact", "content": "S"}]
+        history += [{"role": "user", "content": "x" * 4000} for _ in range(12)]
+        turns = chat_manager.sanitize_history(history)
+        self.assertIn(chat_manager.COMPACT_PREFIX, turns[0]["content"])
+
+    def test_a_full_length_summary_is_not_truncated(self):
+        summary = "s" * chat_manager.MAX_COMPACT_SUMMARY_CHARS
+        turns = chat_manager.sanitize_history([{"role": "compact", "content": summary}])
+        self.assertTrue(turns[0]["content"].endswith("s"))
+        self.assertEqual(len(turns[0]["content"]),
+                         len(chat_manager.COMPACT_PREFIX) + chat_manager.MAX_COMPACT_SUMMARY_CHARS)
+
 
 class FakeGate:
     def __init__(self, blocked=False, registered=True):
@@ -451,6 +518,39 @@ class JobTests(unittest.TestCase):
         types = [e["type"] for e in _drain(job) if e]
         self.assertNotIn("usage", types)
 
+    def _run_compact(self, messages, factory):
+        job = self._job()
+        with mock.patch.object(chat_manager, "resolve_preset", return_value=("m", "http://m")), \
+             mock.patch.object(chat_manager, "_llm_timeout", return_value=300):
+            asyncio.run(chat_manager.run_compact_job(
+                job, user="alice", preset="small", messages=messages,
+                gate=FakeGate(), llm_factory=factory))
+        return job
+
+    def test_the_compact_job_folds_parts_and_streams_them(self):
+        prompts = []
+
+        class SummaryCall:
+            def __init__(self, **kwargs):
+                prompts.append(kwargs["prompt"])
+
+            async def run(self):
+                return "summary"
+
+        with mock.patch.object(chat_manager, "split_transcript",
+                               lambda text, budget: ["part1", "part2"]):
+            job = self._run_compact([{"role": "user", "content": "q" * 200000}], SummaryCall)
+        events = [e for e in _drain(job) if e]
+        self.assertEqual([e["type"] for e in events],
+                         ["compact-progress", "compact-progress", "summary", "done"])
+        self.assertEqual([e["part"] for e in events[:2]], [1, 2])
+        self.assertIn("part2", prompts[1])        # the second call folds the first summary in
+
+    def test_an_empty_conversation_is_an_error_not_a_summary(self):
+        job = self._run_compact([{"role": "user", "content": "  "}], FakeCall)
+        types = [e["type"] for e in _drain(job) if e]
+        self.assertEqual(types, ["error", "done"])
+
 
 import os
 import subprocess
@@ -580,6 +680,23 @@ class RouteTests(unittest.TestCase):
              mock.patch.object(chat_manager, "resolve_preset", return_value=("m", "http://m")):
             response = self.client.post("/api/chat/messages",
                                         json={"message": "hi", "preset": "small", "clientId": "c1"})
+        self.assertEqual(response.status_code, 200)
+        job_id = response.json()["jobId"]
+        self.assertIn(job_id, chat_manager.JOBS)
+        chat_manager.drop_job(job_id)
+
+    def test_compact_needs_messages(self):
+        response = self.client.post("/api/chat/compact", json={"messages": []})
+        self.assertEqual(response.status_code, 400)
+
+    def test_compact_creates_a_job(self):
+        async def fake_run(*args, **kwargs):
+            return None
+        with mock.patch.object(chat_manager, "run_compact_job", fake_run), \
+             mock.patch.object(chat_manager, "resolve_preset", return_value=("m", "u")):
+            response = self.client.post("/api/chat/compact",
+                                        json={"preset": "small",
+                                              "messages": [{"role": "user", "content": "q"}]})
         self.assertEqual(response.status_code, 200)
         job_id = response.json()["jobId"]
         self.assertIn(job_id, chat_manager.JOBS)

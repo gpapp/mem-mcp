@@ -14,6 +14,7 @@ from call_context import MCP_CALL_USER
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 from llm_harness import LLMCall
+from prompts import load_prompt
 from pydantic import BaseModel
 from sse_starlette.sse import EventSourceResponse
 
@@ -247,31 +248,45 @@ MAX_HISTORY_STEPS = 3
 MAX_HISTORY_STEP_CHARS = 600
 MAX_HISTORY_TURN_CHARS = 6000
 MAX_TOOL_RESULT_CHARS = 6000
+# Compaction: the transcript sent to the summariser, and the summary stored
+# back into history as one marker turn.
+MAX_COMPACT_MESSAGES = 400
+MAX_COMPACT_TOTAL_CHARS = 200000
+MAX_COMPACT_STEPS = 8
+MAX_COMPACT_STEP_CHARS = 1500
+COMPACT_TARGET_CHARS = 3000
+MAX_COMPACT_SUMMARY_CHARS = 3900
+COMPACT_PREFIX = "[Compacted context from earlier]\n"
 # The chat window, in tokens. Must track OLLAMA_CONTEXT_LENGTH like
 # MEM_MERGE_CONTEXT_TOKENS does - see .env.example.
 CHAT_CONTEXT_TOKENS = int(os.getenv("MEM_CHAT_CONTEXT_TOKENS") or 16332)
+COMPACT_SYSTEM_PROMPT = load_prompt("chat/compact-system")
 
 
-def _fold_steps(steps) -> str:
+def _fold_steps(steps, max_steps=MAX_HISTORY_STEPS,
+                max_step_chars=MAX_HISTORY_STEP_CHARS) -> str:
     """Earlier tool rounds, one compact line each - the next turn's memory of them.
 
     The fold format is a prompt-visible contract: a fixed preamble marks the
     block as data, and each round is headed ``[Tool <name> returned]``. Tool
     output text is neutralised to ``[tool `` so a result can never reproduce
     that exact header and impersonate a genuine round.
+
+    The caps are parameters because the compaction transcript keeps more (and
+    longer) rounds than next-turn history does, sharing this one format.
     """
     if not isinstance(steps, list):
         return ""
     kept = []
-    for step in steps[-MAX_HISTORY_STEPS:]:
+    for step in steps[-max_steps:]:
         if not isinstance(step, dict):
             continue
         tool, result = step.get("tool"), step.get("result")
         if not isinstance(tool, str) or not tool or not isinstance(result, str) or not result:
             continue
         result = result.replace("[Tool ", "[tool ")
-        if len(result) > MAX_HISTORY_STEP_CHARS:
-            result = result[:MAX_HISTORY_STEP_CHARS] + "…"
+        if len(result) > max_step_chars:
+            result = result[:max_step_chars] + "…"
         kept.append(f"[Tool {tool} returned]\n{result}")
     if not kept:
         return ""
@@ -280,8 +295,16 @@ def _fold_steps(steps) -> str:
 
 
 def sanitize_history(history) -> list[dict]:
+    marker = None
+    entries = list(history or [])
+    indexes = [i for i, e in enumerate(entries)
+               if isinstance(e, dict) and e.get("role") == "compact"
+               and isinstance(e.get("content"), str) and e["content"].strip()]
+    if indexes:
+        marker = entries[indexes[-1]]
+        entries = entries[indexes[-1] + 1:]
     cleaned = []
-    for turn in history or []:
+    for turn in entries:
         if not isinstance(turn, dict):
             continue
         role, content = turn.get("role"), turn.get("content")
@@ -305,7 +328,45 @@ def sanitize_history(history) -> list[dict]:
             break
         kept.append(turn)
         total += len(turn["content"])
-    return list(reversed(kept))
+    final = list(reversed(kept))
+    if marker:
+        # The marker is the compaction's whole value, so it sits outside the
+        # turn/char budget: inside it, the marker is the first thing evicted and
+        # the compaction is silently undone. Its own cap keeps the worst case
+        # bounded.
+        context = {"role": "user",
+                   "content": (COMPACT_PREFIX + marker["content"].strip())[:MAX_HISTORY_CHARS]}
+        return [context] + final
+    return final
+
+
+def compact_transcript(messages) -> str:
+    """The conversation to summarise: after the last marker, bounded, with tool lines."""
+    entries = [m for m in messages or []
+               if isinstance(m, dict) and m.get("role") in ("user", "assistant", "compact")
+               and isinstance(m.get("content"), str) and m["content"].strip()]
+    start = max([i for i, m in enumerate(entries) if m["role"] == "compact"] or [0])
+    entries = entries[start:]
+    kept, total = [], 0
+    for entry in reversed(entries):
+        size = len(entry["content"]) + (len(json.dumps(entry.get("steps"))) if entry.get("steps") else 0)
+        if kept and (len(kept) >= MAX_COMPACT_MESSAGES or total + size > MAX_COMPACT_TOTAL_CHARS):
+            break
+        kept.append(entry)
+        total += size
+    lines = []
+    for entry in reversed(kept):
+        role, content = entry["role"], entry["content"].strip()
+        if role == "compact":
+            lines.append("PREVIOUS SUMMARY:\n" + content[:MAX_COMPACT_SUMMARY_CHARS])
+        elif role == "user":
+            lines.append("USER:\n" + content[:MAX_MESSAGE_CHARS])
+        else:
+            text = "ASSISTANT:\n" + content
+            folded = _fold_steps(entry.get("steps"),
+                                 MAX_COMPACT_STEPS, MAX_COMPACT_STEP_CHARS)
+            lines.append(text + ("\n\n" + folded if folded else ""))
+    return "\n\n".join(lines)
 
 
 def cap_result(text: str) -> str:
@@ -480,6 +541,80 @@ async def run_chat_job(job, *, user, message, preset, scope, history,
         job.finish()
 
 
+async def run_compact_job(job, *, user, preset, messages, gate=None, llm_factory=None):
+    """Summarise a long conversation into one marker the chat can continue from."""
+    gate = gate if gate is not None else _live_gate()
+    factory = llm_factory or LLMCall
+    token = MCP_CALL_USER.set(user)
+
+    def _cancel():
+        if job.task is not None:
+            job.task.cancel()
+
+    try:
+        model, base_url = resolve_preset(preset)
+        if gate.blocks_work(user):
+            job.emit({"type": "blocked",
+                      "message": "Live notes is recording; chat waits until it stops."})
+            return
+        if not gate.register_llm_cancel(user, _cancel):
+            job.emit({"type": "blocked",
+                      "message": "Live notes is recording; chat waits until it stops."})
+            return
+        transcript = compact_transcript(messages)
+        if not transcript.strip():
+            job.emit({"type": "error", "message": "There is nothing to compact yet."})
+            return
+        room = max(1000, CHAT_CONTEXT_TOKENS * 3 - len(COMPACT_SYSTEM_PROMPT) - 4000)
+        parts = split_transcript(transcript, room)
+        summary = ""
+        for index, part in enumerate(parts, 1):
+            job.emit({"type": "compact-progress", "part": index, "parts": len(parts)})
+            call = factory(prompt=build_compact_prompt(part, summary),
+                           system=COMPACT_SYSTEM_PROMPT, model=model, base_url=base_url,
+                           options={"temperature": 0.2}, num_predict=1200,
+                           timeout=_llm_timeout(), label="chat-compact")
+            summary = (await call.run() or "").strip()
+        if not summary:
+            job.emit({"type": "error", "message": "The model returned an empty summary."})
+            return
+        job.emit({"type": "summary", "markdown": summary[:MAX_COMPACT_SUMMARY_CHARS]})
+    except asyncio.CancelledError:
+        job.emit({"type": "error", "message": "Stopped."})
+        raise
+    except Exception as exc:
+        logger.exception("Chat compact job %s failed", job.id)
+        job.emit({"type": "error", "message": str(exc)})
+    finally:
+        MCP_CALL_USER.reset(token)
+        gate.clear_llm_cancel(user, _cancel)
+        job.emit({"type": "done"})
+        job.finish()
+
+
+def split_transcript(text, budget) -> list:
+    """Whole lines packed into parts of at most `budget` characters."""
+    parts, current, size = [], [], 0
+    for line in text.splitlines(keepends=True):
+        if current and size + len(line) > budget:
+            parts.append("".join(current))
+            current, size = [], 0
+        current.append(line)
+        size += len(line)
+    if current:
+        parts.append("".join(current))
+    return parts or [""]
+
+
+def build_compact_prompt(transcript, previous_summary="") -> str:
+    parts = []
+    if previous_summary:
+        parts.append("Summary of the conversation so far:\n" + previous_summary)
+    parts.append(f"Target length: about {COMPACT_TARGET_CHARS} characters.")
+    parts.append("Conversation:\n" + transcript)
+    return "\n\n".join(parts)
+
+
 JOBS: dict[str, ChatJob] = {}
 JOB_TTL_SECONDS = 600
 MAX_MESSAGE_CHARS = 8000
@@ -492,6 +627,11 @@ class ChatMessageRequest(BaseModel):
     contextId: Optional[str] = None
     history: list[dict] = []
     contextTime: Optional[str] = None
+
+
+class ChatCompactRequest(BaseModel):
+    messages: list[dict] = []
+    preset: str = "small"
 
 
 def create_job(user: str) -> ChatJob:
@@ -590,6 +730,21 @@ def register_chat_routes(web_app, require_user, current_user, list_clients=None)
         job.task = asyncio.create_task(run_chat_job(
             job, user=user, message=message, preset=body.preset,
             scope=scope, history=body.history, context_time=body.contextTime))
+        return JSONResponse({"jobId": job.id})
+
+    @web_app.post("/api/chat/compact")
+    async def compact(request: Request, payload: ChatCompactRequest):
+        user = require_user(request)
+        if not payload.messages:
+            raise HTTPException(status_code=400, detail="There is nothing to compact yet.")
+        try:
+            resolve_preset(payload.preset)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        job = create_job(user)
+        job.task = asyncio.create_task(run_compact_job(
+            job, user=user, preset=payload.preset, messages=payload.messages))
+        sweep_jobs(time.monotonic())
         return JSONResponse({"jobId": job.id})
 
     @web_app.get("/api/chat/jobs/{job_id}/events")
