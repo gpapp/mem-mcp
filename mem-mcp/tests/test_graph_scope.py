@@ -607,7 +607,7 @@ class GraphScopeParamTests(unittest.TestCase):
             self.html = handle.read()
         with open(FACT_MANAGER, "r", encoding="utf-8") as handle:
             self.fm = handle.read()
-        with open(os.path.join(HERE, "src/mem_mcp/api/gui.py"), "r", encoding="utf-8") as handle:
+        with open(os.path.join(HERE, "src/mem_mcp/api/routes_graph.py"), "r", encoding="utf-8") as handle:
             self.gui = handle.read()
 
     def _app_script(self):
