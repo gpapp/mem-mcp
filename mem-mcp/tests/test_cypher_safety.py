@@ -22,6 +22,8 @@ import unittest
 from matching_utils import MergeDraftTooLarge
 from prompts import load_prompt
 
+import source_lookup
+
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # A FOREACH declares its variable:  FOREACH (thing IN <list> | <body>)
@@ -733,8 +735,8 @@ class MergeDraftBudgetTests(unittest.TestCase):
     """
 
     def setUp(self):
-        with open(os.path.join(HERE, "src/mem_mcp/api/gui.py"), encoding="utf-8") as handle:
-            self.src = handle.read()
+        self.src = source_lookup.read("src/mem_mcp/api/routes_memories.py")
+        self.gui_src = source_lookup.read("src/mem_mcp/api/gui.py")
         self.tree = ast.parse(self.src)
         self.draft = next(
             n for n in ast.walk(self.tree)
@@ -785,7 +787,7 @@ class MergeDraftBudgetTests(unittest.TestCase):
         )
         self.assertNotRegex(
             self.src, r"num_predict\s*=\s*\d",
-            msg="a literal num_predict is back in gui.py",
+            msg="a literal num_predict is back in routes_memories.py",
         )
         self.assertNotIn(
             "MERGE_DRAFT_NUM_PREDICT", self.src,
@@ -920,7 +922,7 @@ class MergeDraftBudgetTests(unittest.TestCase):
         context is what keeps them from disagreeing, which is the failure a
         user sees as "the UI allows 20 and the server refuses it".
         """
-        self.assertIn('ctx["MERGE_MAX_CLUSTER"] = MERGE_MAX_CLUSTER', self.src)
+        self.assertIn('ctx["MERGE_MAX_CLUSTER"] = MERGE_MAX_CLUSTER', self.gui_src)
         with open(os.path.join(HERE, "templates", "dashboard.html"), encoding="utf-8") as handle:
             html = handle.read()
         self.assertIn('max="{{MERGE_MAX_CLUSTER}}"', html)
@@ -936,9 +938,10 @@ class MergeDraftEndpointTests(unittest.TestCase):
 
     The other two suites check the arithmetic and the call site separately, and
     neither sees what the endpoint hands the model or what a user gets back when
-    the selection is too big. Both are properties of running it. gui.py cannot be
-    imported here (httpx, the drivers, FastAPI), so the function is lifted out
-    of the source with ast.get_source_segment and executed against stubs.
+    the selection is too big. Both are properties of running it. The route module
+    cannot be imported here (httpx, the drivers, FastAPI), so the function is
+    lifted out of the source with ast.get_source_segment and executed against
+    stubs.
 
     This is the test that would have caught the original defect: at 4,000 fixed
     output tokens a twelve-record selection was served a budget below what the
@@ -958,8 +961,7 @@ class MergeDraftEndpointTests(unittest.TestCase):
 
     def _runner(self, text_chars, category="Notes"):
         """Exec the lifted endpoint; returns (run, calls)."""
-        with open(os.path.join(HERE, "src/mem_mcp/api/gui.py"), encoding="utf-8") as handle:
-            source = handle.read()
+        source = source_lookup.read("src/mem_mcp/api/routes_memories.py")
         tree = ast.parse(source)
         func = next(
             n for n in ast.walk(tree)
@@ -1014,7 +1016,7 @@ class MergeDraftEndpointTests(unittest.TestCase):
         # The route decorator comes with the lifted source and refers to the
         # FastAPI app; it has no bearing on what the function does.
         func.decorator_list = []
-        exec(compile(ast.Module(body=[func], type_ignores=[]), "src/mem_mcp/api/gui.py", "exec"),
+        exec(compile(ast.Module(body=[func], type_ignores=[]), "src/mem_mcp/api/routes_memories.py", "exec"),
              namespace)
         endpoint = namespace["api_generate_duplicate_draft"]
         return endpoint, calls

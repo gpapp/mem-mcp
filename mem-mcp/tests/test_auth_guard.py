@@ -1114,7 +1114,7 @@ class AdminGuardTests(unittest.TestCase):
         whole feature, and a handler that quietly reverts to _require_user
         would leave the tab visible to every account with no error anywhere.
         """
-        source = source_lookup.read("src/mem_mcp/api/gui.py")
+        source = source_lookup.api_source()
         tree = ast.parse(source)
         for node in ast.walk(tree):
             if not isinstance(node, ast.AsyncFunctionDef):
