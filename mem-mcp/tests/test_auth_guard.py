@@ -1087,7 +1087,7 @@ class AdminGuardTests(unittest.TestCase):
             "mem": types.SimpleNamespace(is_admin_user=lambda u: bool(admin_user) and u == admin_user),
             "_require_user": lambda request: request.session.get("user"),
         }
-        return _lift("src/mem_mcp/api/gui.py", "_require_admin", namespace)
+        return source_lookup.lift("src/mem_mcp/api/deps.py", "_require_admin", namespace)
 
     def test_a_non_admin_is_refused_with_a_reason(self):
         guard = self._guard("root")
@@ -1177,7 +1177,7 @@ class UserTableTests(unittest.TestCase):
             "list_htpasswd_users": lambda: list(htpasswd),
             "seen": seen,
         }
-        _lift("src/mem_mcp/api/gui.py", "_user_table", namespace)
+        source_lookup.lift("src/mem_mcp/api/deps.py", "_user_table", namespace)
         seen.append(namespace["_user_table"]())
         return seen[-1]
 
@@ -1514,7 +1514,7 @@ class ApiAuthTests(unittest.TestCase):
         cls.check = staticmethod(_lift("src/mem_mcp/api/gui.py", "_check_session_auth", ns))
         # staticmethod, or `self.user` binds it and every call arrives with
         # an extra self -- the same trap as HeaderPrecedenceTests.extract.
-        cls.user = staticmethod(_lift("src/mem_mcp/api/gui.py", "_user", ns))
+        cls.user = staticmethod(source_lookup.lift("src/mem_mcp/api/deps.py", "_user", ns))
         ns2 = dict(ns)
         ns2["_check_session_auth"] = cls.check
         cls.auth_guard = staticmethod(
