@@ -18,10 +18,14 @@ import re
 import unittest
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "templates", "dashboard.html")
+# The stylesheet moved out of dashboard.html into its own template, served
+# through the dashboard asset route, so the CSS assertions read it from there.
+# SOURCE stays the page: the markup and JS assertions below still look in it.
+STYLESHEET = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "templates", "dashboard.css")
 
-# The file is CRLF; normalise to \n so the patterns below stay readable.
+# The files are CRLF; normalise to \n so the patterns below stay readable.
 SOURCE = open(TEMPLATE, "rb").read().decode("utf-8").replace("\r\n", "\n")
-CSS = re.search(r"<style>(.*?)</style>", SOURCE, re.S).group(1)
+CSS = open(STYLESHEET, "rb").read().decode("utf-8").replace("\r\n", "\n")
 
 
 def _strip_comments(css):

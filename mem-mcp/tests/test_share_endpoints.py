@@ -804,7 +804,8 @@ class ShareDialogTests(unittest.TestCase):
         self.assertIn('onclick="closeShareDialog()"', foot,
                       msg="the footer is where Close belongs, and it was "
                           "parked mid-dialog where it read as a form field")
-        foot_css = self.src[self.src.index(".share-modal-foot {"):]
+        css = _read("mem-mcp/templates/dashboard.css")
+        foot_css = css[css.index(".share-modal-foot {"):]
         foot_css = foot_css[:foot_css.index("}")]
         self.assertIn("justify-content: flex-end", foot_css,
                       msg="the footer must right-align its Close button")
@@ -1049,8 +1050,9 @@ class ShareDialogContentsTests(unittest.TestCase):
 
     @staticmethod
     def _css():
-        return "\n".join(re.findall(r"<style[^>]*>(.*?)</style>", _read(
-            "mem-mcp/templates/dashboard.html"), re.S))
+        # The stylesheet lives in its own template since the dashboard split
+        # (it was the inline <style> block of dashboard.html).
+        return _read("mem-mcp/templates/dashboard.css")
 
     @staticmethod
     def _rules_naming(css, selector_fragment):
