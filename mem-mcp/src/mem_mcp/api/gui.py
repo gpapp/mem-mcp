@@ -18,6 +18,22 @@ User identity is extracted from the incoming request's Basic-Auth header
 or common proxy headers – identical logic to the MCP server.
 """
 
+# ---------------------------------------------------------------------------
+# Re-export facade -- temporary scaffolding for the gui.py split.
+#
+# No api module imports gui.py (the direction is routes_* -> deps / auth /
+# middleware -> domain modules), but a few names still have outside readers, so
+# gui.py re-exports them from their real homes:
+#
+#   web_app                  defined here
+#   McpAuthGuard             auth.py        (server.py)
+#   assert_middleware_order  middleware.py  (server.py)
+#
+# The grouped imports below also keep their names visible from gui.py for the
+# routes that remain here. Remove an entry once nothing reads it from gui.py
+# any more; do not add new ones.
+# ---------------------------------------------------------------------------
+
 import os
 import base64
 import logging

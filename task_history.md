@@ -5,6 +5,34 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Monolith refactor: the gui.py split
+
+**Why.** `api/gui.py` had grown to 5,343 lines and 128 routes -- app creation,
+middleware, auth and every REST domain in one file -- so any change was read
+against all of it. The monolith entry in `tasks.md` (agreed 2026-12-21, after
+chat) covered both `gui.py` and `dashboard.html`; this is the gui.py half.
+
+**What shipped.** `gui.py` is now the composition root (about 300 lines):
+`web_app`, the Jinja `templates` environment, one `install_middleware(web_app)`
+call, the fixed-order `include_router` calls, the `/`, `/gui`, favicon and
+live-worklet page/assets, and a documented re-export facade. Routes live in
+`routes_memories.py`, `routes_diary.py`, `routes_clients.py`,
+`routes_registers.py`, `routes_graph.py`, `routes_sharing.py`,
+`routes_admin.py`, `routes_backup.py` and `routes_live.py`; shared
+infrastructure in `deps.py`, `auth.py` and `middleware.py`. Pure moves -- paths,
+methods and response classes verbatim, no api module imports `gui.py` -- pinned
+by `tests/test_route_table.py`: the 128-route (method, path) multiset plus
+registration-order shadowing, read from source because the modules need
+fastapi. `AGENTS.md`'s source layout lists the new api modules.
+
+**Verification.** Full focused suite (`MEM_REGISTRATION_ENABLED` neutralised):
+`Ran 2447 tests / OK`; `py_compile` and the whitespace diff check clean. Built
+over sixteen plan tasks on the `monolith-refactor` branch; the last code commit
+is `71a044f` and this entry moved in the finishing commit
+`api: finish the gui.py split - docs and facade audit`.
+
+---
+
 # Chat with my data
 
 **Why.** The dashboard only offered fixed registers; there was no way to ask the

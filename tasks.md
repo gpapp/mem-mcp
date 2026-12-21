@@ -28,8 +28,8 @@ not written to match the implementation.
 
 ---
 
-## Monolith refactor (after chat, agreed 2026-12-21)
+## Monolith refactor: dashboard.html (after chat, agreed 2026-12-21)
 
-Split `templates/dashboard.html` (10,195 lines) and `api/gui.py` (5,337 lines)
-into modules. Needs its own design before any code: every tab is at risk.
-Order agreed with the user: chat feature first, then this.
+Split `templates/dashboard.html` (10,195 lines) into modules. Needs its own
+design before any code: every tab is at risk. The `api/gui.py` half shipped --
+see `task_history.md`.
