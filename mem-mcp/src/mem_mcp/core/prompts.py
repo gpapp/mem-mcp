@@ -4,6 +4,10 @@ Prompt prose lives in templates/prompts/<area>/<name>.md so it can be
 edited and diffed without touching Python. They are shipped assets
 (Dockerfile `COPY . .`) read once at import, so a missing file fails at
 boot, not mid-request.
+
+A prompt that genuinely ends with a newline is stored with a blank line
+at end of file (the loader strips exactly one editor newline), which is
+why the repo's whitespace check runs with `-blank-at-eof` - see AGENTS.md.
 """
 
 import os

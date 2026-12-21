@@ -43,7 +43,7 @@ cd mem-mcp
 python3 -m unittest -v tests.test_matching_regressions tests.test_embedding_reliability tests.test_chunking tests.test_cypher_safety tests.test_backup_compression tests.test_people_extraction tests.test_graph_scope tests.test_mobile_layout tests.test_llm_reliability tests.test_llm_harness tests.test_env_wiring tests.test_status_monitor tests.test_sessions tests.test_auth_guard tests.test_google_auth tests.test_registration tests.test_vault_migration tests.test_sharing tests.test_share_endpoints tests.test_sharing_readpaths tests.test_live_notes tests.test_live_transcript tests.test_skill_catalogue tests.test_action_items tests.test_briefing tests.test_roster tests.test_model_bench tests.test_decision_log tests.test_timeline tests.test_deliverables tests.test_asr_corrections tests.test_docs_trees tests.test_prompts
 ```
 
-Run `git -c core.whitespace=cr-at-eol diff --check` after documentation or code edits (the `cr-at-eol` avoids false positives on the CRLF files). The suites use pure helpers and fake callbacks so they do not require Neo4j, Qdrant, or Ollama, and none imports a DB driver.
+Run `git -c core.whitespace=cr-at-eol,-blank-at-eof diff --check` after documentation or code edits (the `cr-at-eol` avoids false positives on the CRLF files, and `-blank-at-eof` allows the prompt files under `templates/prompts/` that deliberately end with a blank line to reproduce a prompt ending in a newline). The suites use pure helpers and fake callbacks so they do not require Neo4j, Qdrant, or Ollama, and none imports a DB driver.
 
 **A test of a helper is not a test of its call site.** Whenever a bug is a wrong call rather than a wrong function, pin the call. See [`docs/focused-tests.md`](docs/focused-tests.md).
 
