@@ -80,13 +80,14 @@
   border-radius: 10px; padding: .5rem .75rem; max-width: 75%;
   white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-msg-assistant { max-width: 85%; }
-.chat-step { font-size: .8rem; opacity: .85; }
+.chat-step { font-size: .8rem; }
 .chat-step-toggle { display: block; width: 100%; padding: 0; border: none;
   background: none; color: var(--primary); cursor: pointer; text-align: left;
   font: inherit; line-height: 1.35; }
 .chat-step-toggle:hover { text-decoration: underline; }
 .chat-step-body { margin: .35rem 0 0; padding: .5rem .6rem; max-height: 16rem;
-  overflow: auto; background: var(--bg); border: 1px solid var(--border);
+  overflow: auto; background: var(--bg); color: var(--text);
+  border: 1px solid var(--border);
   border-radius: 6px; font-size: .75rem; white-space: pre-wrap;
   overflow-wrap: anywhere; }
 .chat-thinking { color: var(--muted); font-style: italic; }

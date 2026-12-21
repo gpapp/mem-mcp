@@ -446,7 +446,8 @@ class JobTests(unittest.TestCase):
         kwargs = FakeCall.instances[0].kwargs
         self.assertEqual(kwargs["max_rounds"], 4)
         self.assertEqual(kwargs["label"], "chat")
-        self.assertEqual(kwargs["options"], {"temperature": 0.2})
+        self.assertEqual(kwargs["options"],
+                         {"temperature": 0.2, "num_ctx": chat_manager.CHAT_CONTEXT_TOKENS})
         self.assertEqual(kwargs["num_predict"], 1200)
         self.assertEqual(len(kwargs["tools"]), 6)
         self.assertEqual(kwargs["history_seed"], [{"role": "user", "content": "earlier"}])
