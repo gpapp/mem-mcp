@@ -922,7 +922,23 @@ class MergeDraftBudgetTests(unittest.TestCase):
         context is what keeps them from disagreeing, which is the failure a
         user sees as "the UI allows 20 and the server refuses it".
         """
-        self.assertIn('ctx["MERGE_MAX_CLUSTER"] = MERGE_MAX_CLUSTER', self.gui_src)
+        context = next(
+            n for n in ast.walk(ast.parse(self.gui_src))
+            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and n.name == "dashboard_context"
+        )
+        entries = {
+            key.value: value
+            for node in ast.walk(context) if isinstance(node, ast.Dict)
+            for key, value in zip(node.keys, node.values)
+            if isinstance(key, ast.Constant)
+        }
+        self.assertIn("MERGE_MAX_CLUSTER", entries,
+                      msg="the dashboard context must carry the cap")
+        self.assertEqual(
+            ast.unparse(entries["MERGE_MAX_CLUSTER"]), "MERGE_MAX_CLUSTER",
+            msg="the template context must read the server's constant, not a literal",
+        )
         with open(os.path.join(HERE, "templates", "dashboard.html"), encoding="utf-8") as handle:
             html = handle.read()
         self.assertIn('max="{{MERGE_MAX_CLUSTER}}"', html)
