@@ -1,0 +1,60 @@
+<div id="share-overlay" class="share-overlay" hidden>
+  <div class="share-modal" role="dialog" aria-modal="true" aria-labelledby="share-title">
+    <div class="share-modal-head">
+      <h3 id="share-title">Share</h3>
+      <button class="share-x" onclick="closeShareDialog()" title="Close" aria-label="Close">&#10005;</button>
+    </div>
+    <div class="share-modal-body">
+
+      <div class="share-section">
+        <h4>Create a share link</h4>
+        <div class="share-row">
+          <label for="share-perm">Permission</label>
+          <select id="share-perm">
+            <option value="read">Read only</option>
+            <option value="write">Read &amp; write</option>
+          </select>
+        </div>
+        <div class="share-row">
+          <label for="share-days">Expires in (days)</label>
+          <input id="share-days" type="number" min="1" placeholder="30">
+        </div>
+        <div class="share-row">
+          <label for="share-uses">Max uses</label>
+          <input id="share-uses" type="number" min="1" placeholder="unlimited">
+        </div>
+        <button class="btn btn-primary btn-sm" id="share-create-btn" onclick="createShareLink()">Create link</button>
+        <p class="share-hint">The link is shown once. Blank expiry means it never expires; you can revoke it any time.</p>
+        <div id="share-result" class="share-result" hidden></div>
+      </div>
+
+      <div class="share-section">
+        <h4>Add a recipient directly</h4>
+        <div class="share-row">
+          <input id="share-add-user" type="text" placeholder="account name" autocomplete="off">
+          <select id="share-add-perm">
+            <option value="read">Read only</option>
+            <option value="write">Read &amp; write</option>
+          </select>
+          <button class="btn btn-sm" id="share-add-btn" onclick="addShareGrant()">Add recipient</button>
+        </div>
+        <p class="share-hint">For someone who already has an account here. No link needed.</p>
+      </div>
+
+      <div class="share-section">
+        <h4>Recipients</h4>
+        <div id="share-grants-list"></div>
+      </div>
+
+      <div class="share-section">
+        <h4>Links</h4>
+        <div id="share-links-list"></div>
+      </div>
+
+    </div>
+    <div class="share-modal-foot">
+      <span id="share-status" class="share-status"></span>
+      <button class="btn" onclick="closeShareDialog()">Close</button>
+    </div>
+  </div>
+</div>

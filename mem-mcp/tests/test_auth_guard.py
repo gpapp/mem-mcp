@@ -696,7 +696,10 @@ class WiringTests(unittest.TestCase):
 
     def test_no_page_can_still_print_a_password(self):
         for name in ("dashboard", "landing"):
-            source = _read("templates", f"{name}.html")
+            # The dashboard is an entry template: its pages live in
+            # partials/, so the expanded source is what must be scanned.
+            source = (source_lookup.dashboard_source() if name == "dashboard"
+                      else _read("templates", f"{name}.html"))
             self.assertNotIn("AUTH_PASS", source,
                              f"{name}.html still renders a password")
             self.assertNotIn("AUTH_BASE64", source,

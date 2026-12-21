@@ -145,7 +145,11 @@ class DashboardRenderTests(unittest.TestCase):
         for name in sorted(os.listdir(TEMPLATES)):
             if not name.endswith(".html"):
                 continue
-            src = _read(os.path.join(TEMPLATES, name))
+            # The dashboard is an entry template: its page sections and
+            # overlays live in partials/, so scanning dashboard.html alone
+            # would miss a doubled brace in any of them.
+            src = (source_lookup.dashboard_source() if name == "dashboard.html"
+                   else _read(os.path.join(TEMPLATES, name)))
             for expr in _JINJA_EXPR.findall(src):
                 if not re.fullmatch(r"\s*[A-Za-z_][A-Za-z0-9_]*\s*", expr):
                     line = src[:src.find("{{" + expr)].count("\n") + 1

@@ -759,7 +759,7 @@ class ShareDialogTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.src = _read("mem-mcp/templates/dashboard.html")
+        cls.src = source_lookup.dashboard_source()
 
     def _dialog_js(self) -> str:
         """The dialog code, read from the block that actually executes.
@@ -1038,7 +1038,7 @@ class ShareDialogContentsTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.src = _read("mem-mcp/templates/dashboard.html")
+        cls.src = source_lookup.dashboard_source()
 
     def _rendered(self):
         import jinja2

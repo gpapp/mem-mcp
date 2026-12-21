@@ -8460,96 +8460,9 @@ let contextMenu = null;
     }, 'Access revoked');
   }
 </script>
-<!-- ASR mishear corrections panel. This is deliberately outside every `.page`:
-     the same panel opens from the live toolbar and from a client card's edit
-     row, and `.page { display: none }` hides descendants even when the popup's
-     own `.open` rule says `display: flex`. Nested inside #page-live the button
-     on the Clients tab opened into a page that was not showing, which looked
-     exactly like a button that did nothing. -->
-<div id="corrections-overlay" class="lc-overlay"
-     onclick="if (event.target === this) closeCorrections()">
-  <div class="lc-panel">
-    <div class="lc-head">
-      <h3>📖 Mishear corrections</h3>
-      <span id="corrections-client" style="font-size:.85rem;color:var(--muted);"></span>
-      <button class="btn btn-sm" onclick="closeCorrections()">Close</button>
-    </div>
-    <div class="lc-note" id="corrections-note"></div>
-    <div class="lc-add">
-      <input id="corrections-wrong" placeholder="heard as (Deutche Bank)">
-      <input id="corrections-right" placeholder="should be (Deutsche Bank)">
-      <button class="btn btn-sm btn-primary" onclick="addCorrection()">Add</button>
-    </div>
-    <div id="corrections-list" class="lc-list"></div>
-    <div class="lc-actions">
-      <button class="btn btn-sm" onclick="previewCorrections()">Preview changes</button>
-      <button class="btn btn-sm" id="corrections-apply"
-              onclick="applyCorrections()" disabled>Apply to existing records</button>
-    </div>
-    <div id="corrections-preview" class="lc-preview" hidden></div>
-  </div>
-</div>
+{% include "partials/corrections-overlay.html" %}
 
-<div id="share-overlay" class="share-overlay" hidden>
-  <div class="share-modal" role="dialog" aria-modal="true" aria-labelledby="share-title">
-    <div class="share-modal-head">
-      <h3 id="share-title">Share</h3>
-      <button class="share-x" onclick="closeShareDialog()" title="Close" aria-label="Close">&#10005;</button>
-    </div>
-    <div class="share-modal-body">
-
-      <div class="share-section">
-        <h4>Create a share link</h4>
-        <div class="share-row">
-          <label for="share-perm">Permission</label>
-          <select id="share-perm">
-            <option value="read">Read only</option>
-            <option value="write">Read &amp; write</option>
-          </select>
-        </div>
-        <div class="share-row">
-          <label for="share-days">Expires in (days)</label>
-          <input id="share-days" type="number" min="1" placeholder="30">
-        </div>
-        <div class="share-row">
-          <label for="share-uses">Max uses</label>
-          <input id="share-uses" type="number" min="1" placeholder="unlimited">
-        </div>
-        <button class="btn btn-primary btn-sm" id="share-create-btn" onclick="createShareLink()">Create link</button>
-        <p class="share-hint">The link is shown once. Blank expiry means it never expires; you can revoke it any time.</p>
-        <div id="share-result" class="share-result" hidden></div>
-      </div>
-
-      <div class="share-section">
-        <h4>Add a recipient directly</h4>
-        <div class="share-row">
-          <input id="share-add-user" type="text" placeholder="account name" autocomplete="off">
-          <select id="share-add-perm">
-            <option value="read">Read only</option>
-            <option value="write">Read &amp; write</option>
-          </select>
-          <button class="btn btn-sm" id="share-add-btn" onclick="addShareGrant()">Add recipient</button>
-        </div>
-        <p class="share-hint">For someone who already has an account here. No link needed.</p>
-      </div>
-
-      <div class="share-section">
-        <h4>Recipients</h4>
-        <div id="share-grants-list"></div>
-      </div>
-
-      <div class="share-section">
-        <h4>Links</h4>
-        <div id="share-links-list"></div>
-      </div>
-
-    </div>
-    <div class="share-modal-foot">
-      <span id="share-status" class="share-status"></span>
-      <button class="btn" onclick="closeShareDialog()">Close</button>
-    </div>
-  </div>
-</div>
+{% include "partials/share-overlay.html" %}
 
 </body>
 </html>
