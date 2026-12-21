@@ -3,6 +3,9 @@ import asyncio
 import unittest
 from unittest import mock
 
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
 import chat_manager
 import common
 
@@ -346,3 +349,111 @@ class FrontendTests(unittest.TestCase):
         result = subprocess.run(["node", "--check", os.path.join(here, "templates", "chat.js")],
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+
+class ScopeMatchTests(unittest.TestCase):
+    CLIENTS = [
+        {"id": "c1", "name": "Acme", "contexts": [{"id": "p1", "name": "Web"}]},
+        {"id": "c2", "name": "Other", "contexts": []},
+    ]
+
+    def test_ids_resolve_to_canonical_names(self):
+        scope = chat_manager.match_scope(self.CLIENTS, "c1", "p1")
+        self.assertEqual((scope.client, scope.context), ("Acme", "Web"))
+        self.assertEqual((scope.client_id, scope.context_id), ("c1", "p1"))
+
+    def test_client_without_project(self):
+        scope = chat_manager.match_scope(self.CLIENTS, "c1", None)
+        self.assertEqual((scope.client, scope.context), ("Acme", None))
+
+    def test_unknown_ids_are_refused(self):
+        for client_id, context_id in (("nope", None), ("c1", "nope"), ("c2", "p1"), (None, "p1")):
+            with self.assertRaises(ValueError):
+                chat_manager.match_scope(self.CLIENTS, client_id, context_id)
+
+
+class JobStoreTests(unittest.TestCase):
+    def test_foreign_job_reads_as_missing(self):
+        job = chat_manager.create_job("alice")
+        try:
+            self.assertIs(chat_manager.get_job(job.id, "alice"), job)
+            self.assertIsNone(chat_manager.get_job(job.id, "bob"))
+        finally:
+            chat_manager.drop_job(job.id)
+
+    def test_sweep_drops_old_finished_jobs_only(self):
+        old = chat_manager.create_job("alice")
+        old.created_at = 0.0
+        old.finish()
+        running = chat_manager.create_job("alice")
+        try:
+            chat_manager.sweep_jobs(now=chat_manager.JOB_TTL_SECONDS + 1)
+            self.assertNotIn(old.id, chat_manager.JOBS)
+            self.assertIn(running.id, chat_manager.JOBS)
+        finally:
+            chat_manager.drop_job(running.id)
+
+
+class RouteTests(unittest.TestCase):
+    def setUp(self):
+        app = FastAPI()
+        self.list_clients = lambda user: ScopeMatchTests.CLIENTS
+        chat_manager.register_chat_routes(
+            app, lambda request: "alice", lambda request: "alice",
+            list_clients=self.list_clients)
+        self.client = TestClient(app)
+
+    def test_models_endpoint(self):
+        with mock.patch.object(chat_manager, "chat_models", return_value=[{"id": "small"}]):
+            response = self.client.get("/api/chat/models")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"models": [{"id": "small"}]})
+
+    def test_message_validation(self):
+        for body in ({"message": "   "},
+                     {"message": "a" * (chat_manager.MAX_MESSAGE_CHARS + 1)},
+                     {"message": "hi", "preset": "huge"},
+                     {"message": "hi", "clientId": "nope"}):
+            self.assertEqual(self.client.post("/api/chat/messages", json=body).status_code, 400, body)
+
+    def test_valid_message_creates_a_job(self):
+        async def fake_run(*args, **kwargs):
+            return None
+        with mock.patch.object(chat_manager, "run_chat_job", fake_run), \
+             mock.patch.object(chat_manager, "resolve_preset", return_value=("m", "http://m")):
+            response = self.client.post("/api/chat/messages",
+                                        json={"message": "hi", "preset": "small", "clientId": "c1"})
+        self.assertEqual(response.status_code, 200)
+        job_id = response.json()["jobId"]
+        self.assertIn(job_id, chat_manager.JOBS)
+        chat_manager.drop_job(job_id)
+
+    def test_events_reject_a_foreign_job(self):
+        job = chat_manager.create_job("bob")
+        try:
+            self.assertEqual(self.client.get(f"/api/chat/jobs/{job.id}/events").status_code, 404)
+        finally:
+            chat_manager.drop_job(job.id)
+
+    def test_events_stream_drains_and_closes(self):
+        job = chat_manager.create_job("alice")
+        job.emit({"type": "answer", "content": "the answer"})
+        job.finish()
+        response = self.client.get(f"/api/chat/jobs/{job.id}/events")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("the answer", response.text)
+        self.assertNotIn(job.id, chat_manager.JOBS)
+
+    def test_cancel_rejects_a_foreign_job(self):
+        job = chat_manager.create_job("bob")
+        try:
+            self.assertEqual(self.client.post(f"/api/chat/jobs/{job.id}/cancel").status_code, 404)
+        finally:
+            chat_manager.drop_job(job.id)
+
+    def test_assets_are_served(self):
+        js = self.client.get("/api/chat/app.js")
+        self.assertEqual(js.status_code, 200)
+        self.assertEqual(js.headers["content-type"].split(";")[0], "application/javascript")
+        self.assertEqual(js.headers["cache-control"], "no-cache")
+        self.assertEqual(self.client.get("/api/chat/app.css").status_code, 200)

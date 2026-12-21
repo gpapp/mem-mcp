@@ -1,12 +1,20 @@
 """Chat with your data: read-only tool registry, model presets and the job loop."""
 
 import asyncio
+import json
 import logging
+import os
+import time
+import uuid
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Mapping, Optional
 
 from call_context import MCP_CALL_USER
+from fastapi import HTTPException, Request
+from fastapi.responses import JSONResponse, Response
 from llm_harness import LLMCall
+from pydantic import BaseModel
+from sse_starlette.sse import EventSourceResponse
 
 logger = logging.getLogger("memory-vault")
 
@@ -374,3 +382,144 @@ async def run_chat_job(job, *, user, message, preset, scope, history,
         gate.clear_llm_cancel(user, _cancel)
         job.emit({"type": "done"})
         job.finish()
+
+
+JOBS: dict[str, ChatJob] = {}
+JOB_TTL_SECONDS = 600
+MAX_MESSAGE_CHARS = 8000
+
+
+class ChatMessageRequest(BaseModel):
+    message: str
+    preset: str = "small"
+    clientId: Optional[str] = None
+    contextId: Optional[str] = None
+    history: list[dict] = []
+
+
+def create_job(user: str) -> ChatJob:
+    sweep_jobs(time.monotonic())
+    job = ChatJob(id=uuid.uuid4().hex, user=user, created_at=time.monotonic())
+    JOBS[job.id] = job
+    return job
+
+
+def get_job(job_id: str, user: str) -> Optional[ChatJob]:
+    job = JOBS.get(job_id)
+    return job if job is not None and job.user == user else None
+
+
+def drop_job(job_id: str) -> None:
+    JOBS.pop(job_id, None)
+
+
+def sweep_jobs(now: float) -> None:
+    stale = [jid for jid, job in JOBS.items()
+             if job.done and now - job.created_at > JOB_TTL_SECONDS]
+    for jid in stale:
+        JOBS.pop(jid, None)
+
+
+def match_scope(clients: list[dict], client_id: Optional[str], context_id: Optional[str]) -> Scope:
+    if not client_id:
+        if context_id:
+            raise ValueError("A project needs its client.")
+        return Scope()
+    client = next((c for c in clients or [] if c.get("id") == client_id), None)
+    if client is None:
+        raise ValueError("Unknown client.")
+    context_name = None
+    if context_id:
+        context = next((c for c in client.get("contexts") or [] if c.get("id") == context_id), None)
+        if context is None:
+            raise ValueError("Unknown project.")
+        context_name = context.get("name")
+    return Scope(client_id=client_id, context_id=context_id or None,
+                 client=client.get("name"), context=context_name)
+
+
+def resolve_scope(client_id, context_id, user, list_clients=None) -> Scope:
+    if not client_id:
+        return match_scope([], None, context_id)
+    clients = (list_clients or _list_clients_for_user)(user)
+    return match_scope(clients, client_id, context_id)
+
+
+def _list_clients_for_user(user: str) -> list:
+    import client_manager
+    return client_manager.db_list_clients(user)
+
+
+def _asset(name: str, media_type: str) -> Response:
+    path = os.path.join(os.path.dirname(__file__), "..", "..", "..", "templates", name)
+    with open(path, "rb") as handle:
+        body = handle.read()
+    return Response(content=body, media_type=media_type,
+                    headers={"Cache-Control": "no-cache"})
+
+
+def register_chat_routes(web_app, require_user, current_user, list_clients=None) -> None:
+    """Register the chat tab's HTTP surface on ``web_app``.
+
+    ``require_user`` raises 401 for an unauthenticated request; ``current_user``
+    returns the identity the request carries (``"anonymous"`` when there is
+    none). The events stream uses the latter so an absent or foreign identity
+    reads as a missing job (404) - an EventSource cannot authenticate, and a 401
+    there would only be retried. Every other route rejects anonymous callers.
+    """
+    @web_app.get("/api/chat/models")
+    async def get_chat_models(request: Request):
+        require_user(request)
+        return JSONResponse({"models": chat_models()})
+
+    @web_app.post("/api/chat/messages")
+    async def post_chat_message(request: Request, body: ChatMessageRequest):
+        user = require_user(request)
+        message = (body.message or "").strip()
+        if not message or len(message) > MAX_MESSAGE_CHARS:
+            raise HTTPException(status_code=400, detail="Empty or oversized message.")
+        try:
+            resolve_preset(body.preset)
+            scope = resolve_scope(body.clientId, body.contextId, user, list_clients)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        job = create_job(user)
+        job.task = asyncio.create_task(run_chat_job(
+            job, user=user, message=message, preset=body.preset,
+            scope=scope, history=body.history))
+        return JSONResponse({"jobId": job.id})
+
+    @web_app.get("/api/chat/jobs/{job_id}/events")
+    async def get_chat_events(request: Request, job_id: str):
+        job = get_job(job_id, current_user(request) or "anonymous")
+        if job is None:
+            raise HTTPException(status_code=404, detail="Unknown job.")
+
+        async def event_generator():
+            while True:
+                event = await job.queue.get()
+                if event is None:
+                    drop_job(job_id)
+                    return
+                yield {"data": json.dumps(event)}
+
+        return EventSourceResponse(event_generator())
+
+    @web_app.post("/api/chat/jobs/{job_id}/cancel")
+    async def cancel_chat_job(request: Request, job_id: str):
+        job = get_job(job_id, require_user(request))
+        if job is None:
+            raise HTTPException(status_code=404, detail="Unknown job.")
+        if job.task is not None and not job.task.done():
+            job.task.cancel()
+        return JSONResponse({"ok": True})
+
+    @web_app.get("/api/chat/app.js")
+    async def get_chat_js(request: Request):
+        require_user(request)
+        return _asset("chat.js", "application/javascript")
+
+    @web_app.get("/api/chat/app.css")
+    async def get_chat_css(request: Request):
+        require_user(request)
+        return _asset("chat.css", "text/css")
