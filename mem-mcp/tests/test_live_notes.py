@@ -3014,15 +3014,13 @@ class LiveCaptureAudioOrderTests(unittest.TestCase):
         import tempfile
 
         share = self._share
-        source = share._read("mem-mcp/templates/dashboard.html")
-        blocks = re.findall(r"<script[^>]*>(.*?)</script>", source, re.S)
         payload = "".join(
             f"  try {{ out[{name!r}] = ({expr}); }} "
             f"catch (e) {{ out[{name!r}] = 'THREW: ' + e.message; }}\n"
             for name, expr in cases
         )
         harness = share._NODE_HARNESS.replace(
-            "__APP_JS__", "\n".join(blocks[2:])
+            "__APP_JS__", source_lookup.dashboard_js()
         ).replace("__CASES__", payload)
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "live.js")
@@ -5300,13 +5298,9 @@ class LivePanelPushTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        import re
         import shutil
-        from pathlib import Path
         cls.node = shutil.which("node")
-        cls.source = (Path(__file__).resolve().parent.parent / "templates").joinpath(
-            "dashboard.html").read_text()
-        cls.blocks = re.findall(r"<script[^>]*>(.*?)</script>", cls.source, re.S)
+        cls.source = source_lookup.dashboard_source()
 
     def _body(self, name):
         """The JS function's source, by brace matching (the template is not Python)."""
@@ -5338,7 +5332,7 @@ class LivePanelPushTests(unittest.TestCase):
             for name, expr in cases
         )
         harness = test_share_endpoints._NODE_HARNESS.replace(
-            "__APP_JS__", "\n".join(self.blocks[2:])
+            "__APP_JS__", source_lookup.dashboard_js()
         ).replace("__CASES__", payload)
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "live-push.js")

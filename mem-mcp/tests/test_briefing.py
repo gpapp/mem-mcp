@@ -17,12 +17,12 @@ import unittest
 from datetime import date, timedelta
 
 import briefing
+import source_lookup
 
 
 def _source(*parts):
-    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    with open(os.path.join(here, *parts), "r", encoding="utf-8") as handle:
-        return handle.read()
+    """A source file's text; the dashboard entry resolves to the whole front end."""
+    return source_lookup.template_text(os.path.join(*parts))
 
 
 def _function_body(source, name):

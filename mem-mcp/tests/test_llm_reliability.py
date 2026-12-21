@@ -909,8 +909,9 @@ class ConflictLoggingTests(unittest.TestCase):
         return source_lookup.api_source()
 
     def _html(self):
-        with open(self.TEMPLATE, "r", encoding="utf-8") as handle:
-            return handle.read()
+        # The dashboard JS is split across js/*.js and the entry template's
+        # inline remainder; dashboard_source() is the whole front end.
+        return source_lookup.dashboard_source()
 
     def test_every_409_goes_through_the_helper_and_no_bare_one_survives(self):
         """One test covers the group because the two halves are one rule: every

@@ -1111,8 +1111,7 @@ class DedupUnderServiceTests(unittest.TestCase):
 
     def setUp(self):
         self.html = source_lookup.dashboard_source()
-        self.script = "\n".join(
-            re.findall(r"<script>(.*?)</script>", self.html, re.S))
+        self.script = source_lookup.dashboard_js()
 
     def test_the_dedup_tab_is_gone_from_the_rail(self):
         self.assertNotIn('id="page-deduplicate"', self.html,

@@ -946,7 +946,7 @@ def _js_function_source(relative_path, name):
     which is how a guard on a renderer ends up asserting about its caller.
     Matching the body is what makes this about the body.
     """
-    source = _read(*relative_path.split("/"))
+    source = source_lookup.template_text(relative_path)
     marker = f"function {name}("
     start = source.find(marker)
     if start == -1:

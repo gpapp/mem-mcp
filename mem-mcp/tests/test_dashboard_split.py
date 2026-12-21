@@ -1,0 +1,152 @@
+"""Coverage for the dashboard JS split: every moved line lands exactly once.
+
+The dashboard's one inline script is being cut into ordered classic scripts
+under ``templates/js/``. The shared scope hides a lost or duplicated line
+until the browser happens to hit it, so this suite compares the js files
+against the original script line by line:
+
+* ``Counter(js lines) - Counter(original lines)`` must be empty - a js file
+  may never invent a line or carry one twice;
+* ``Counter(original lines) - Counter(js lines)`` must equal exactly the
+  inline script still left in ``dashboard.html`` - nothing lost, and nothing
+  declared in a js file that was not cut from the page. The final task's
+  inline remainder is empty, which makes the full equality assertion.
+
+Blank lines are ignored (they carry no code and file boundaries add them),
+and each js file's first three lines are its index comment, dropped before
+counting.
+
+The original script text is committed as a fixture, read once from the base
+commit (035099c) of this split, because a test cannot read git history and
+the page no longer holds it: the reference must not move while the files do.
+The fixture is never edited - if it changes, the check proves nothing.
+
+Top-level function declarations are counted the same way: every name the
+original script declares with ``^  (async )?function`` must appear at most
+once across the js files and never twice in one file.
+
+The load-time rule this split rests on: only ``core.js`` runs executable
+top-level statements, and its load-time code references only bindings it
+declares itself - a later file's ``let`` read at load time is a TDZ
+ReferenceError that ``node --check`` cannot catch.
+"""
+
+import os
+import re
+import unittest
+from collections import Counter
+
+import source_lookup
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+FIXTURE = os.path.join(HERE, "fixtures", "dashboard_script_base.js")
+
+# <script src="{{BASE_URL}}/gui/js/core.js"></script> - the name is all this
+# suite needs; the URL prefix is the page's wiring, not the coverage fact.
+_INLINE_SCRIPT = re.compile(r"<script>\n(.*?)\n</script>", re.S)
+_TOP_FUNCTION = re.compile(r"^  (async )?function (\w+)")
+HEADER_LINES = 3
+
+
+def original_lines():
+    """The original inline script's lines, from the committed fixture."""
+    with open(FIXTURE, encoding="utf-8") as handle:
+        return handle.read().splitlines()
+
+
+def script_names():
+    """The js file names dashboard.html loads, in load order."""
+    return source_lookup.dashboard_script_names()
+
+
+def inline_lines():
+    """The script text still inline in dashboard.html ([] once it is empty)."""
+    page = source_lookup.read("templates/dashboard.html")
+    match = _INLINE_SCRIPT.search(page)
+    return match.group(1).splitlines() if match else []
+
+
+def js_lines_by_file():
+    """name -> lines of each js file, its 3-line index comment dropped."""
+    out = {}
+    for name in script_names():
+        lines = source_lookup.read(os.path.join("templates", "js", name)).splitlines()
+        header = lines[:HEADER_LINES]
+        assert len(header) == HEADER_LINES and all(h.startswith("//") for h in header), \
+            f"{name} does not open with a 3-line index comment: {header!r}"
+        out[name] = lines[HEADER_LINES:]
+    return out
+
+
+def js_lines():
+    """Every line the dashboard's js files carry, in load order."""
+    return [line for lines in js_lines_by_file().values() for line in lines]
+
+
+def remainder():
+    """Original lines not yet moved into a js file (blank lines ignored)."""
+    original = Counter(line for line in original_lines() if line.strip())
+    return original - Counter(line for line in js_lines() if line.strip())
+
+
+def declared_functions(lines):
+    """Top-level function names, in order (`^  (async )?function <name>`)."""
+    return [match.group(2) for line in lines
+            for match in [_TOP_FUNCTION.match(line)] if match]
+
+
+class DashboardScriptCoverageTests(unittest.TestCase):
+    def test_the_page_loads_the_js_files_it_says_it_does(self):
+        """Self-check: an empty list would make every coverage test vacuous."""
+        self.assertTrue(script_names(), msg="dashboard.html loads no js/*.js")
+        self.assertIn("core.js", script_names())
+        self.assertEqual(script_names()[0], "core.js",
+                         msg="core.js must be the first dashboard script")
+
+    def test_no_js_line_is_invented_or_duplicated(self):
+        original = Counter(line for line in original_lines() if line.strip())
+        surplus = Counter(line for line in js_lines() if line.strip()) - original
+        self.assertEqual(
+            surplus, Counter(),
+            msg="these lines are in the js files but not in the original script "
+                "(invented, or moved twice):\n  "
+                + "\n  ".join(f"{count}x {line!r}" for line, count in surplus.items()))
+
+    def test_the_uncovered_remainder_is_exactly_the_inline_script(self):
+        """Nothing is lost: js files + inline page text == the original script."""
+        left = remainder()
+        inline = Counter(line for line in inline_lines() if line.strip())
+        self.assertEqual(
+            left, inline,
+            msg="the original script lines not in a js file must be exactly the "
+                "ones still inline in dashboard.html - a line on neither side "
+                "was lost, a line on both was duplicated:\n  lost: "
+                + "\n        ".join(repr(l) for l in list(left - inline)[:10])
+                + "\n  duplicated: "
+                + "\n              ".join(repr(l) for l in list(inline - left)[:10]))
+
+    def test_top_level_functions_appear_at_most_once(self):
+        original = Counter(declared_functions(original_lines()))
+        declared = Counter(declared_functions(js_lines()))
+        twice = {name: count for name, count in declared.items() if count > 1}
+        self.assertEqual(twice, {}, msg=f"declared more than once across js files: {twice}")
+        unknown = sorted(set(declared) - set(original))
+        self.assertEqual(unknown, [],
+                         msg=f"declared in a js file but not in the original: {unknown}")
+
+    def test_function_declarations_conserve(self):
+        original = Counter(declared_functions(original_lines()))
+        inline = Counter(declared_functions(inline_lines()))
+        in_js = Counter(declared_functions(js_lines()))
+        self.assertEqual(in_js + inline, original)
+
+    def test_the_remainder_is_reported(self):
+        """Progress, not an assertion: what the next tasks still have to move."""
+        left = remainder()
+        if left:
+            print(f"\n{sum(left.values())} non-blank lines still inline "
+                  f"({len(left)} distinct)")
+
+
+if __name__ == "__main__":
+    unittest.main()

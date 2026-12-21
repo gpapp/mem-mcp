@@ -1,0 +1,1052 @@
+// core.js - owns the shared scope (api helpers, session state, toast, markdown editor, SSE init, switchTab, LiveCapture) and EVERY load-time statement in the original script order; expects nothing from other dashboard files because it loads first; the Jinja consts PSK_PREFIX/MCP_URL/SESSION_MAX_AGE_DAYS moved here from the Setup section, before their first reader.
+// expects from core.js: nothing - core.js is the first script; later files expect its globals.
+// load-time rule: only this file runs executable top-level statements; later files may declare state but nothing may read it at load time, and core's load-time code references only bindings it declares itself.
+
+  // Enable GFM (task lists, tables, etc.) — marked v18 default renderer handles checkboxes
+  marked.use({ gfm: true, breaks: true });
+
+  // ---- Markdown editor: a toolbar + Write/Preview pair around a plain
+  // textarea. The textarea stays the source of truth — every save path keeps
+  // reading `.value` — and formatting goes through `setRangeText`, which
+  // preserves the browser's native undo stack (a contenteditable rewrite of
+  // the value would not). Preview renders through the same `marked` the
+  // viewers use, so what preview shows is what the reader gets. The task
+  // button exists because `## Actions` / `- [ ]` bullets are the format the
+  // commitments register parses on save.
+  function mdBarHtml(taId) {
+    const b = (kind, label, title) =>
+      `<button type="button" class="md-btn" title="${title}" onmousedown="event.preventDefault()" onclick="mdFormat('${taId}','${kind}')">${label}</button>`;
+    return `<div class="md-toolbar" id="md-bar-${taId}">`
+      + b('bold', '<strong>B</strong>', 'Bold (Ctrl+B)')
+      + b('italic', '<em>I</em>', 'Italic (Ctrl+I)')
+      + b('h2', 'H2', 'Heading — the ## Actions sections the register parses')
+      + b('ul', '• —', 'Bullet list')
+      + b('ol', '1.', 'Numbered list')
+      + b('task', '☑', 'Task checkbox — becomes an action item on save')
+      + b('quote', '❝', 'Blockquote')
+      + b('code', '&lt;/&gt;', 'Inline code')
+      + b('link', '🔗', 'Link')
+      + `<span class="md-tabs">`
+      + `<button type="button" class="md-btn md-tab on" id="md-write-${taId}" onclick="mdShowWrite('${taId}')">Write</button>`
+      + `<button type="button" class="md-btn md-tab" id="md-preview-tab-${taId}" onclick="mdTogglePreview('${taId}')">Preview</button>`
+      + `</span></div>`;
+  }
+  function mdPreviewHtml(taId) {
+    return `<div class="md-preview markdown-body" id="md-preview-${taId}"></div>`;
+  }
+  // Wire one textarea: live preview refresh and the two shortcuts the browser
+  // has no native meaning for in a plain textarea. Guarded on mdWired so a
+  // re-render cannot stack a second listener.
+  function mdEditorWire(taId) {
+    const ta = document.getElementById(taId);
+    if (!ta || ta.dataset.mdWired) return;
+    ta.dataset.mdWired = '1';
+    ta.addEventListener('input', () => mdRefreshPreview(taId));
+    ta.addEventListener('keydown', (e) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey) return;
+      const k = (e.key || '').toLowerCase();
+      if (k === 'b') { e.preventDefault(); mdFormat(taId, 'bold'); }
+      else if (k === 'i') { e.preventDefault(); mdFormat(taId, 'italic'); }
+    });
+  }
+  // For a textarea already in static markup (the new-diary form): the render
+  // functions inline mdBarHtml/mdPreviewHtml into their own innerHTML instead.
+  function mdEditorMount(taId) {
+    const ta = document.getElementById(taId);
+    if (!ta) return;
+    ta.insertAdjacentHTML('beforebegin', mdBarHtml(taId));
+    ta.insertAdjacentHTML('afterend', mdPreviewHtml(taId));
+    mdEditorWire(taId);
+  }
+  // Wrap the selection in a marker pair, then select the wrapped text so
+  // typing replaces it. An empty selection types the markers in.
+  function mdWrap(taId, mark) {
+    const ta = document.getElementById(taId);
+    if (!ta) return;
+    const s = ta.selectionStart, e = ta.selectionEnd;
+    const sel = ta.value.slice(s, e);
+    ta.setRangeText(mark + sel + mark, s, e, 'end');
+    ta.setSelectionRange(s + mark.length, s + mark.length + sel.length);
+    ta.focus();
+    ta.dispatchEvent(new Event('input', {bubbles: true}));
+  }
+  function mdLink(taId) {
+    const ta = document.getElementById(taId);
+    if (!ta) return;
+    const s = ta.selectionStart, e = ta.selectionEnd;
+    const sel = ta.value.slice(s, e) || 'text';
+    ta.setRangeText(`[${sel}](url)`, s, e, 'end');
+    const u0 = s + sel.length + 3;           // inside the (url) placeholder
+    ta.setSelectionRange(u0, u0 + 3);
+    ta.focus();
+    ta.dispatchEvent(new Event('input', {bubbles: true}));
+  }
+  // Prefix each selected line, replacing a marker that is already there —
+  // a bullet clicked twice must not become `- - item`. `once` restricts the
+  // prefix to the first line and toggles it: the heading/quote shape, where
+  // `## Title` going in again should come back out as plain text.
+  function mdPrefixLines(taId, prefix, once) {
+    const ta = document.getElementById(taId);
+    if (!ta) return;
+    const s = ta.selectionStart, e = ta.selectionEnd, v = ta.value;
+    const ls = v.lastIndexOf('\n', s - 1) + 1;
+    let le = v.indexOf('\n', e); if (le === -1) le = v.length; else le += 1;
+    const trailing = v.slice(ls, le).endsWith('\n');
+    const lines = v.slice(ls, le).replace(/\n$/, '').split('\n');
+    const out = lines.map((line, i) => {
+      const bare = line.replace(/^(\s*)(?:#{1,6} |> |[-*] \[[ xX]\] |[-*] |\d+\. )+/, '$1');
+      if (once) {
+        if (i > 0) return bare;
+        return line.startsWith(prefix) ? bare : prefix + bare;
+      }
+      return bare.trim() ? prefix + bare : bare;
+    }).join('\n') + (trailing ? '\n' : '');
+    ta.setRangeText(out, ls, le, 'end');
+    ta.setSelectionRange(ls, ls + out.length);
+    ta.focus();
+    ta.dispatchEvent(new Event('input', {bubbles: true}));
+  }
+  function mdFormat(taId, kind) {
+    if (kind === 'bold') return mdWrap(taId, '**');
+    if (kind === 'italic') return mdWrap(taId, '*');
+    if (kind === 'code') return mdWrap(taId, '`');
+    if (kind === 'link') return mdLink(taId);
+    if (kind === 'h2') return mdPrefixLines(taId, '## ', true);
+    if (kind === 'quote') return mdPrefixLines(taId, '> ', false);
+    if (kind === 'ul') return mdPrefixLines(taId, '- ', false);
+    if (kind === 'ol') return mdPrefixLines(taId, '1. ', false);
+    if (kind === 'task') return mdPrefixLines(taId, '- [ ] ', false);
+  }
+  // Preview is a read of the textarea's current value; Write restores it
+  // untouched, so a preview that is closed without editing loses nothing.
+  function mdTogglePreview(taId) {
+    const ta = document.getElementById(taId);
+    const pv = document.getElementById('md-preview-' + taId);
+    if (!ta || !pv) return;
+    const show = pv.style.display !== 'block';
+    pv.style.display = show ? 'block' : 'none';
+    ta.style.display = show ? 'none' : '';
+    const w = document.getElementById('md-write-' + taId);
+    const p = document.getElementById('md-preview-tab-' + taId);
+    if (w) w.classList.toggle('on', !show);
+    if (p) p.classList.toggle('on', show);
+    if (show) pv.innerHTML = marked.parse(ta.value || '');
+  }
+  function mdShowWrite(taId) {
+    const pv = document.getElementById('md-preview-' + taId);
+    if (pv && pv.style.display === 'block') mdTogglePreview(taId);
+  }
+  function mdRefreshPreview(taId) {
+    const pv = document.getElementById('md-preview-' + taId);
+    if (!pv || pv.style.display !== 'block') return;
+    const ta = document.getElementById(taId);
+    pv.innerHTML = marked.parse((ta && ta.value) || '');
+  }
+
+  const apiBase = "{{BASE_URL}}/api";
+  // Server-owned cap (gui.py MERGE_MAX_CLUSTER). Passed in rather than repeated
+  // as a literal so the input's max, the check below and the server's 400
+  // cannot drift apart -- they are the same number. Kept inside a string
+  // literal because every other Jinja value in this script is; a bare Jinja
+  // expression would not survive `node --check` on the extracted script.
+  // Never write Jinja's doubled braces in a comment here, even to describe
+  // them: Jinja parses those too, and an ellipsis inside is a syntax error
+  // that takes the whole page down at render time.
+  const MERGE_MAX_CLUSTER = Number("{{MERGE_MAX_CLUSTER}}");
+  // `get` took a single argument, so every call that passed a params object
+  // had it silently dropped -- including all four graph calls, which meant
+  // /api/graph never received clientId/contextId and the server-side scope
+  // filter never ran. The list-level post-filter below was the only thing
+  // filtering the graph, and it cannot express the *absence* of a link.
+  function apiUrl(url, params) {
+    if (!params) return `${apiBase}/${url}`;
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) {
+      if (v === null || v === undefined || v === '') continue;
+      qs.append(k, v);
+    }
+    const s = qs.toString();
+    return `${apiBase}/${url}${s ? '?' + s : ''}`;
+  }
+  // A rejected api call used to hand back the bare Response, so the only thing
+  // a caller could read was `e.status`. The reason lives in the body, and the
+  // body is consumed lazily, so every 409 and 503 arrived as a bare status and
+  // the UI could only say "failed" -- a rename conflict and a reclassify lock
+  // are different problems and the toast could not tell them apart. Parse the
+  // body once and reject with an object that keeps `status` (nine call sites
+  // branch on it) and adds `detail`.
+  async function apiFail(r) {
+    let detail = '';
+    try {
+      const body = await r.clone().json();
+      if (body && body.detail) detail = String(body.detail);
+    } catch (_) { /* not JSON, or no body -- the status is all we have */ }
+    const err = new Error(detail || r.statusText || `HTTP ${r.status}`);
+    err.status = r.status;
+    err.detail = detail;
+    return Promise.reject(err);
+  }
+  const api = {
+    get:    (url, params) => fetch(apiUrl(url, params)).then(r => r.ok ? r.json() : apiFail(r)),
+    post:   (url, body) => fetch(`${apiBase}/${url}`, {method:'POST',  headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)}).then(r => r.ok ? r.json() : apiFail(r)),
+    put:    (url, body) => fetch(`${apiBase}/${url}`, {method:'PUT',   headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)}).then(r => r.ok ? r.json() : apiFail(r)),
+    patch:  (url, body) => fetch(`${apiBase}/${url}`, {method:'PATCH', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)}).then(r => r.ok ? r.json() : apiFail(r)),
+    delete: (url, body) => fetch(`${apiBase}/${url}`, {method:'DELETE', headers:{'Content-Type':'application/json'}, body: body ? JSON.stringify(body) : undefined}).then(r => r.ok ? r.json() : apiFail(r)),
+  };
+
+  // Prefer the server's reason over a generic failure string. The server builds
+  // these deliberately -- "Another maintenance operation is running" names the
+  // remedy -- so replacing one with "failed" discards the only actionable text
+  // in the exchange. Longer than the default 2.5s: a real message needs reading.
+  function toastApiError(e, fallback) {
+    const detail = (e && e.detail) || '';
+    toast(detail ? '⚠️ ' + detail : ('⚠️ ' + (fallback || 'Request failed')),
+          detail ? 7000 : 2500);
+  }
+
+  function logout() {
+    if (!confirm('Logout?')) return;
+    fetch(`${apiBase}/auth/logout`, {method:'POST'}).then(() => window.location.href = "{{BASE_URL}}/");
+  }
+
+  let memories = [], diaryEntries = [], activeDiaryId = null, selectedDiaryDate = null, selectedMonth = null, diaryMonthYear = null, diarySearchQuery = '';
+  let graphLoaded = false;
+  let activeGraphCategories = new Set();
+  let activeCategory = null;
+  let activeLetterFilter = null;
+  let hideInactiveClients = false;  // kept for session-state back-compat (mapped to clientFilter)
+  let clientFilter = 'all';  // 'all' | 'active' | 'unassigned' | <clientId>
+  let contextFilter = null;  // null | <contextId> — only active when clientFilter is a clientId
+  let clientActiveMap = {};
+  let clientListCache = [];
+  // Sharing is off by default (MEM_SHARING_ENABLED), and with it off every share
+  // route answers 404. The 🔗 Share buttons are omitted rather than rendered
+  // dead: an operator who has not enabled the feature should not see it at all.
+  const SHARING_ENABLED = document.body.dataset.sharingEnabled === 'true';
+
+  // Shared scope predicate used by renderMemories / renderCategorySidebar.
+  function memPassesScope(m) {
+    if (clientFilter === 'all') return true;
+    if (clientFilter === 'unassigned') {
+      // Only the primary link. A RELEVANT_TO client does not count: the item is
+      // genuinely not filed under anyone, which is what the classifier failed to
+      // place and what a reclassify is for.
+      return !m.clientId;
+    }
+    if (clientFilter === 'active') {
+      // Generic facts (no client) always pass; only known-inactive clients are hidden.
+      return !m.clientId || clientActiveMap[m.clientId] !== false;
+    }
+    // Specific client selected — the gate is "is this record anywhere in the
+    // selected scope", and there are three ways to be in it: filed under the
+    // client, filed under the project, or RELEVANT_TO either of them.
+    //
+    // The guard this replaces read `!contextFilter && ...`, which looks like
+    // "a related client only counts when no project is selected" and does the
+    // opposite of what it looks like: with a project selected, a record whose
+    // ONLY link to that project is a RELEVANT_TO edge — filed under the
+    // owner's own unshared client, which is what the classifier writes before
+    // it gives up on a primary — failed the client gate and never reached the
+    // project gate two lines below. Selecting a project whose records are all
+    // related-linked showed 0, and the only way to reach one of those facts
+    // was to navigate to it from a diary entry, where no scope predicate runs.
+    // That is also why the letter row went stale: it is rendered from the same
+    // predicate.
+    const rel = Array.isArray(m.relevantClients) ? m.relevantClients : [];
+    const inScope = m.clientId === clientFilter
+        || (!!contextFilter && m.contextId === contextFilter)
+        || rel.some(rc => rc.id === clientFilter || rc.id === contextFilter);
+    if (!inScope) return false;
+    // A project was named, so the project axis decides: filed under it, or
+    // related to it.
+    if (contextFilter) {
+      return m.contextId === contextFilter || rel.some(rc => rc.id === contextFilter);
+    }
+    return true;
+  }
+  let lastSortOrder = 'alphabetical';
+  let lastSearchQuery = '';
+  let activeTab = 'memories';
+  // Which Service sub-tab is open. Persisted alongside activeTab for the same
+  // reason: an admin who is mid-repair when the browser closes should come back
+  // to the repair panel, not to Users.
+  const SERVICE_TABS = ['users', 'models', 'data'];
+  let serviceTab = 'users';
+  // Live notes. `liveTab` and the selected transcription are persisted with
+  // the rest of the view state for the same reason as serviceTab: a reload
+  // should land back on the pane the user was reading, not reset to the rail.
+  const LIVE_TABS = ['transcription', 'notes'];
+  // The server's stop cleanup is bounded (tail drain up to 20 s, reader wait
+  // 6 s, writer/queue join 5 s). Keep both browser fallbacks longer than that:
+  // the socket close lets the tail arrive live, and the stop-path gate waiter
+  // still hears `live_gate_released` before refreshing to Paused.
+  const LIVE_STOP_CLOSE_GRACE_MS = 40000;
+  const LIVE_STOP_GATE_WAIT_MS = 40000;
+  const LIVE_STOP_REFRESH_DELAY_MS = 1800;
+  let liveTab = 'transcription';
+  let activeLiveTranscriptionId = null;
+  let liveSessions = [];
+  let liveDetail = null;
+  let liveJob = null;
+  let liveTranscriptJob = null;
+  let liveLoaded = false;
+  let liveLanguagesLoaded = false;
+  let liveLoadInFlight = null;
+  let liveLoadedTranscriptionId = null;
+  let livePollTimer = null;
+  let livePollToken = 0;
+  // The `/api/events` stream; live status arrives only as SSE messages.
+  let sseSource = null;
+  let liveRecording = false;
+  let livePaused = false;
+  // Bumped by every Start and every Stop. A Start that is still waiting on the
+  // microphone or the socket is not a recording yet, and without this a Stop
+  // pressed in that window is overwritten by the start that lands after it.
+  let liveStartToken = 0;
+  // True while the SERVER still holds the audio gate: from the moment a pause
+  // or stop is asked for until it answers that nothing is being transcribed.
+  // The local liveRecording/livePaused flags are a guess made a second early,
+  // and acting on the guess is what made "Update now" answer 409 -- the pause
+  // closes the stream on purpose and then waits for asr-mcp to finish the last
+  // sentence, so the gate outlives the click that appears to have paused it.
+  let liveGatePending = false;
+  let liveBackgroundSummarize = false;
+  // Resolvers waiting for `live_gate_released`. A push wakes them; the timeout
+  // in waitForLiveGate is what keeps a dropped stream from wedging the panel.
+  let liveGateWaiters = [];
+  // The last `live_gate_released` seen, cleared when a pause, stop or start is
+  // asked for. The server ends the gate and publishes the release **before**
+  // the browser's own `stopped`/`paused` handler runs, so the event arrived
+  // while no waiter existed: without remembering it, a stop would wait for a
+  // push that had already been delivered.
+  let liveGateReleased = null;
+  let liveStopRefreshTimer = null;
+  let liveStopRefreshToken = 0;
+  // Only an explicit selection/open advances this generation. Automatic
+  // background refreshes (loadLive, SSE/job resync, stop refresh) read it but
+  // never advance it, so they cannot invalidate a newer pending selection.
+  let liveSelectionToken = 0;
+  let liveAutoOpenToken = 0;
+  let livePendingSelection = null;
+  let liveEditingSegmentId = null;
+  let liveOffset = 0;
+  let selectedFactId = null;
+  let network = null;
+  let graphResizeObserver = null;
+  // Monotonic token so a stale /api/graph response cannot render over a newer
+  // one. Two loads in flight (clicking two category chips) both cleared the
+  // container, then both built a network into it.
+  let graphLoadToken = 0;
+  /* ── Lazy loading (infinite scroll): render in batches, append on scroll ── */
+  const LAZY_BATCH = 50;
+  let memVisible = [], memRendered = 0, memObserver = null;
+  let diaryVisible = [], diaryRendered = 0, diaryObserver = null;
+  let graphData = { nodes: null, edges: null };
+  // node id -> raw type label ('Fact' | 'DiaryEntry' | 'Client' | ...), stashed
+  // by loadGraph. The vis DataSet keeps only the display label, so this is how
+  // the detail panel tells a record from a scope node without re-fetching.
+  let graphRawLabelById = {};
+  let isBuildMode = false;
+  let buildGraphNodes = new Set();
+  let buildGraphEdges = new Set();
+  let currentContextNode = null;
+
+  function saveSessionState() {
+    try {
+      const state = {
+        activeTab: activeTab,
+        serviceTab: serviceTab,
+        lastSearchQuery: lastSearchQuery,
+        lastSortOrder: lastSortOrder,
+        activeCategory: activeCategory,
+        activeGraphCategories: Array.from(activeGraphCategories),
+        activeLetterFilter: activeLetterFilter,
+        hideInactiveClients: clientFilter === 'active',  // back-compat
+        clientFilter: clientFilter,
+        contextFilter: contextFilter,
+        selectedFactId: selectedFactId,
+        diarySearchQuery: diarySearchQuery,
+        diaryMonthYear: diaryMonthYear,
+        selectedDiaryDate: selectedDiaryDate,
+        selectedMonth: selectedMonth,
+        activeDiaryId: activeDiaryId,
+        activeLiveTranscriptionId: activeLiveTranscriptionId,
+        liveTab: liveTab,
+        isBuildMode: isBuildMode,
+        buildGraphNodes: Array.from(buildGraphNodes)
+      };
+      localStorage.setItem('mem_vault_session_state', JSON.stringify(state));
+    } catch(e) {
+      console.error("Failed to save session state", e);
+    }
+  }
+
+  function loadSessionState() {
+    try {
+      const saved = localStorage.getItem('mem_vault_session_state');
+      if (saved) {
+        const state = JSON.parse(saved);
+        if (state.activeTab) activeTab = state.activeTab;
+        // Validated against the list, because this is read from localStorage
+        // before any panel has rendered: a sub-tab name that has since been
+        // renamed would otherwise clear every panel's `active` class on entry
+        // and leave the Service tab blank with nothing in the console.
+        if (SERVICE_TABS.indexOf(state.serviceTab) !== -1) serviceTab = state.serviceTab;
+        if (state.lastSearchQuery !== undefined) lastSearchQuery = state.lastSearchQuery;
+        if (state.lastSortOrder !== undefined) lastSortOrder = state.lastSortOrder;
+        if (state.activeCategory !== undefined) activeCategory = state.activeCategory;
+        if (state.activeGraphCategories !== undefined) activeGraphCategories = new Set(state.activeGraphCategories);
+        if (state.activeLetterFilter !== undefined) activeLetterFilter = state.activeLetterFilter;
+        if (state.clientFilter !== undefined) clientFilter = state.clientFilter;
+        else if (state.hideInactiveClients !== undefined) clientFilter = state.hideInactiveClients ? 'active' : 'all';
+        hideInactiveClients = clientFilter === 'active';  // back-compat
+        if (state.contextFilter !== undefined) contextFilter = state.contextFilter;
+        if (state.selectedFactId !== undefined) selectedFactId = state.selectedFactId;
+
+        if (state.diarySearchQuery !== undefined) diarySearchQuery = state.diarySearchQuery;
+        if (state.diaryMonthYear !== undefined) diaryMonthYear = state.diaryMonthYear;
+        if (state.selectedDiaryDate !== undefined) selectedDiaryDate = state.selectedDiaryDate;
+        if (state.selectedMonth !== undefined) selectedMonth = state.selectedMonth;
+        if (state.activeDiaryId !== undefined) activeDiaryId = state.activeDiaryId;
+        if (state.activeLiveTranscriptionId !== undefined) activeLiveTranscriptionId = state.activeLiveTranscriptionId;
+        if (LIVE_TABS.indexOf(state.liveTab) !== -1) liveTab = state.liveTab;
+
+        if (state.isBuildMode !== undefined) isBuildMode = state.isBuildMode;
+        if (state.buildGraphNodes !== undefined) buildGraphNodes = new Set(state.buildGraphNodes);
+      }
+    } catch(e) {
+      console.warn("Failed to load session state", e);
+    }
+  }
+
+  // Load session state immediately upon script parsing so globals are populated
+  loadSessionState();
+
+  /* ── Browser-extension noise ────────────────────────────────────────────
+     Chrome reports an extension's own failure as an unhandled rejection
+     attributed to the page it injected into: "Could not establish connection.
+     Receiving end does not exist." is `chrome.runtime.sendMessage` with no
+     listener. No page script can call that API and the string appears nowhere
+     in this repository, so it is not ours to fix -- but an "Uncaught (in
+     promise)" line makes the console look like the app is broken. Downgraded
+     to a labelled warning rather than hidden: the extension that owns it is
+     the only place it can be fixed, and any other rejection still surfaces. */
+  function isExtensionMessagingError(message) {
+    return /Could not establish connection|Receiving end does not exist/i
+      .test(String(message || ''));
+  }
+  window.addEventListener('unhandledrejection', (event) => {
+    const reason = event && event.reason;
+    const message = (reason && (reason.message || reason)) || '';
+    if (!isExtensionMessagingError(message)) return;
+    if (event.preventDefault) event.preventDefault();
+    console.warn('[gui] browser-extension messaging error ignored (not from this app):',
+                 message);
+  });
+
+  /* ── Live notes capture ────────────────────────────────────────────────
+     Browser half of the live-notes stream. The mic is captured by the
+     vendored AudioWorklet from asr-mcp, which resamples to 16 kHz and posts
+     Int16 blocks. Each block is wrapped in the legacy 8-byte frame header
+     (channel, sequence) and sent to /api/live/stream/<transcriptionId>, where
+     the server proxies it to asr-mcp and persists the returned segments.
+
+     The worklet declares numberOfOutputs: 0, so it is not connected to
+     ctx.destination -- connecting it would play the mic back. That is exactly
+     how asr-mcp's own live.js drives it.
+
+     Pause keeps the mic and the AudioContext alive but stops sending frames;
+     the server closes its upstream connection so asr-mcp flushes the current
+     turn, then replies {"type":"paused"}. Resume reuses the same microphone
+     and lets the server open a fresh upstream at the stored time offset. */
+  const LiveCapture = {
+    ws: null,
+    ctx: null,
+    stream: null,
+    source: null,
+    node: null,
+    seq: 0,
+    active: false,
+    paused: false,
+    handlers: {},
+    blocksSent: 0,
+    silenceTimer: null,
+
+    _emit(type, payload) {
+      const fn = this.handlers[type];
+      if (typeof fn === 'function') {
+        try { fn(payload); } catch (e) { console.warn('LiveCapture handler failed', type, e); }
+      }
+    },
+
+    _wsUrl(transcriptionId) {
+      const url = new URL(apiBase + '/live/stream/' + encodeURIComponent(transcriptionId),
+                          window.location.href);
+      url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+      return url.toString();
+    },
+
+    async start(transcriptionId, handlers) {
+      const attempt = (this._startAttempt || 0) + 1;
+      this._startAttempt = attempt;
+      this.handlers = handlers || {};
+      if (this.active) await this.stop(true);
+      this.seq = 0;
+      this.paused = false;
+      this.blocksSent = 0;
+
+      try {
+        // Audio first, and before any other await. See _ensureAudio(): the
+        // context has to be created and resumed while the click is still
+        // counting as user activation, or the browser starts it suspended and
+        // the worklet never runs -- an open socket with no audio, silently.
+        await this._ensureAudio();
+        await this._ensureMic();
+        await this._openSocket(transcriptionId);
+        this._connectWorklet();
+        this.active = true;
+        this._emit('started', {});
+        this._watchForSilence();
+        return attempt;
+      } catch (e) {
+        // A stale start must not stop the newer capture that replaced it or
+        // dispatch its error through the newer session's handlers.
+        if (attempt === this._startAttempt) {
+          await this.stop(true);
+          this._emit('error', e);
+        }
+        throw e;
+      }
+    },
+
+    async _ensureAudio() {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) throw new Error('This browser cannot capture audio (AudioContext is unavailable).');
+      if (!this.ctx) this.ctx = new Ctx();
+      if (this.ctx.state === 'suspended') await this.ctx.resume();
+      if (this.ctx.state !== 'running') {
+        // A suspended context never runs the audio graph, so process() is never
+        // called and not one byte reaches the socket. There is no error to see
+        // anywhere else, so the refusal has to be said here.
+        throw new Error('The browser blocked audio (the audio context is ' + this.ctx.state +
+          '). Click Start again, or allow audio for this site in the address-bar permissions.');
+      }
+      await this.ctx.audioWorklet.addModule(apiBase + '/live/worklet.js');
+    },
+
+    async _ensureMic() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        throw new Error('This browser cannot capture a microphone (getUserMedia is unavailable).');
+      }
+      this.stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: false,
+        },
+        video: false,
+      });
+    },
+
+    _watchForSilence() {
+      this._clearSilenceWatch();
+      this.silenceTimer = setTimeout(() => {
+        this.silenceTimer = null;
+        if (!this.active || this.paused || this.blocksSent > 0) return;
+        this._emit('silent', new Error('No microphone audio has reached the server yet. '
+          + 'The browser may have started the audio context suspended -- stop and start '
+          + 'the recording again, and allow audio for this site.'));
+      }, 12000);
+    },
+
+    _clearSilenceWatch() {
+      if (!this.silenceTimer) return;
+      clearTimeout(this.silenceTimer);
+      this.silenceTimer = null;
+    },
+
+    _openSocket(transcriptionId) {
+      return new Promise((resolve, reject) => {
+        let settled = false;
+        const ws = new WebSocket(this._wsUrl(transcriptionId));
+        this.ws = ws;
+        // A stopped socket can outlive its capture for the safety-close grace
+        // window. Only the socket that still owns `this.ws` may mutate capture
+        // state or dispatch through the current session's handlers.
+        const owns = () => this.ws === ws;
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          try { ws.close(); } catch (e) { /* already closed */ }
+          reject(new Error('The live transcription service did not answer in time.'));
+        }, 10000);
+
+        ws.onopen = () => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          if (!owns()) {
+            try { ws.close(); } catch (e) { /* already closed */ }
+            reject(new Error('The live transcription connection was stopped.'));
+            return;
+          }
+          this._emit('open', {});
+          resolve();
+        };
+        ws.onerror = () => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            reject(new Error('Could not open the live transcription connection.'));
+          } else if (owns()) {
+            this._emit('error', new Error('The live transcription connection failed.'));
+          }
+        };
+        ws.onclose = (ev) => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            reject(new Error(ev.reason || 'The live transcription connection was refused.'));
+          }
+          if (!owns()) return;
+          const wasActive = this.active;
+          this.active = false;
+          this._teardownAudio();
+          this.ws = null;
+          this._emit('closed', {code: ev.code, reason: ev.reason, wasActive});
+        };
+        ws.onmessage = (ev) => {
+          if (!owns()) return;
+          let payload = ev.data;
+          if (typeof payload === 'string') {
+            try { payload = JSON.parse(payload); } catch (e) { return; }
+            if (payload && payload.type === 'paused') this.paused = true;
+            if (payload && payload.type === 'resumed') this.paused = false;
+          }
+          this._emit('message', payload);
+        };
+      });
+    },
+
+    _connectWorklet() {
+      this.source = this.ctx.createMediaStreamSource(this.stream);
+      this.node = new AudioWorkletNode(this.ctx, 'live-capture', {
+        numberOfInputs: 1,
+        numberOfOutputs: 0,
+        channelCount: 1,
+        channelCountMode: 'explicit',
+        processorOptions: {
+          sampleRate: this.ctx.sampleRate,
+          autoLevel: true,
+        },
+      });
+      this.node.port.onmessage = (ev) => {
+        const data = ev.data;
+        if (!data || !data.pcm || !data.pcm.length) return;
+        this._sendPcm(data.pcm);
+        // The level is computed from the same block that was just sent, so the
+        // meter cannot show audio the socket never received, and it is muted
+        // while paused because the block was not sent then either. Throttled to
+        // every fourth block: a DOM write per 32ms block is more refresh than
+        // a five-bar meter can express.
+        if (this.paused || !this.active) return;
+        this._levelBlocks = (this._levelBlocks || 0) + 1;
+        if (this._levelBlocks % 4) return;
+        const pcm = data.pcm;
+        let sum = 0;
+        for (let i = 0; i < pcm.length; i++) {
+          const v = pcm[i] / 32768;   // the worklet posts 16-bit PCM
+          sum += v * v;
+        }
+        this._emit('level', Math.min(1, Math.sqrt(sum / pcm.length) * 3));
+      };
+      this.source.connect(this.node);
+    },
+
+    _sendPcm(pcm) {
+      if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+      if (this.paused || !this.active) return;
+      const bytes = new Uint8Array(pcm.buffer, pcm.byteOffset, pcm.byteLength);
+      const packet = new Uint8Array(8 + bytes.byteLength);
+      const view = new DataView(packet.buffer);
+      view.setUint32(0, 0, true);                 // channel 0 = microphone
+      view.setUint32(4, (this.seq++ >>> 0), true); // sequence, little endian
+      packet.set(bytes, 8);
+      try {
+        this.ws.send(packet.buffer);
+        this.blocksSent += 1;
+      } catch (e) {
+        this._emit('error', new Error('Could not send microphone audio: ' + e.message));
+      }
+    },
+
+    pause() {
+      if (!this.active || this.paused) return false;
+      this.paused = true;
+      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        this.ws.send(JSON.stringify({type: 'pause'}));
+      }
+      this._emit('pausing', {});
+      return true;
+    },
+
+    resume() {
+      if (!this.active || !this.paused) return false;
+      if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+        this.ws.send(JSON.stringify({type: 'resume'}));
+      }
+      this._emit('resuming', {});
+      return true;
+    },
+
+    async stop(silent) {
+      const wasActive = this.active;
+      this.active = false;
+      const ws = this.ws;
+      this.ws = null;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        try { ws.send(JSON.stringify({type: 'stop'})); } catch (e) { /* closing */ }
+        // The server drains the ASR tail and its segment writer before closing
+        // (bounded cleanup up to ~31 s). Give it that full window so the last
+        // transcript arrives live, then close the socket ourselves so a stuck
+        // connection cannot leave the recorder stuck.
+        setTimeout(() => { try { ws.close(); } catch (e) { /* closed */ } }, LIVE_STOP_CLOSE_GRACE_MS);
+      }
+      this._teardownAudio();
+      if (!silent && wasActive) this._emit('stopped', {});
+    },
+
+    _teardownAudio() {
+      this._clearSilenceWatch();
+      try { if (this.node) this.node.port.onmessage = null; } catch (e) { /* ignore */ }
+      try { if (this.source) this.source.disconnect(); } catch (e) { /* ignore */ }
+      try { if (this.node) this.node.disconnect(); } catch (e) { /* ignore */ }
+      try { if (this.stream) this.stream.getTracks().forEach(t => t.stop()); } catch (e) { /* ignore */ }
+      try { if (this.ctx && this.ctx.state !== 'closed') this.ctx.close(); } catch (e) { /* ignore */ }
+      this.node = null;
+      this.source = null;
+      this.stream = null;
+      this.ctx = null;
+    },
+  };
+
+  function init() {
+    loadMemories();
+    loadDiary();
+    loadWhoami();
+    loadClients();   // populate clientListCache + clientActiveMap for the filter dropdown
+    loadSharedWithMe();
+    if (document.getElementById('page-service')) loadSavepoints();  // admin only; deduped against switchTab('service')
+    loadPSKs();  // same deal as loadSavepoints
+    loadAsrToken();
+    loadSkills();
+    initSSE();
+    initStatusStream();
+    switchTab(activeTab);
+  }
+
+  function toast(msg, ms=2500) {
+    const el = document.getElementById('toast');
+    el.textContent = msg; el.classList.add('show');
+    setTimeout(() => el.classList.remove('show'), ms);
+  }
+
+  /* ── Server status ──────────────────────────────────────────────────────
+     One snapshot per change, pushed over SSE from a single poller in the
+     server. There is deliberately no refresh interval here: the poller owns
+     the cadence, and it pushes only when the fingerprint in
+     status_monitor.signature() changes. The keep-alive countdown is the one
+     thing the browser ticks itself, because the server keeps that timestamp
+     out of the fingerprint precisely so a quiet vault pushes nothing. */
+  let serverStatus = null;
+  let statusSource = null;
+  let statusFallback = null;
+
+  function fmtBytes(n) {
+    n = Number(n) || 0;
+    if (n <= 0) return '';
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    let i = 0;
+    while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+    return (i === 0 ? n : n.toFixed(n < 10 ? 1 : 0)) + ' ' + units[i];
+  }
+
+  function fmtEta(expiresAt) {
+    if (!expiresAt) return '';
+    const ms = new Date(expiresAt).getTime() - Date.now();
+    if (!isFinite(ms)) return '';
+    if (ms <= 0) return 'unloads now';
+    const secs = Math.round(ms / 1000);
+    if (secs < 60) return secs + 's';
+    const mins = Math.round(secs / 60);
+    if (mins < 60) return mins + 'm';
+    const hrs = Math.floor(mins / 60);
+    return hrs + 'h ' + (mins % 60) + 'm';
+  }
+
+  function initSSE() {
+    console.log("[SSE] Initializing real-time event listener...");
+    // Kept in a module-level binding so the Live panel can tell whether the
+    // event bus is answering, and only fall back to polling when it is not.
+    const eventSource = sseSource = new EventSource(`${apiBase}/events`);
+
+    // The brief runs as a job, so its phases and result reach an open modal
+    // here rather than through a polled endpoint.
+    eventSource.addEventListener('brief_job', (e) => {
+      try { onBriefJobEvent(JSON.parse(e.data)); }
+      catch (err) { console.warn('[SSE] bad brief_job payload', err); }
+    });
+
+    // A note job runs below the HTTP layer, so it published nothing and the
+    // Live panel had to poll `/status` every 1.5 s to see it finish. It now
+    // announces each state change; the poll is the fallback for a dead stream.
+    eventSource.addEventListener('live_note_job', (e) => {
+      try { onLiveJobEvent(JSON.parse(e.data)); }
+      catch (err) { console.warn('[SSE] bad live_note_job payload', err); }
+    });
+
+    // Each background note commit pushes the note snapshot itself, so the
+    // pane updates in place instead of waiting for the job to end.
+    eventSource.addEventListener('live_note_updated', (e) => {
+      try { onLiveNoteUpdated(JSON.parse(e.data)); }
+      catch (err) { console.warn('[SSE] bad live_note_updated payload', err); }
+    });
+
+    // Reconstructed transcript updates arrive as full snapshots, alongside
+    // the reconstruction job's status changes.
+    eventSource.addEventListener('live_transcript_updated', (e) => {
+      try { onLiveTranscriptUpdated(JSON.parse(e.data)); }
+      catch (err) { console.warn('[SSE] bad live_transcript_updated payload', err); }
+    });
+    eventSource.addEventListener('live_transcript_job', (e) => {
+      try { onLiveTranscriptJob(JSON.parse(e.data)); }
+      catch (err) { console.warn('[SSE] bad live_transcript_job payload', err); }
+    });
+    eventSource.addEventListener('live_segment_added', (e) => {
+      try { onLiveSegmentAdded(JSON.parse(e.data)); }
+      catch (err) { console.warn('[SSE] bad live_segment_added payload', err); }
+    });
+    eventSource.addEventListener('live_segment_updated', (e) => {
+      try { onLiveSegmentUpdated(JSON.parse(e.data)); }
+      catch (err) { console.warn('[SSE] bad live_segment_updated payload', err); }
+    });
+    eventSource.addEventListener('live_transcriptions_changed', (e) => {
+      try { onLiveTranscriptionsChanged(JSON.parse(e.data)); }
+      catch (err) { console.warn('[SSE] bad live_transcriptions_changed payload', err); }
+    });
+
+    // The audio gate is a property of an open socket, not a row, so these
+    // pushes say whether the summarise buttons may work again. `live_gate_state`
+    // is sent once on connect so a reconnect never needs a `/status` poll.
+    eventSource.addEventListener('live_gate_released', (e) => {
+      try { onLiveGateReleased(JSON.parse(e.data)); }
+      catch (err) { console.warn('[SSE] bad live_gate_released payload', err); }
+    });
+    eventSource.addEventListener('live_gate_state', (e) => {
+      try { onLiveGateState(JSON.parse(e.data)); }
+      catch (err) { console.warn('[SSE] bad live_gate_state payload', err); }
+    });
+
+    eventSource.addEventListener('memory_changed', async (e) => {
+      const data = JSON.parse(e.data);
+      console.log("[SSE] Memory change received:", data);
+
+      if (data.action === 'delete') {
+        memories = memories.filter(m => m.id !== data.id);
+        if (graphLoaded && network) graphData.nodes.remove(data.id);
+        if (selectedFactId === data.id) clearFactPane();
+        renderCategorySidebar();
+        renderAlphabetFilter();
+      } else {
+        // For add/update/merge, fetch the specific item to get full metadata and links
+        try {
+          const item = await api.get(`memories/${data.id || data.master_id}`);
+          const idx = memories.findIndex(m => m.id === item.id);
+          if (idx !== -1) memories[idx] = item;
+          else memories.push(item);
+
+          // Cascade: patch link target_name/target_text in all other facts that link to this item
+          for (const m of memories) {
+            if (m.id === item.id || !m.links) continue;
+            let dirty = false;
+            for (const lnk of m.links) {
+              if (lnk.target_id === item.id) {
+                lnk.target_name = item.name || item.text;
+                lnk.target_text = item.text;
+                dirty = true;
+              }
+            }
+            // Re-render the open fact pane if its links changed
+            if (dirty && selectedFactId === m.id) renderFactPane(m);
+          }
+
+          // Cascade: patch mention name/text in all diary entries that mention this fact
+          for (const de of diaryEntries) {
+            if (!de.mentions) continue;
+            let dirty = false;
+            for (const mn of de.mentions) {
+              if (mn.id === item.id) {
+                mn.name = item.name;
+                mn.text = item.text;
+                dirty = true;
+              }
+            }
+            // Re-render the open diary entry if its mentions changed
+            if (dirty && activeDiaryId === de.id) renderDiaryEntryView(de);
+          }
+
+          if (graphLoaded && network) {
+            graphData.nodes.update({
+              id: item.id,
+              label: truncateText(item.name || item.text, 20),
+              name: item.name || item.text,
+              group: item.category
+            });
+          }
+          // Refresh detail pane if this fact is selected
+          if (selectedFactId === item.id) renderFactPane(item);
+        } catch(err) { console.error("Failed to fetch updated memory", err); }
+      }
+
+      renderMemories();
+      renderCategorySidebar();
+      renderAlphabetFilter();
+    });
+
+    eventSource.addEventListener('graph_changed', async (e) => {
+      const data = JSON.parse(e.data);
+      console.log("[SSE] Graph change received:", data);
+
+      // Refresh both source and target facts so link badges update on both sides
+      for (const factId of [data.source_id, data.target_id].filter(Boolean)) {
+        try {
+          const updated = await api.get(`memories/${factId}`);
+          const idx = memories.findIndex(m => m.id === factId);
+          if (idx !== -1) { memories[idx] = updated; renderMemories(); renderCategorySidebar(); }
+          if (selectedFactId === factId) renderFactPane(updated);
+        } catch(_) {}
+      }
+
+      if (graphLoaded && network) {
+        if (data.action === 'link') {
+          const edgeId = `${data.source_id}_${data.target_id}_${data.rel_type}`;
+          graphData.edges.update({
+            id: edgeId,
+            from: data.source_id,
+            to: data.target_id,
+            label: data.rel_type,
+            arrows: 'to'
+          });
+        } else if (data.action === 'unlink') {
+          // Remove any edges between these two nodes
+          const edges = graphData.edges.get({
+            filter: (item) => (item.from === data.source_id && item.to === data.target_id) || (item.from === data.target_id && item.to === data.source_id)
+          });
+          graphData.edges.remove(edges);
+        }
+      }
+    });
+
+    eventSource.addEventListener('diary_changed', async (e) => {
+      const data = JSON.parse(e.data);
+      try {
+        const entry = await api.get(`diary/${data.id}`);
+        const existingIdx = diaryEntries.findIndex(x => x.id === entry.id);
+        if (existingIdx >= 0) {
+          diaryEntries[existingIdx] = entry;
+        } else {
+          diaryEntries.unshift(entry);
+        }
+        renderDiaryMonthPager();
+        renderDiarySidebar();
+        if (!activeDiaryId) selectDiaryEntry(entry.id);
+      } catch(_) { loadDiary(); }
+    });
+
+    eventSource.onerror = () => {
+      console.warn("[SSE] Connection lost. EventSource will automatically reconnect.");
+    };
+    eventSource.onopen = () => {
+      // A reconnect can miss the terminal `live_note_job` event. Resync the
+      // active panel with one detail read instead of polling `/status`.
+      if (activeLiveTranscriptionId &&
+          (liveJobActive(liveJob) || liveTranscriptJobActive(liveTranscriptJob))) {
+        openLiveTranscription(activeLiveTranscriptionId, {
+          force: true, silent: true, background: true,
+        });
+      }
+      // Same for the brief modal: it holds a job id from the last stream, so
+      // re-read the scope state rather than trusting a stream that dropped.
+      resyncBrief();
+    };
+
+    eventSource.addEventListener('reclassify_done', async (e) => {
+      console.log("[SSE] Reclassify done, refreshing memories and diary...");
+      await Promise.all([loadMemories(), loadDiary()]);
+    });
+  }
+
+  function switchTab(tab) {
+    // A tab name persisted in localStorage can outlive the tab itself — the
+    // Deduplicate page moved off the rail (now under Service), so anyone who left it open has
+    // 'deduplicate' saved here. Dereferencing a page div that no longer exists
+    // would throw and take init() down with it, so unknown tabs fall back.
+    const page = document.getElementById('page-' + tab);
+    if (!page) {
+      console.warn('Unknown tab "' + tab + '" in session state; falling back to memories');
+      tab = 'memories';
+    }
+    activeTab = tab;
+    document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.getElementById('page-' + tab).classList.add('active');
+    document.querySelectorAll('.tab-btn').forEach(b => {
+      if (b.dataset.tab === tab) b.classList.add('active');
+    });
+    if (tab === 'memories' && !memories.length) loadMemories();
+    if (tab === 'diary' && !diaryEntries.length) loadDiary();
+    if (tab === 'graph' && !graphLoaded) loadGraph();
+    if (tab === 'clients') loadClients();
+    if (tab === 'actions') loadMyActions();
+    if (tab === 'live') {
+      switchLiveTab(liveTab, {silent: true});
+      loadLiveLanguages();
+      loadLive({force: true});
+    }
+    if (tab === 'setup') {
+      loadPSKs();
+      loadAsrToken();
+    }
+    // Through switchServiceTab, not straight to loadServiceData: the panel
+    // classes have to be applied on entry, or a remembered sub-tab shows the
+    // markup with no panel marked active and the Service tab looks blank.
+    if (tab === 'service') switchServiceTab(serviceTab);
+    saveSessionState();
+  }
+
+  const PSK_PREFIX = "{{PSK_PREFIX}}";
+  const MCP_URL = "{{MCP_URL}}";
+  const SESSION_MAX_AGE_DAYS = Math.round(Number("{{SESSION_MAX_AGE_DAYS}}"));
+  (async () => {
+    try { const info = await api.get('whoami'); document.getElementById('user-badge').textContent = '👤 ' + info.user; } catch(_) {}
+    // The two forms whose markup ships with the page rather than being
+    // rendered by a function: their toolbars are mounted onto the static
+    // textareas once, here.
+    mdEditorMount('new-text');
+    mdEditorMount('diary-content');
+    loadMemories();
+  })();
+  // and it was the only non-explicit close path the dialog had. A dialog that
+  // vanishes is indistinguishable, to the person using it, from a crash.
+  //
+  // The target check is what does the work; the listener cannot simply move
+  // onto the overlay instead, because this script block is parsed before the
+  // overlay's markup and a module-scope getElementById would resolve to null.
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    const ov = document.getElementById('share-overlay');
+    if (!ov || ov.hidden) return;
+    if (!ov.contains(e.target)) return;
+    closeShareDialog();
+  });

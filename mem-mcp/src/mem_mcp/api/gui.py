@@ -334,7 +334,7 @@ async def get_gui(request: Request):
 # A literal dict, never a path built from the request. Each entry is added in
 # the same commit as the file it names: an entry without a file is a 500, a
 # file without an entry is a 404.
-DASHBOARD_ASSETS = {"dashboard.css": "dashboard.css"}
+DASHBOARD_ASSETS = {"dashboard.css": "dashboard.css", "core.js": "js/core.js"}
 
 
 def _dashboard_asset(name: str, media_type: str, user_id: str) -> Response:

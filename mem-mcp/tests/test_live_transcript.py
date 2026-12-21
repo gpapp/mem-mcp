@@ -5719,16 +5719,14 @@ class LiveTranscriptPanelTests(unittest.TestCase):
         cls.node = shutil.which("node")
         if not cls.node:
             raise unittest.SkipTest("node is required to execute the dashboard JS")
-        cls.source = (Path(__file__).resolve().parent.parent
-                      / "templates" / "dashboard.html").read_text(encoding="utf-8")
         # The page sections moved into partials and the stylesheet into
-        # dashboard.css. SOURCE stays the entry file for the JS (the block
-        # indexes below depend on it); markup and CSS assertions read the
-        # text where it lives now.
+        # dashboard.css; the JS is split between js/*.js and the entry
+        # template's inline remainder. dashboard_source() is the whole front
+        # end, so a function lookup no longer depends on which file it is in.
         cls.page = source_lookup.dashboard_source()
+        cls.source = cls.page
         cls.css = (Path(__file__).resolve().parent.parent
                    / "templates" / "dashboard.css").read_text(encoding="utf-8")
-        cls.blocks = re.findall(r"<script[^>]*>(.*?)</script>", cls.source, re.S)
 
     def _body(self, name):
         marker = f"function {name}("
@@ -5758,7 +5756,7 @@ class LiveTranscriptPanelTests(unittest.TestCase):
             for name, expr in cases
         )
         harness = test_share_endpoints._NODE_HARNESS.replace(
-            "__APP_JS__", "\n".join(self.blocks[2:])
+            "__APP_JS__", source_lookup.dashboard_js()
         ).replace("__CASES__", payload)
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "live-transcript-panel.js")

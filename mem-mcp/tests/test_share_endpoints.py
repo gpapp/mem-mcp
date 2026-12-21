@@ -78,10 +78,19 @@ def _script_blocks(html: str):
 
 
 def _executable_js(html: str) -> str:
-    """Every inline <script> body the browser will actually run."""
-    return "\n".join(
+    """Every script body the browser will actually run, in load order.
+
+    The dashboard's JS is split between the inline remainder of the entry
+    template and the js/*.js files it loads as rendered assets; both execute,
+    so a page-text read alone would see only half of the code.
+    """
+    inline = "\n".join(
         body for attrs, body in _script_blocks(html) if not _EXTERNAL_SRC.search(attrs)
     )
+    assets = "\n".join(
+        source_lookup.read(os.path.join("templates", "js", name))
+        for name in source_lookup.dashboard_script_names())
+    return inline + "\n" + assets
 
 
 def _describe(attrs: str) -> str:
@@ -1394,13 +1403,10 @@ class ReadOnlyGatingTests(unittest.TestCase):
         the render functions in scope, so what is asserted is the output of the
         shipping code rather than a copy of it.
         """
-        source = _read("mem-mcp/templates/dashboard.html")
-        blocks = re.findall(r"<script[^>]*>(.*?)</script>", source, re.S)
-        # The first two are the external vis-network fetches, which carry no
-        # inline body. Selecting by position rather than by a src= filter keeps
-        # the harness honest about what it is loading -- a filter that excludes
-        # an element also excludes the evidence of what it contained.
-        app_js = "\n".join(blocks[2:])
+        # The dashboard's JS is split between the entry template's inline
+        # remainder and the js/*.js assets it loads; dashboard_js() is both, in
+        # load order, so the harness runs exactly what the browser runs.
+        app_js = source_lookup.dashboard_js()
         payload = "".join(
             f"  try {{ out[{name!r}] = ({expr}); }} "
             f"catch (e) {{ out[{name!r}] = 'THREW: ' + e.message; }}\n"
@@ -1854,9 +1860,7 @@ class ScopePredicateTests(unittest.TestCase):
 
     def _passes(self, client_filter, context_filter, memory):
         """Run the real predicate against the real filter globals."""
-        source = _read("mem-mcp/templates/dashboard.html")
-        blocks = re.findall(r"<script[^>]*>(.*?)</script>", source, re.S)
-        harness = _NODE_HARNESS.replace("__APP_JS__", "\n".join(blocks[2:]))
+        harness = _NODE_HARNESS.replace("__APP_JS__", source_lookup.dashboard_js())
         setup = (f"clientFilter = {json.dumps(client_filter)}; "
                  f"contextFilter = {json.dumps(context_filter)}; "
                  f"clientActiveMap = {{}}; ")
@@ -1921,9 +1925,7 @@ class ScopePredicateTests(unittest.TestCase):
         self.assertFalse(self._passes("c1", None, self.RELATED_ONLY))
 
     def _render_alphabet(self, records, client_filter="c1", context_filter="x1"):
-        source = _read("mem-mcp/templates/dashboard.html")
-        blocks = re.findall(r"<script[^>]*>(.*?)</script>", source, re.S)
-        harness = _NODE_HARNESS.replace("__APP_JS__", "\n".join(blocks[2:]))
+        harness = _NODE_HARNESS.replace("__APP_JS__", source_lookup.dashboard_js())
         setup = (f"clientFilter = {json.dumps(client_filter)}; "
                  f"contextFilter = {json.dumps(context_filter)}; "
                  f"clientActiveMap = {{}}; activeCategory = null; "

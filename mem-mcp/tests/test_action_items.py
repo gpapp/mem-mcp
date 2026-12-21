@@ -28,6 +28,8 @@ import re
 import types
 import unittest
 
+import source_lookup
+
 import matching_utils as m
 import skill_catalogue  # noqa: F401  (keeps the import-parity check honest)
 
@@ -493,10 +495,7 @@ class EditorAndSourceNodeTests(unittest.TestCase):
         cls.node = shutil.which("node")
         if cls.node is None:
             raise unittest.SkipTest("node is not installed")
-        with open(os.path.join(HERE, "templates", "dashboard.html"),
-                  encoding="utf-8") as handle:
-            cls.source = handle.read()
-        cls.blocks = re.findall(r"<script[^>]*>(.*?)</script>", cls.source, re.S)
+        cls.source = source_lookup.dashboard_source()
 
     def _run(self, cases):
         import json
@@ -526,7 +525,7 @@ class EditorAndSourceNodeTests(unittest.TestCase):
             "  try { out[%r] = (%s); } catch (e) { out[%r] = 'THREW: ' + e.message; }\n"
             % (name, expr, name) for name, expr in cases)
         harness = (test_share_endpoints._NODE_HARNESS
-                   .replace("__APP_JS__", "\n".join(self.blocks[2:]))
+                   .replace("__APP_JS__", source_lookup.dashboard_js())
                    .replace("__CASES__", prelude + payload))
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "harness.js")

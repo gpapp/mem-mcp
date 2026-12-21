@@ -108,7 +108,12 @@ class DashboardRenderTests(unittest.TestCase):
         except ImportError:
             self.skipTest("jinja2 not installed")
         env = Environment(loader=FileSystemLoader(TEMPLATES))
+        # The cap lives in the dashboard JS, which is served as its own
+        # rendered asset, so the front end is the page plus every script it
+        # loads - not the entry template alone.
         out = env.get_template("dashboard.html").render(**DASHBOARD_CTX)
+        for name in source_lookup.dashboard_script_names():
+            out += "\n" + env.get_template(f"js/{name}").render(**DASHBOARD_CTX)
         self.assertIn('Number("12")', out,
                       msg="MERGE_MAX_CLUSTER did not reach the client-side cap")
         self.assertNotIn("{{MERGE_MAX_CLUSTER}}", out,

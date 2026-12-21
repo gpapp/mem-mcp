@@ -18,6 +18,8 @@ import types
 import unittest
 from typing import Optional
 
+import source_lookup
+
 from matching_utils import (
     SCOPE_UNSCOPED,
     identity_confidence,
@@ -603,8 +605,9 @@ class GraphScopeParamTests(unittest.TestCase):
     TEMPLATE = os.path.join(HERE, "templates", "dashboard.html")
 
     def setUp(self):
-        with open(self.TEMPLATE, "r", encoding="utf-8") as handle:
-            self.html = handle.read()
+        # The dashboard JS is split across js/*.js and the entry template's
+        # inline remainder; dashboard_source() is the whole front end.
+        self.html = source_lookup.dashboard_source()
         with open(FACT_MANAGER, "r", encoding="utf-8") as handle:
             self.fm = handle.read()
         with open(os.path.join(HERE, "src/mem_mcp/api/routes_graph.py"), "r", encoding="utf-8") as handle:

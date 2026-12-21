@@ -14,6 +14,7 @@ API = os.path.join(SRC, "api")
 TEMPLATES = os.path.join(HERE, "..", "templates")
 
 _INCLUDE = re.compile(r'\{%\s*include\s+"([^"]+)"\s*%\}')
+_SCRIPT_SRC = re.compile(r'<script src="[^"]*?/js/([A-Za-z0-9_]+\.js)"></script>')
 
 
 def read(relpath: str) -> str:
@@ -42,12 +43,48 @@ def dashboard_source() -> str:
         return _INCLUDE.sub(_replace, read(os.path.join("templates", name)))
 
     source = expand("dashboard.html")
-    js_dir = os.path.join(TEMPLATES, "js")
-    if os.path.isdir(js_dir):
-        for name in sorted(os.listdir(js_dir)):
-            if name.endswith(".js"):
-                source += "\n" + read(os.path.join("templates", "js", name))
+    # In <script src> order, not sorted(): the js files run in the order the
+    # page loads them, and a marker-based slice must see that order.
+    for name in dashboard_script_names():
+        source += "\n" + read(os.path.join("templates", "js", name))
     return source
+
+
+def dashboard_script_names() -> list:
+    """The js files dashboard.html loads, in load order (``js/`` dir names)."""
+    return _SCRIPT_SRC.findall(read(os.path.join("templates", "dashboard.html")))
+
+
+def dashboard_js() -> str:
+    """Every executable dashboard script, in the order the page loads them.
+
+    The js files come first (in ``<script src>`` order), then the inline
+    remainder still in dashboard.html. For a harness that executes the text,
+    order matters: core.js must run before the inline script that reads its
+    bindings. For text lookups that do not care about order, use
+    ``dashboard_source()``.
+    """
+    page = read(os.path.join("templates", "dashboard.html"))
+    inline = "\n".join(
+        match.group(1)
+        for match in re.finditer(r"<script>(.*?)</script>", page, re.S))
+    parts = [read(os.path.join("templates", "js", name))
+             for name in dashboard_script_names()]
+    parts.append(inline)
+    return "\n".join(parts)
+
+
+def template_text(relpath: str) -> str:
+    """One template's text, with the dashboard entry resolved to the whole front end.
+
+    ``dashboard.html`` is an entry template: its page sections and overlays live
+    in ``partials/`` and its JS in ``js/``. A lookup that reads the entry file
+    alone silently stops finding a function once it moves, so anything reading
+    the dashboard by path should come through here.
+    """
+    if relpath.replace(os.sep, "/") == "templates/dashboard.html":
+        return dashboard_source()
+    return read(relpath)
 
 
 def api_source() -> str:
