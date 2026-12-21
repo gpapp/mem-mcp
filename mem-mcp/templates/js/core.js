@@ -1035,8 +1035,13 @@
     // textareas once, here.
     mdEditorMount('new-text');
     mdEditorMount('diary-content');
-    loadMemories();
+    // May live in a later script when this continuation runs (the page then
+    // loads it before onload), so call it only once it exists.
+    if (typeof loadMemories === 'function') loadMemories();
   })();
+  // This listener sits on `document` at module scope, which makes it live for
+  // every keydown in the application -- so the share dialog was the one thing a
+  // stray Escape could dismiss from any focused control anywhere on the page,
   // and it was the only non-explicit close path the dialog had. A dialog that
   // vanishes is indistinguishable, to the person using it, from a crash.
   //

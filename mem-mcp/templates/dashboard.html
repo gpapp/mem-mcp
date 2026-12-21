@@ -7284,9 +7284,6 @@ let contextMenu = null;
 
   // Escape closes the dialog only when the keypress came from inside it.
   //
-  // This listener sits on `document` at module scope, which makes it live for
-  // every keydown in the application -- so the share dialog was the one thing a
-  // stray Escape could dismiss from any focused control anywhere on the page,
 
   async function createShareLink() {
     if (!_shareTarget) return;

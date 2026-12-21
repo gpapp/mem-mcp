@@ -16,6 +16,11 @@ Blank lines are ignored (they carry no code and file boundaries add them),
 and each js file's first three lines are its index comment, dropped before
 counting.
 
+A controller-ruled deviation from the pure move is declared in ``DEVIATIONS``
+(the original line and the lines that stand in its place) and asserted real on
+both sides - a silent edit still fails as a surplus line, a stale entry fails
+its own assertion. The fixture is never edited, so the reference stays fixed.
+
 The original script text is committed as a fixture, read once from the base
 commit (035099c) of this split, because a test cannot read git history and
 the page no longer holds it: the reference must not move while the files do.
@@ -46,6 +51,26 @@ FIXTURE = os.path.join(HERE, "fixtures", "dashboard_script_base.js")
 _INLINE_SCRIPT = re.compile(r"<script>\n(.*?)\n</script>", re.S)
 _TOP_FUNCTION = re.compile(r"^  (async )?function (\w+)")
 HEADER_LINES = 3
+
+# Controller-ruled deviations from the pure move: (js file, the original lines)
+# -> the lines that stand in their place. One entry, ruled in review: the whoami
+# continuation may run before the rest of the dashboard has executed (the HTML
+# parser yields between script executions), so loadMemories is called only
+# once it exists. A deviation is not a hole in the coverage check: each one is
+# asserted to be real on both sides (the original block exactly once in the
+# fixture, the replacement exactly once in its file), so a silent edit still
+# fails as a surplus line and a stale entry fails its own assertion.
+DEVIATIONS = {
+    ("core.js", (
+        "    mdEditorMount('diary-content');",
+        "    loadMemories();",
+    )): (
+        "    mdEditorMount('diary-content');",
+        "    // May live in a later script when this continuation runs (the page then",
+        "    // loads it before onload), so call it only once it exists.",
+        "    if (typeof loadMemories === 'function') loadMemories();",
+    ),
+}
 
 
 def original_lines():
@@ -79,8 +104,41 @@ def js_lines_by_file():
 
 
 def js_lines():
-    """Every line the dashboard's js files carry, in load order."""
-    return [line for lines in js_lines_by_file().values() for line in lines]
+    """Every line the dashboard's js files carry, in load order.
+
+    Controller-ruled deviations are mapped back to the original line, so the
+    coverage math compares the script that was cut: a deviation is an asserted
+    exception, not a hole in the check.
+    """
+    out = []
+    for name, lines in js_lines_by_file().items():
+        text = "\n".join(lines)
+        for (filename, original), replacement in DEVIATIONS.items():
+            if filename == name:
+                text = text.replace("\n".join(replacement), "\n".join(original))
+        out.extend(text.splitlines())
+    return out
+
+
+def deviation_problems(testcase, original, files):
+    """Assert each declared deviation is real on both sides, and return none.
+
+    A deviation whose original block is not in the fixture exactly once, or
+    whose replacement is not in its file exactly once, is stale or was edited
+    silently -- either way the exception list no longer describes the files.
+    """
+    fixture = "\n".join(original)
+    for (name, block), replacement in DEVIATIONS.items():
+        with testcase.subTest(file=name, lines=block[0]):
+            testcase.assertEqual(
+                fixture.count("\n".join(block)), 1,
+                msg=f"the deviation's original block is not in the fixture "
+                    f"exactly once:\n  " + "\n  ".join(block))
+            testcase.assertIn(name, files, msg=f"no loaded js file named {name}")
+            testcase.assertEqual(
+                "\n".join(files[name]).count("\n".join(replacement)), 1,
+                msg=f"the replacement for\n  " + "\n  ".join(block)
+                    + f"\ndoes not appear exactly once in {name}")
 
 
 def remainder():
@@ -111,6 +169,10 @@ class DashboardScriptCoverageTests(unittest.TestCase):
             msg="these lines are in the js files but not in the original script "
                 "(invented, or moved twice):\n  "
                 + "\n  ".join(f"{count}x {line!r}" for line, count in surplus.items()))
+
+    def test_declared_deviations_are_real_and_not_stale(self):
+        """The exception list is verified on both sides, never trusted."""
+        deviation_problems(self, original_lines(), js_lines_by_file())
 
     def test_the_uncovered_remainder_is_exactly_the_inline_script(self):
         """Nothing is lost: js files + inline page text == the original script."""
