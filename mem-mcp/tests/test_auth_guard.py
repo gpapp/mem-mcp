@@ -219,8 +219,8 @@ class GuardCase(unittest.TestCase):
         # here would mean these tests said nothing about which credentials the
         # guard accepts, which is the only thing they exist to pin.
         cls.ladder_fn = staticmethod(
-            _lift("src/mem_mcp/api/gui.py", "resolve_bearer_token", namespace))
-        cls.Guard = _lift("src/mem_mcp/api/gui.py", "McpAuthGuard", namespace)
+            _lift("src/mem_mcp/api/auth.py", "resolve_bearer_token", namespace))
+        cls.Guard = _lift("src/mem_mcp/api/auth.py", "McpAuthGuard", namespace)
         # Still needed, to build the header a refusal test has to send. Nothing
         # in the guard verifies it any more, and that is the point.
         cls.basic = staticmethod(lambda user, pw: base64.b64encode(
@@ -443,7 +443,7 @@ class BearerLadderTests(unittest.TestCase):
         cls.state, ns = _build_bearer_ladder(cls.KEYS)
         # staticmethod, or `self.ladder(token)` binds it and the call arrives
         # with an extra self -- the same trap as HeaderPrecedenceTests.extract.
-        cls.ladder = staticmethod(_lift("src/mem_mcp/api/gui.py", "resolve_bearer_token", dict(ns)))
+        cls.ladder = staticmethod(_lift("src/mem_mcp/api/auth.py", "resolve_bearer_token", dict(ns)))
 
     def _resolve(self, token):
         return self.ladder(token)
@@ -691,7 +691,7 @@ class WiringTests(unittest.TestCase):
     def test_login_clears_the_session_before_writing_the_user(self):
         # clear() first is what makes the middleware mint a *new* id rather
         # than upgrading the one the browser already had.
-        body = _function_source("src/mem_mcp/api/gui.py", "api_login")
+        body = _function_source("src/mem_mcp/api/auth.py", "api_login")
         self.assertLess(body.index("session.clear()"), body.index('session["user"]'))
 
     def test_no_page_can_still_print_a_password(self):
@@ -1487,7 +1487,7 @@ class ApiAuthTests(unittest.TestCase):
         # and the failure reads as "resolve_bearer_token is not defined" rather
         # than as the harness mistake it is.
         cls.ladder_fn = staticmethod(
-            _lift("src/mem_mcp/api/gui.py", "resolve_bearer_token", namespace))
+            _lift("src/mem_mcp/api/auth.py", "resolve_bearer_token", namespace))
         cls.verifications = []
         cls.registered_checks = []
         ns = dict(namespace)
@@ -1495,7 +1495,7 @@ class ApiAuthTests(unittest.TestCase):
         # The prefix helper the gate compares prefixes with. Lifted into the
         # same namespace rather than stubbed: a stub here would decide the
         # answer, and the root_path deployment is the case it exists for.
-        _lift("src/mem_mcp/api/gui.py", "_request_path", ns)
+        _lift("src/mem_mcp/api/auth.py", "_request_path", ns)
         # _check_session_auth now calls _verify_account (gui.py), the two-store
         # check that consults the registered-account table before falling back to
         # htpasswd. The stub has to mirror that order rather than just call
@@ -1511,7 +1511,7 @@ class ApiAuthTests(unittest.TestCase):
         ns["_verify_account"] = lambda u, p: (
             (u, "") if ApiAuthTests._registered(u, p) else
             ((u, "") if ApiAuthTests._verify(u, p) else (None, "")))
-        cls.check = staticmethod(_lift("src/mem_mcp/api/gui.py", "_check_session_auth", ns))
+        cls.check = staticmethod(_lift("src/mem_mcp/api/auth.py", "_check_session_auth", ns))
         # staticmethod, or `self.user` binds it and every call arrives with
         # an extra self -- the same trap as HeaderPrecedenceTests.extract.
         cls.user = staticmethod(source_lookup.lift("src/mem_mcp/api/deps.py", "_user", ns))

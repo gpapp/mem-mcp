@@ -27,6 +27,8 @@ mem-mcp/
 ├── mcp_logging.py         # MCP tool call logging/monitoring
 ├── call_context.py        # The in-process user bridge for MCP tool calls (ContextVar)
 ├── gui.py                 # FastAPI web app: REST API, Landing Page, and Dashboard
+├── auth.py                # Credentials, the bearer ladder, auth routes and the MCP guard
+├── deps.py                # Request-scoped identity helpers shared by gui.py and the route modules
 ├── chat_manager.py        # Chat with your data: presets, read-only tool registry, job loop, routes
 ├── matching_utils.py      # Dependency-light matching, merge, prompt and date parsing helpers
 ├── roster.py              # Stdlib-only: role parsing, staleness, roster Markdown
@@ -53,7 +55,7 @@ mem-mcp/
 ├── search_diagnostics.py  # CLI: trace one query through Neo4j, Qdrant and the merge, to a jsonl log
 ├── search_batch_test.py   # CLI: run a fixed query suite and print a pass/fail summary table
 ├── search_report.py       # CLI: render that jsonl log as a markdown report
-├── test_*.py              # 35 dependency-light regression suites (see Testing)
+├── test_*.py              # 36 dependency-light regression suites (see Testing)
 ├── skills/                # Markdown skill workflows, loaded at request time
 ├── templates/             # Landing page and dashboard
 ├── requirements.txt

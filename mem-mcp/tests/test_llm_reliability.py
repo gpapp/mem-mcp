@@ -28,6 +28,8 @@ import os
 import re
 import unittest
 
+import source_lookup
+
 COMMON_PY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/mem_mcp/core/common.py")
 GUI_PY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/mem_mcp/api/gui.py")
 
@@ -829,9 +831,11 @@ class ServiceUnavailableLoggingTests(unittest.TestCase):
     running" — was the one that never got logged.
     """
 
-    def _gui_source(self):
-        with open(GUI_PY, "r", encoding="utf-8") as handle:
-            return handle.read()
+    def _api_source(self):
+        # The 503 helper moved to auth.py with the auth routes. api_source()
+        # concatenates every api module, so these assertions still scan the
+        # source that ships rather than a copy of it.
+        return source_lookup.api_source()
 
     def test_every_503_goes_through_the_helper_and_no_bare_one_survives(self):
         """One test covers the group because the two halves are one rule: every
@@ -839,7 +843,7 @@ class ServiceUnavailableLoggingTests(unittest.TestCase):
         left behind. Presence is asserted first, so the absence cannot be
         satisfied by deleting the routes.
         """
-        source = self._gui_source()
+        source = self._api_source()
         self.assertGreater(
             source.count("raise _service_unavailable(e)"), 0,
             msg="no 503 routes through the logging helper at all")
@@ -848,7 +852,7 @@ class ServiceUnavailableLoggingTests(unittest.TestCase):
         )
 
     def test_the_helper_logs_before_it_builds_the_response(self):
-        source = self._gui_source()
+        source = self._api_source()
         self.assertIn("def _service_unavailable(",
                       source, msg="the 503 logging helper is missing")
         segment = _def_segment(source, "_service_unavailable")
@@ -860,7 +864,7 @@ class ServiceUnavailableLoggingTests(unittest.TestCase):
 
     def test_the_helper_returns_an_exception_rather_than_raising(self):
         """`raise _service_unavailable(e)` needs a return, not a bare raise."""
-        source = self._gui_source()
+        source = self._api_source()
         segment = _def_segment(source, "_service_unavailable")
         self.assertIn("return HTTPException(", segment)
 
