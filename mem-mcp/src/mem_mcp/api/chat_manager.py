@@ -1,8 +1,12 @@
 """Chat with your data: read-only tool registry, model presets and the job loop."""
 
+import asyncio
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Mapping, Optional
+
+from call_context import MCP_CALL_USER
+from llm_harness import LLMCall
 
 logger = logging.getLogger("memory-vault")
 
@@ -289,3 +293,83 @@ async def dispatch_tool(name: str, args: dict, scope: Scope, fns: Mapping[str, A
     except Exception as exc:
         logger.exception("Chat tool %s failed", name)
         return f"Tool {name} failed: {exc}"
+
+
+@dataclass
+class ChatJob:
+    id: str
+    user: str
+    created_at: float
+    queue: asyncio.Queue = field(default_factory=asyncio.Queue)
+    task: Optional[asyncio.Task] = None
+    done: bool = False
+
+    def emit(self, event: dict) -> None:
+        self.queue.put_nowait(event)
+
+    def finish(self) -> None:
+        self.done = True
+        self.queue.put_nowait(None)
+
+
+def _live_gate():
+    from live_manager import LIVE_GATE
+    return LIVE_GATE
+
+
+def _llm_timeout():
+    import common
+    return common.LLM_TIMEOUT
+
+
+async def run_chat_job(job, *, user, message, preset, scope, history,
+                       fns=None, gate=None, llm_factory=None):
+    """Run one chat job, streaming events until the queue is finished."""
+    fns = fns if fns is not None else _tool_functions(user)
+    gate = gate if gate is not None else _live_gate()
+    factory = llm_factory or LLMCall
+    token = MCP_CALL_USER.set(user)
+    try:
+        model, base_url = resolve_preset(preset)
+        if gate.blocks_work(user):
+            job.emit({"type": "blocked",
+                      "message": "Live notes is recording; chat waits until it stops."})
+            return
+
+        def _cancel():
+            if job.task is not None:
+                job.task.cancel()
+
+        if not gate.register_llm_cancel(user, _cancel):
+            job.emit({"type": "blocked",
+                      "message": "Live notes is recording; chat waits until it stops."})
+            return
+        call = factory(
+            prompt=message,
+            system=build_system_prompt(scope),
+            model=model,
+            base_url=base_url,
+            options={"temperature": 0.2},
+            num_predict=1200,
+            timeout=_llm_timeout(),
+            tools=tool_schemas(),
+            run_tool=lambda name, args: dispatch_tool(name, args, scope, fns),
+            history_seed=sanitize_history(history),
+            label="chat",
+            max_rounds=4,
+            on_tool=lambda name, args, result: job.emit(
+                {"type": "step", "tool": name, "args": args, "result": result}),
+        )
+        answer = await call.run()
+        job.emit({"type": "answer", "content": answer or ""})
+    except asyncio.CancelledError:
+        job.emit({"type": "error", "message": "Stopped."})
+        raise
+    except Exception as exc:
+        logger.exception("Chat job %s failed", job.id)
+        job.emit({"type": "error", "message": str(exc)})
+    finally:
+        MCP_CALL_USER.reset(token)
+        gate.clear_llm_cancel(user)
+        job.emit({"type": "done"})
+        job.finish()

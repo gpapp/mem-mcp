@@ -188,3 +188,119 @@ class PromptAndLimitsTests(unittest.TestCase):
         self.assertIn("read-only", scoped)
         empty = chat_manager.build_system_prompt(chat_manager.Scope())
         self.assertIn("whole vault", empty)
+
+
+class FakeGate:
+    def __init__(self, blocked=False, registered=True):
+        self.blocked, self.registered = blocked, registered
+        self.cleared = False
+
+    def blocks_work(self, user):
+        return self.blocked
+
+    def register_llm_cancel(self, user, callback):
+        self.callback = callback
+        return self.registered
+
+    def clear_llm_cancel(self, user):
+        self.cleared = True
+
+
+class FakeCall:
+    instances = []
+    seen_user = None
+
+    def __init__(self, **kwargs):
+        self.kwargs = kwargs
+        FakeCall.instances.append(self)
+
+    async def run(self, sampling=None):
+        from call_context import MCP_CALL_USER
+        FakeCall.seen_user = MCP_CALL_USER.get()
+        await self.kwargs["run_tool"]("search_facts", {"query": "q"})
+        self.kwargs["on_tool"]("search_facts", {"query": "q"}, "results")
+        return "The answer."
+
+
+def _drain(job):
+    events = []
+    while not job.queue.empty():
+        events.append(job.queue.get_nowait())
+    return events
+
+
+class JobTests(unittest.TestCase):
+    def setUp(self):
+        FakeCall.instances = []
+        FakeCall.seen_user = None
+        self.fns = {"search_facts": self._fake_search}
+
+    async def _fake_search(self, **kwargs):
+        return "results"
+
+    def _job(self):
+        return chat_manager.ChatJob(id="j1", user="alice", created_at=0.0)
+
+    def _run(self, gate=None, history=None, factory=FakeCall):
+        job = self._job()
+        asyncio.run(chat_manager.run_chat_job(
+            job, user="alice", message="hi", preset="small",
+            scope=chat_manager.Scope(), history=history or [], fns=self.fns,
+            gate=gate or FakeGate(), llm_factory=factory))
+        return job
+
+    def test_job_wires_llmcall_and_streams_step_answer_done(self):
+        with mock.patch.object(chat_manager, "resolve_preset", return_value=("m", "http://m")), \
+             mock.patch.object(chat_manager, "_llm_timeout", return_value=300):
+            job = self._run(history=[{"role": "system", "content": "x"},
+                                     {"role": "user", "content": "earlier"}])
+        events = _drain(job)
+        self.assertEqual([e["type"] for e in events[:-1]], ["step", "answer", "done"])
+        self.assertIsNone(events[-1])
+        kwargs = FakeCall.instances[0].kwargs
+        self.assertEqual(kwargs["max_rounds"], 4)
+        self.assertEqual(kwargs["label"], "chat")
+        self.assertEqual(kwargs["options"], {"temperature": 0.2})
+        self.assertEqual(kwargs["num_predict"], 1200)
+        self.assertEqual(len(kwargs["tools"]), 6)
+        self.assertEqual(kwargs["history_seed"], [{"role": "user", "content": "earlier"}])
+        self.assertEqual(FakeCall.seen_user, "alice")
+
+    def test_cancel_emits_error_and_done(self):
+        class CancelledCall(FakeCall):
+            async def run(self, sampling=None):
+                raise asyncio.CancelledError()
+
+        job = self._job()
+        with mock.patch.object(chat_manager, "resolve_preset", return_value=("m", "http://m")):
+            with self.assertRaises(asyncio.CancelledError):
+                asyncio.run(chat_manager.run_chat_job(
+                    job, user="alice", message="hi", preset="small",
+                    scope=chat_manager.Scope(), history=[], fns=self.fns,
+                    gate=FakeGate(), llm_factory=CancelledCall))
+        self.assertEqual([e["type"] for e in _drain(job) if e], ["error", "done"])
+
+    def test_model_failure_still_ends_the_stream(self):
+        class BrokenCall(FakeCall):
+            async def run(self, sampling=None):
+                raise RuntimeError("model down")
+
+        with mock.patch.object(chat_manager, "resolve_preset", return_value=("m", "http://m")):
+            job = self._run(factory=BrokenCall)
+        events = _drain(job)
+        self.assertEqual([e["type"] for e in events[:-1]], ["error", "done"])
+        self.assertIn("model down", events[0]["message"])
+
+    def test_recording_blocks_the_job_before_any_model_call(self):
+        with mock.patch.object(chat_manager, "resolve_preset", return_value=("m", "http://m")):
+            job = self._run(gate=FakeGate(blocked=True))
+        self.assertEqual(_drain(job)[0]["type"], "blocked")
+        self.assertEqual(FakeCall.instances, [])
+
+    def test_unregisterable_cancel_hook_blocks_the_job(self):
+        gate = FakeGate(registered=False)
+        with mock.patch.object(chat_manager, "resolve_preset", return_value=("m", "http://m")):
+            job = self._run(gate=gate)
+        self.assertEqual(_drain(job)[0]["type"], "blocked")
+        self.assertTrue(gate.cleared)
+        self.assertEqual(FakeCall.instances, [])
