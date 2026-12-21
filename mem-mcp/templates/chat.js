@@ -25,6 +25,9 @@
   let active = null;          // the open conversation object, or null
   let running = null;        // {jobId, source, placeholder} while a job runs
   let startersEl = null;
+  let contextLimit = 0;      // the chat window, from GET /api/chat/models
+  let overheadTokens = 0;    // system prompt + tool schemas, estimated server-side
+  let lastUsage = null;      // the last reply's real counts, from a usage event
 
   // ── helpers ────────────────────────────────────────────────────────────
 
@@ -164,9 +167,51 @@
       "</div>" + steps + "</div>";
   }
 
+  function lastMarkerIndex(messages) {
+    // Everything before the last compact marker was summarised and is no
+    // longer sent, so the meter and the history both start there.
+    for (let i = (messages || []).length - 1; i >= 0; i -= 1) {
+      if (messages[i] && messages[i].role === "compact") return i;
+    }
+    return 0;
+  }
+
+  function contextChars() {
+    const marker = lastMarkerIndex(active ? active.messages : []);
+    let chars = 0;
+    (active ? active.messages : []).slice(marker).forEach((m) => {
+      chars += (m.content || "").length + JSON.stringify(m.steps || []).length;
+    });
+    return chars;
+  }
+
+  function fmtTokens(n) { return n >= 1000 ? (n / 1000).toFixed(1) + "k" : String(n); }
+
+  function renderContextMeter() {
+    const value = el("chat-context-value");
+    if (!value) return;
+    const estimate = overheadTokens + Math.ceil(contextChars() / 3);
+    value.textContent = contextLimit
+      ? "~" + fmtTokens(estimate) + " / " + fmtTokens(contextLimit) + " tokens"
+      : "-";
+    const fill = el("chat-context-fill");
+    if (fill) {
+      const pct = contextLimit ? Math.min(100, Math.round((estimate / contextLimit) * 100)) : 0;
+      fill.style.width = pct + "%";
+      fill.classList.toggle("warn", pct >= 80);
+    }
+    const last = el("chat-context-last");
+    if (last) {
+      last.textContent = lastUsage && (lastUsage.prompt_tokens != null || lastUsage.answer_tokens != null)
+        ? "last: " + fmtTokens(lastUsage.prompt_tokens || 0) + " in / " + (lastUsage.answer_tokens || 0) + " out"
+        : "";
+    }
+  }
+
   function chatRenderMessages() {
     const box = el("chat-messages");
     if (!box) return;
+    renderContextMeter();
     const messages = active ? active.messages : [];
     box.innerHTML = "";
     if (!messages.length) {
@@ -266,6 +311,11 @@
 
   function handleEvent(data, placeholder) {
     if (!data || !data.type) return;
+    if (data.type === "usage") {
+      lastUsage = data;
+      renderContextMeter();
+      return;
+    }
     if (data.type === "step") {
       placeholder.steps.push({tool: data.tool, args: data.args, result: data.result});
       chatRenderMessages();
@@ -417,6 +467,8 @@
     try {
       const data = await chatApi("chat/models");
       models = (data && data.models) || [];
+      contextLimit = (data && data.contextTokens) || 0;
+      overheadTokens = (data && data.overheadTokens) || 0;
     } catch (_) { models = []; }
 
     try {

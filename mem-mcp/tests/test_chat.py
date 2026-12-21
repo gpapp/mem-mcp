@@ -430,6 +430,27 @@ class JobTests(unittest.TestCase):
         self.assertIn("Current time: 2026-12-21 13:05 (UTC+01:00)",
                       FakeCall.instances[0].kwargs["system"])
 
+    def test_the_usage_event_precedes_the_answer(self):
+        def factory(**kwargs):
+            call = FakeCall(**kwargs)
+            call.usage = {"prompt_tokens": 11, "answer_tokens": 3}
+            return call
+
+        with mock.patch.object(chat_manager, "resolve_preset", return_value=("m", "http://m")), \
+             mock.patch.object(chat_manager, "_llm_timeout", return_value=300):
+            job = self._run(factory=factory)
+        events = [e for e in _drain(job) if e]
+        self.assertEqual([e["type"] for e in events], ["step", "usage", "answer", "done"])
+        self.assertEqual(events[1],
+                         {"type": "usage", "prompt_tokens": 11, "answer_tokens": 3})
+
+    def test_no_usage_event_when_counts_are_missing(self):
+        with mock.patch.object(chat_manager, "resolve_preset", return_value=("m", "http://m")), \
+             mock.patch.object(chat_manager, "_llm_timeout", return_value=300):
+            job = self._run()  # FakeCall has no usage attribute
+        types = [e["type"] for e in _drain(job) if e]
+        self.assertNotIn("usage", types)
+
 
 import os
 import subprocess
@@ -451,7 +472,8 @@ class FrontendTests(unittest.TestCase):
         source = _template("chat_tab.html")
         for element_id in ("chat-model", "chat-client", "chat-context", "chat-new",
                            "chat-conversations", "chat-messages", "chat-starters",
-                           "chat-input", "chat-send", "chat-stop"):
+                           "chat-input", "chat-send", "chat-stop",
+                           "chat-context-value", "chat-context-fill", "chat-context-last"):
             self.assertIn(f'id="{element_id}"', source)
         self.assertIn('class="srv-status" data-srv', source)
         self.assertIn("window.CHAT_CFG", source)
@@ -468,6 +490,7 @@ class FrontendTests(unittest.TestCase):
             source = handle.read()
         self.assertIn("DOMPurify.sanitize", source)
         self.assertNotIn("slice(-8)", source)
+        self.assertIn("prompt_tokens != null", source)
 
 
 class ScopeMatchTests(unittest.TestCase):
@@ -536,7 +559,12 @@ class RouteTests(unittest.TestCase):
         with mock.patch.object(chat_manager, "chat_models", return_value=[{"id": "small"}]):
             response = self.client.get("/api/chat/models")
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {"models": [{"id": "small"}], "default": "small"})
+        self.assertEqual(response.json(), {
+            "models": [{"id": "small"}],
+            "default": "small",
+            "contextTokens": chat_manager.CHAT_CONTEXT_TOKENS,
+            "overheadTokens": chat_manager.overhead_tokens(),
+        })
 
     def test_message_validation(self):
         for body in ({"message": "   "},

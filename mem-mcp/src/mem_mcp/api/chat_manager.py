@@ -247,6 +247,9 @@ MAX_HISTORY_STEPS = 3
 MAX_HISTORY_STEP_CHARS = 600
 MAX_HISTORY_TURN_CHARS = 6000
 MAX_TOOL_RESULT_CHARS = 6000
+# The chat window, in tokens. Must track OLLAMA_CONTEXT_LENGTH like
+# MEM_MERGE_CONTEXT_TOKENS does - see .env.example.
+CHAT_CONTEXT_TOKENS = int(os.getenv("MEM_CHAT_CONTEXT_TOKENS") or 16332)
 
 
 def _fold_steps(steps) -> str:
@@ -363,6 +366,12 @@ def build_system_prompt(scope: Scope, context_time=None) -> str:
     return "\n".join(lines)
 
 
+def overhead_tokens() -> int:
+    """Rough size of what every request carries before the conversation."""
+    text = build_system_prompt(Scope()) + json.dumps(tool_schemas())
+    return (len(text) + 2) // 3
+
+
 def filter_tool_args(name: str, args: dict) -> dict:
     """Keep only the arguments the model-visible schema declares for ``name``."""
     tool = CHAT_TOOLS.get(name)
@@ -453,6 +462,10 @@ async def run_chat_job(job, *, user, message, preset, scope, history,
                  "args": filter_tool_args(name, args), "result": result}),
         )
         answer = await call.run()
+        usage = getattr(call, "usage", None) or {}
+        if usage.get("prompt_tokens") is not None or usage.get("answer_tokens") is not None:
+            job.emit({"type": "usage", "prompt_tokens": usage.get("prompt_tokens"),
+                      "answer_tokens": usage.get("answer_tokens")})
         job.emit({"type": "answer", "markdown": answer or ""})
     except asyncio.CancelledError:
         job.emit({"type": "error", "message": "Stopped."})
@@ -558,7 +571,9 @@ def register_chat_routes(web_app, require_user, current_user, list_clients=None)
     @web_app.get("/api/chat/models")
     async def get_chat_models(request: Request):
         require_user(request)
-        return JSONResponse({"models": chat_models(), "default": "small"})
+        return JSONResponse({"models": chat_models(), "default": "small",
+                             "contextTokens": CHAT_CONTEXT_TOKENS,
+                             "overheadTokens": overhead_tokens()})
 
     @web_app.post("/api/chat/messages")
     async def post_chat_message(request: Request, body: ChatMessageRequest):
