@@ -57,6 +57,7 @@ sys.path.insert(0, HERE)
 
 import sessions  # noqa: E402  (stdlib-only, so importable with nothing installed)
 import google_auth  # noqa: E402  (likewise stdlib-only)
+import source_lookup
 
 
 def _read(relative: str) -> str:
@@ -66,11 +67,12 @@ def _read(relative: str) -> str:
 
 def _function_source(relative: str, node_name: str) -> str:
     """The source of a module-level function, by AST."""
-    tree = ast.parse(_read(relative))
+    source = source_lookup.read(relative)
+    tree = ast.parse(source)
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) \
                 and node.name == node_name:
-            return ast.get_source_segment(_read(relative), node) or ""
+            return ast.get_source_segment(source, node) or ""
     raise AssertionError(f"{relative} has no module-level {node_name}")
 
 
@@ -794,7 +796,7 @@ class GuardCase(StoreCase):
                      "registration_config", "_base_url", "_landing",
                      "api_register", "api_verify_email", "api_google_start",
                      "api_google_callback", "_google_signup", "api_login"):
-            _lift("mem-mcp/src/mem_mcp/api/gui.py", name, namespace)
+            _lift("src/mem_mcp/api/gui.py", name, namespace)
 
     # -- stubs ---------------------------------------------------------------
     def _create_credentials(self, username, password, email="", now=None):
@@ -1415,14 +1417,14 @@ class CallSiteTests(unittest.TestCase):
         # how they end up disagreeing about who can log in. Both halves of
         # `_check_session_auth` read the same function, so it is one case each.
         for name in ("api_login", "_check_session_auth"):
-            source = _function_source("mem-mcp/src/mem_mcp/api/gui.py", name)
+            source = _function_source("src/mem_mcp/api/gui.py", name)
             self.assertIn("_verify_account(", source, msg=(
                 f"{name} must not verify a password itself"))
 
     def test_the_throttle_is_textually_before_the_flag_check(self):
         # Ordering, not presence: a guard that counted only successes would leave
         # a still-mounted route with no rate limit at all.
-        source = _function_source("mem-mcp/src/mem_mcp/api/gui.py", "_require_registration")
+        source = _function_source("src/mem_mcp/api/gui.py", "_require_registration")
         self.assertLess(source.index("allow_registration_attempt("),
                         source.index("registration_enabled("))
 
@@ -1439,7 +1441,7 @@ class CallSiteTests(unittest.TestCase):
         # session with no `user` was refused by the middleware, so every start
         # handed the browser an expired cookie and every callback reported that
         # the sign-in had not come back. Both halves were green.
-        start = _function_source("mem-mcp/src/mem_mcp/api/gui.py", "api_google_start")
+        start = _function_source("src/mem_mcp/api/gui.py", "api_google_start")
         self.assertIn('request.session["oauth_state"] = state', start, msg=(
             "the state must be written to the session -- that is the only thing "
             "the callback can read it back from"))
@@ -1447,7 +1449,7 @@ class CallSiteTests(unittest.TestCase):
             "the same value has to go to Google, or there is nothing to compare "
             "the callback's echo against"))
 
-        callback = _function_source("mem-mcp/src/mem_mcp/api/gui.py", "api_google_callback")
+        callback = _function_source("src/mem_mcp/api/gui.py", "api_google_callback")
         self.assertIn('request.session.get("oauth_state")', callback, msg=(
             "the comparison has to read the session, not a parameter"))
         self.assertIn("hmac.compare_digest", callback)
@@ -1455,7 +1457,7 @@ class CallSiteTests(unittest.TestCase):
         # And nowhere else: a state in a query string survives in browser
         # history, in a Referer and in any proxy log on the way back from Google.
         for name in ("api_google_start", "api_google_callback"):
-            source = _function_source("mem-mcp/src/mem_mcp/api/gui.py", name)
+            source = _function_source("src/mem_mcp/api/gui.py", name)
             self.assertNotIn('["state"]', source.replace('session["oauth_state"]', ""),
                              msg=f"{name} must not build a URL carrying the state")
             self.assertNotIn("state=", source, msg=(
@@ -1477,19 +1479,19 @@ class CallSiteTests(unittest.TestCase):
                          "a pre-auth session must carry no identity to read")
 
     def test_google_start_is_not_gated_on_the_registration_flag(self):
-        source = _function_source("mem-mcp/src/mem_mcp/api/gui.py", "api_google_start")
+        source = _function_source("src/mem_mcp/api/gui.py", "api_google_start")
         self.assertIn("google_auth.configured()", source)
         self.assertNotIn("registration_enabled", source, msg=(
             "gating sign-in on the registration flag would sign out everyone who "
             "signed up with Google the moment an operator turned it off"))
 
     def test_only_the_signup_path_creates_an_account(self):
-        source = _function_source("mem-mcp/src/mem_mcp/api/gui.py", "api_register")
+        source = _function_source("src/mem_mcp/api/gui.py", "api_register")
         self.assertIn("create_credentials(", source)
         self.assertNotIn("session[\"user\"]", source)
 
     def test_a_failed_mail_deletes_the_account_it_just_made(self):
-        source = _function_source("mem-mcp/src/mem_mcp/api/gui.py", "api_register")
+        source = _function_source("src/mem_mcp/api/gui.py", "api_register")
         self.assertIn("delete_credentials(", source)
         self.assertIn("_service_unavailable", source)
 
@@ -1498,7 +1500,7 @@ class CallSiteTests(unittest.TestCase):
         # is a credential, so exposing it on /mcp would put an unauthenticated
         # endpoint on the path that holds every tool.
         for name in ("resolve_bearer_token",):
-            source = _function_source("mem-mcp/src/mem_mcp/api/gui.py", name)
+            source = _function_source("src/mem_mcp/api/gui.py", name)
             self.assertIn("resolve_psk(", source)
             for gone in ("looks_like_a_google_token", "resolve_google_identity",
                          "google_identity("):
@@ -1510,7 +1512,7 @@ class CallSiteTests(unittest.TestCase):
             self.assertIn("cookie", source.lower())
 
     def test_the_only_credential_google_can_present_is_a_session(self):
-        source = _function_source("mem-mcp/src/mem_mcp/api/gui.py", "api_google_callback")
+        source = _function_source("src/mem_mcp/api/gui.py", "api_google_callback")
         self.assertIn('session["user"] = user_id', source)
         self.assertNotIn("create_psk", source)
 

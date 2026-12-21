@@ -28,6 +28,7 @@ from urllib.parse import urlsplit
 
 import google_auth
 import sessions
+import source_lookup
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(HERE)
@@ -45,7 +46,7 @@ def _lift(relative_path, node_name, namespace):
     originals were broken, which is the failure mode this technique exists to
     avoid: the source that runs here *is* the source that ships.
     """
-    source = _read(*relative_path.split("/"))
+    source = source_lookup.read(relative_path)
     tree = ast.parse(source)
     for node in tree.body:
         # AsyncFunctionDef as well as FunctionDef: auth_guard is `async def`, and
@@ -518,7 +519,7 @@ class BearerCallSiteTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.gui = _read("src/mem_mcp/api/gui.py")
+        cls.gui = source_lookup.api_source()
 
     def _function(self, name):
         tree = ast.parse(self.gui)
@@ -637,7 +638,7 @@ class WiringTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.server = _read("server.py")
-        cls.gui = _read("src/mem_mcp/api/gui.py")
+        cls.gui = source_lookup.api_source()
         cls.nginx = _read("..", "nginx_snippet.conf")
         cls.dashboard = _read("templates", "dashboard.html")
 
@@ -926,7 +927,7 @@ class SetupPageAuthGuidanceTests(unittest.TestCase):
 
 def _function_source(relative_path, name):
     """The source of one top-level Python function, by name."""
-    source = _read(*relative_path.split("/"))
+    source = source_lookup.read(relative_path)
     tree = ast.parse(source)
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
@@ -962,7 +963,7 @@ def _js_function_source(relative_path, name):
 
 def _module_node(relative_path, node_name):
     """The AST node for a top-level def/class, for tests that must not match prose."""
-    tree = ast.parse(_read(*relative_path.split("/")))
+    tree = ast.parse(source_lookup.read(relative_path))
     for node in tree.body:
         if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) \
                 and node.name == node_name:
@@ -981,7 +982,7 @@ def _lift_undecorated(relative_path, node_name, namespace):
     test reads as "the function itself", and a future decorator on the function
     under test does not silently change what is being exercised.
     """
-    source = _read(*relative_path.split("/"))
+    source = source_lookup.read(relative_path)
     tree = ast.parse(source)
     for node in tree.body:
         if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) \
@@ -1114,8 +1115,7 @@ class AdminGuardTests(unittest.TestCase):
         whole feature, and a handler that quietly reverts to _require_user
         would leave the tab visible to every account with no error anywhere.
         """
-        with open(os.path.join(HERE, "src/mem_mcp/api/gui.py"), encoding="utf-8") as handle:
-            source = handle.read()
+        source = source_lookup.read("src/mem_mcp/api/gui.py")
         tree = ast.parse(source)
         for node in ast.walk(tree):
             if not isinstance(node, ast.AsyncFunctionDef):
@@ -1831,7 +1831,7 @@ class CorsAndDocsTests(unittest.TestCase):
         # before every route here and before the / mount, so auth_guard — which
         # only matches /gui* and /api* — never saw them. They enumerate every
         # route, parameter and schema.
-        tree = ast.parse(_read("src/mem_mcp/api/gui.py"))
+        tree = ast.parse(source_lookup.read("src/mem_mcp/api/gui.py"))
         ctors = [
             node for node in ast.walk(tree)
             if isinstance(node, ast.Call)
@@ -1872,7 +1872,7 @@ class MiddlewareOrderTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.source = _read("src/mem_mcp/api/gui.py")
+        cls.source = source_lookup.read("src/mem_mcp/api/gui.py")
         cls.tree = ast.parse(cls.source)
 
     def _session_registration_line(self):

@@ -22,6 +22,7 @@ import uuid
 import brief_jobs as bj
 import live_notes as ln
 import live_transcript as lt
+import source_lookup
 from test_live_notes import (
     _FakeDriver,
     _FakeResult,
@@ -3574,7 +3575,7 @@ class LiveApiRouteTests(unittest.TestCase):
 
     def test_correction_apply_offloads_active_check_and_refuses_note_job(self):
         import ast
-        source = self._read("src/mem_mcp/api/gui.py")
+        source = source_lookup.read("src/mem_mcp/api/gui.py")
         tree = ast.parse(source)
         node = next(n for n in tree.body
                     if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
@@ -4016,7 +4017,7 @@ class LiveApiRouteTests(unittest.TestCase):
         self.assertEqual(releases, ["alice", "alice"])
 
         import ast
-        source = self._read("src/mem_mcp/api/gui.py")
+        source = source_lookup.read("src/mem_mcp/api/gui.py")
         tree = ast.parse(source)
         node = next(n for n in tree.body
                     if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
@@ -4200,7 +4201,7 @@ class MemoryReexportTests(unittest.TestCase):
                 for alias in node.names:
                     from_live_manager.add(alias.asname or alias.name)
 
-        gui = ast.parse(self._read("src/mem_mcp/api/gui.py"))
+        gui = ast.parse(source_lookup.read("src/mem_mcp/api/gui.py"))
         gui_uses = {
             node.attr for node in ast.walk(gui)
             if isinstance(node, ast.Attribute)

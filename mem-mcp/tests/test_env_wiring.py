@@ -25,6 +25,8 @@ import os
 import re
 import unittest
 
+import source_lookup
+
 _HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _ROOT = os.path.dirname(_HERE)
 ENV_EXAMPLE = os.path.join(_ROOT, ".env.example")
@@ -164,9 +166,7 @@ class ModelRoleRoutingTests(unittest.TestCase):
     """
 
     def _call_sites(self, filename):
-        path = os.path.join(_HERE, filename)
-        with open(path, "r", encoding="utf-8") as handle:
-            src = handle.read().replace("\r\n", "\n")
+        src = source_lookup.read(filename).replace("\r\n", "\n")
         return [m.group() for m in re.finditer(
             r"(?:get_llm_response|get_extraction_response)\((?:[^()]|\([^()]*\))*\)", src)]
 
@@ -237,7 +237,7 @@ class FacadeExportTests(unittest.TestCase):
                                  if isinstance(t, ast.Name))
             return names
 
-        gui = ast.parse(_read(os.path.join(_HERE, "src/mem_mcp/api/gui.py")))
+        gui = ast.parse(source_lookup.read("src/mem_mcp/api/gui.py"))
         exported = exported_names(os.path.join(_HERE, "src/mem_mcp/domain/memory.py"))
         used = {node.attr for node in ast.walk(gui)
                 if isinstance(node, ast.Attribute)

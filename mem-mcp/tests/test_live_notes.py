@@ -13,6 +13,7 @@ import unittest
 from unittest import mock
 
 import live_notes as ln
+import source_lookup
 
 
 def seg(start, text, speaker="Ana", end=None):
@@ -76,10 +77,8 @@ def gui_functions(names, namespace):
     that opens a socket, and that difference is the whole property below.
     """
     import ast
-    import os
-    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/mem_mcp/api/gui.py")
-    with open(path, "r", encoding="utf-8") as handle:
-        source = handle.read()
+    path = "src/mem_mcp/api/gui.py"
+    source = source_lookup.read(path)
     tree = ast.parse(source)
     wanted = [n for n in tree.body
               if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
@@ -1641,8 +1640,7 @@ class TranscriptRegenerationTests(unittest.TestCase):
 
     def test_the_regenerate_route_hands_failures_to_the_shared_helpers(self):
         import ast
-        import test_share_endpoints
-        source = test_share_endpoints._read("mem-mcp/src/mem_mcp/api/gui.py")
+        source = source_lookup.read("src/mem_mcp/api/gui.py")
         tree = ast.parse(source)
         node = next(n for n in tree.body
                     if isinstance(n, ast.AsyncFunctionDef)
@@ -1722,8 +1720,7 @@ class SegmentMutationRegenerationTests(unittest.TestCase):
 
     def test_the_delete_route_uses_the_same_condition(self):
         import ast
-        import test_share_endpoints
-        source = test_share_endpoints._read("mem-mcp/src/mem_mcp/api/gui.py")
+        source = source_lookup.read("src/mem_mcp/api/gui.py")
         tree = ast.parse(source)
         node = next(n for n in tree.body
                     if isinstance(n, ast.AsyncFunctionDef)
@@ -1862,21 +1859,16 @@ class AsrProxyTests(unittest.TestCase):
     """The parts of the proxy that can be exercised without a socket."""
 
     def _route_source(self):
-        import os
-        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/mem_mcp/api/gui.py")
-        with open(path, "r", encoding="utf-8") as handle:
-            source = handle.read()
+        source = source_lookup.read("src/mem_mcp/api/gui.py")
         start = source.index('@web_app.websocket("/api/live/stream')
         end = source.index('@web_app.get("/api/events")', start)
         return source[start:end]
 
     def test_url_helper_replaces_language_and_keeps_other_parameters(self):
         import ast
-        import os
         import urllib.parse
-        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/mem_mcp/api/gui.py")
-        with open(path, "r", encoding="utf-8") as handle:
-            source = handle.read()
+        path = "src/mem_mcp/api/gui.py"
+        source = source_lookup.read(path)
         tree = ast.parse(source)
         node = next(n for n in tree.body
                     if isinstance(n, ast.FunctionDef)
@@ -4237,7 +4229,7 @@ class LiveGateRaceTests(unittest.TestCase):
         for name in ("api_summarize_live_transcription",
                      "api_reprocess_live_transcription"):
             with self.subTest(route=name):
-                source = self._share._read("mem-mcp/src/mem_mcp/api/gui.py")
+                source = source_lookup.read("src/mem_mcp/api/gui.py")
                 tree = __import__("ast").parse(source)
                 node = [n for n in tree.body
                         if isinstance(n, (__import__("ast").FunctionDef,
@@ -4943,7 +4935,7 @@ class LiveJobEventTests(unittest.TestCase):
         from pathlib import Path
         cls.source = (Path(__file__).resolve().parent.parent / "src/mem_mcp/api/live_manager.py").read_text()
         cls.tree = ast.parse(cls.source)
-        cls.gui = (Path(__file__).resolve().parent.parent / "src/mem_mcp/api/gui.py").read_text()
+        cls.gui = source_lookup.read("src/mem_mcp/api/gui.py")
 
     def _segment(self, name):
         import ast
@@ -6332,9 +6324,7 @@ class LivePanelPushTests(unittest.TestCase):
         self.assertTrue(result["woken"])
 
     def test_sse_connect_sends_initial_gate_state(self):
-        from pathlib import Path
-        source = (Path(__file__).resolve().parent.parent.parent /
-                  "mem-mcp/src/mem_mcp/api/gui.py").read_text()
+        source = source_lookup.read("src/mem_mcp/api/gui.py")
         # The SSE route yields the current gate state before its wait loop.
         idx = source.index("async def event_generator", source.index('async def event_generator', source.index("/api/events")))
         body = source[idx:idx+800]

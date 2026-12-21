@@ -23,6 +23,7 @@ import unittest
 from datetime import date, timedelta
 
 import roster
+import source_lookup
 
 
 def _stub_common():
@@ -362,7 +363,7 @@ class WiringTests(unittest.TestCase):
             return fh.read()
 
     def test_the_routes_read_the_roster_before_the_actions(self):
-        source = self._read("src/mem_mcp/api/gui.py")
+        source = source_lookup.read("src/mem_mcp/api/gui.py")
         start = source.index("def _roster_with_actions(")
         block = source[start:start + 1200]
         self.assertLess(block.index("db_stakeholder_roster"),
@@ -371,7 +372,7 @@ class WiringTests(unittest.TestCase):
                             "action register being unavailable")
 
     def test_both_roster_routes_are_mounted(self):
-        source = self._read("src/mem_mcp/api/gui.py")
+        source = source_lookup.read("src/mem_mcp/api/gui.py")
         self.assertIn('/api/clients/{client_id}/roster', source)
         self.assertIn('/api/contexts/{context_id}/roster', source)
 
