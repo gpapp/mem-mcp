@@ -362,7 +362,7 @@ async def run_chat_job(job, *, user, message, preset, scope, history,
                 {"type": "step", "tool": name, "args": args, "result": result}),
         )
         answer = await call.run()
-        job.emit({"type": "answer", "content": answer or ""})
+        job.emit({"type": "answer", "markdown": answer or ""})
     except asyncio.CancelledError:
         job.emit({"type": "error", "message": "Stopped."})
         raise

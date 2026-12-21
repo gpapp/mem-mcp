@@ -259,6 +259,11 @@ class JobTests(unittest.TestCase):
         events = _drain(job)
         self.assertEqual([e["type"] for e in events[:-1]], ["step", "answer", "done"])
         self.assertIsNone(events[-1])
+        # The answer event's field name is the contract the dashboard reads
+        # (chat.js renders data.markdown); a rename here fails silently.
+        answer = events[1]
+        self.assertEqual(answer["markdown"], "The answer.")
+        self.assertNotIn("content", answer)
         kwargs = FakeCall.instances[0].kwargs
         self.assertEqual(kwargs["max_rounds"], 4)
         self.assertEqual(kwargs["label"], "chat")
