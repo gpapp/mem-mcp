@@ -90,6 +90,15 @@
 .chat-system { align-self: center; max-width: 85%; text-align: center;
   font-size: .8rem; color: var(--muted); font-style: italic; }
 
+/* Compact marker: the summary that stands in for the older conversation. It is
+   a context boundary rather than a chat bubble, so it is centred and set off
+   from both the user's and the assistant's turns. */
+.chat-compact { align-self: center; max-width: 85%; padding: .55rem .8rem;
+  border: 1px dashed var(--primary); border-radius: 8px;
+  background: var(--primary-light); }
+.chat-compact-head { font-size: .7rem; font-weight: 700; text-transform: uppercase;
+  letter-spacing: .5px; color: var(--muted); margin-bottom: .35rem; }
+
 .chat-composer { display: flex; gap: .5rem; padding: .75rem;
   border-top: 1px solid var(--border, #333); align-items: flex-end; }
 #chat-input { flex: 1; resize: none; min-height: 0; max-height: 160px; }

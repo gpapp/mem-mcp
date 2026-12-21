@@ -627,6 +627,13 @@ class FrontendTests(unittest.TestCase):
         self.assertNotIn("slice(-8)", source)
         self.assertIn("prompt_tokens != null", source)
 
+    def test_the_compact_controls_are_present(self):
+        partial = _template("chat_tab.html")
+        self.assertIn('id="chat-compact"', partial)
+        source = _template("chat.js")
+        for marker in ("chat/compact", "data.type === \"summary\"", "primedAt = localIsoString"):
+            self.assertIn(marker, source)
+
 
 class ScopeMatchTests(unittest.TestCase):
     CLIENTS = [

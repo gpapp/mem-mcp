@@ -23,7 +23,7 @@
   let clients = [];
   let conversations = [];
   let active = null;          // the open conversation object, or null
-  let running = null;        // {jobId, source, placeholder} while a job runs
+  let running = null;        // {jobId, source, placeholder, kind} while a job runs
   let startersEl = null;
   let contextLimit = 0;      // the chat window, from GET /api/chat/models
   let overheadTokens = 0;    // system prompt + tool schemas, estimated server-side
@@ -151,6 +151,10 @@
     if (message.role === "user") {
       return '<div class="chat-msg chat-msg-user">' + chatEsc(message.content) + "</div>";
     }
+    if (message.role === "compact") {
+      return '<div class="chat-compact"><div class="chat-compact-head">⌁ Compacted</div>' +
+        '<div class="markdown-body">' + renderMarkdown(message.content) + "</div></div>";
+    }
     if (message.role === "system") {
       return '<div class="chat-system">' + chatEsc(message.content) + "</div>";
     }
@@ -212,6 +216,13 @@
     const box = el("chat-messages");
     if (!box) return;
     renderContextMeter();
+    const compact = el("chat-compact");
+    if (compact) {
+      // Disabled while a job runs, with no open conversation, or with nothing
+      // to compact - the click guard repeats these checks.
+      compact.disabled = !!running || !active || !models.length ||
+        !(active.messages || []).some(m => m.content);
+    }
     const messages = active ? active.messages : [];
     box.innerHTML = "";
     if (!messages.length) {
@@ -290,15 +301,20 @@
 
   function finishRun(note) {
     if (!running) return;
-    const {source, placeholder} = running;
+    const {source, placeholder, kind} = running;
     running = null;
     if (source) { try { source.close(); } catch (_) { /* already closed */ } }
     const conversation = conversationOf(placeholder);
     if (conversation) {
       if (note) conversation.messages.push({role: "system", content: note, steps: []});
       // A blocked or failed job leaves an empty placeholder behind; drop it
-      // rather than render an assistant bubble with nothing in it.
-      if (placeholder && !placeholder.content && !(placeholder.steps || []).length) {
+      // rather than render an assistant bubble with nothing in it. A compact
+      // that never produced its summary is dropped too: the summary turns the
+      // placeholder into a marker, so a compact placeholder that is still not
+      // one at the end is a failed compaction, and keeping it would leave a
+      // stale "Compacting…" line in the window.
+      const compactFailed = kind === "compact" && placeholder && placeholder.role !== "compact";
+      if (compactFailed || (placeholder && !placeholder.content && !(placeholder.steps || []).length)) {
         conversation.messages = conversation.messages.filter(m => m !== placeholder);
       }
       conversation.updatedAt = Date.now();
@@ -311,6 +327,29 @@
 
   function handleEvent(data, placeholder) {
     if (!data || !data.type) return;
+    if (data.type === "compact-progress") {
+      placeholder.content = "Compacting… (" + data.part + "/" + data.parts + ")";
+      chatRenderMessages();
+      return;
+    }
+    if (data.type === "summary") {
+      // The summary replaces the pending line with the marker the history
+      // builder and the meter both slice at.
+      placeholder.role = "compact";
+      placeholder.content = data.markdown || "";
+      placeholder.at = Date.now();
+      const conversation = conversationOf(placeholder);
+      if (conversation) {
+        // The clock line changes only at compaction: re-prime it here and
+        // leave it byte-identical for every later turn.
+        conversation.primedAt = localIsoString(new Date());
+        conversation.updatedAt = Date.now();
+        saveConversations();
+      }
+      chatRenderMessages();
+      renderContextMeter();
+      return;
+    }
     if (data.type === "usage") {
       lastUsage = data;
       renderContextMeter();
@@ -339,8 +378,11 @@
   }
 
   function startStream(jobId, placeholder) {
+    // Preserve the kind reserved by the caller (chatSend/compactConversation):
+    // finishRun needs it after this overwrites `running`.
+    const kind = running ? running.kind : "chat";
     const source = new EventSource(CFG.base + "/api/chat/jobs/" + encodeURIComponent(jobId) + "/events");
-    running = {jobId: jobId, source: source, placeholder: placeholder};
+    running = {jobId: jobId, source: source, placeholder: placeholder, kind: kind};
     setComposerBusy(true);  // the job id exists now, so Stop can be shown
     source.onmessage = (event) => {
       let data = null;
@@ -380,14 +422,18 @@
     }
 
     // The server owns the history budget: it sanitises, caps and folds the
-    // tool rounds, so the browser sends everything and slices nothing.
+    // tool rounds, so the browser sends everything and slices nothing. Compact
+    // markers go as they are (content only): the server slices at the last one
+    // and turns it into the context turn.
     const history = active.messages
-      .filter(m => (m.role === "user" || m.role === "assistant") && m.content)
-      .map(m => ({
-        role: m.role,
-        content: m.content,
-        steps: (m.steps || []).map(s => ({tool: s.tool, result: s.result})),
-      }));
+      .filter(m => m.role === "compact" || ((m.role === "user" || m.role === "assistant") && m.content))
+      .map(m => m.role === "compact"
+        ? {role: "compact", content: m.content}
+        : {
+            role: m.role,
+            content: m.content,
+            steps: (m.steps || []).map(s => ({tool: s.tool, result: s.result})),
+          });
 
     active.messages.push({role: "user", content: message, steps: []});
     const placeholder = {role: "assistant", content: "", steps: []};
@@ -401,7 +447,7 @@
     // Reserve the run before the POST resolves so a second Enter cannot
     // start a parallel job; jobId is filled in when the server answers.
     const conversation = active;
-    running = {jobId: "", source: null, placeholder: placeholder};
+    running = {jobId: "", source: null, placeholder: placeholder, kind: "chat"};
     setComposerBusy(true);
     chatRenderMessages();
     renderConversations();
@@ -429,6 +475,42 @@
       setComposerBusy(false);
       chatRenderMessages();
       renderConversations();
+    }
+  }
+
+  async function compactConversation() {
+    if (running || !active) return;
+    const conversation = active;
+    const pending = {role: "system", content: "Compacting…", steps: []};
+    conversation.messages.push(pending);
+    // Reserve the run like chatSend does; the kind is what lets finishRun
+    // drop the pending line when no summary ever arrives (error or stop).
+    running = {jobId: "", source: null, placeholder: pending, kind: "compact"};
+    setComposerBusy(true);
+    chatRenderMessages();
+    renderConversations();
+    saveConversations();
+    try {
+      const data = await chatApi("chat/compact", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+          preset: conversation.model || el("chat-model").value,
+          // The server slices at the last compact marker itself, so the whole
+          // stored conversation goes - marker included - and the summary is
+          // never cut or sent twice.
+          messages: conversation.messages
+            .filter(m => m !== pending)
+            .map(m => ({
+              role: m.role,
+              content: m.content,
+              steps: (m.steps || []).map(s => ({tool: s.tool, result: s.result})),
+            })),
+        }),
+      });
+      startStream(data.jobId, pending);
+    } catch (err) {
+      finishRun("Could not compact: " + ((err && err.message) || err));
     }
   }
 
@@ -519,6 +601,7 @@
     });
     el("chat-input").addEventListener("input", (event) => autoGrow(event.target));
     el("chat-stop").addEventListener("click", stopRun);
+    el("chat-compact").addEventListener("click", compactConversation);
     el("chat-new").addEventListener("click", newChat);
     el("chat-model").addEventListener("change", onToolbarChange);
     el("chat-client").addEventListener("change", () => {
