@@ -705,7 +705,7 @@ class ManualScopeGuardTests(unittest.TestCase):
         pydantic, and discarded — so editing an entry unlinked it from the
         client it was filed under, with no error on either side.
         """
-        with open(os.path.join(HERE, "src/mem_mcp/api/gui.py"), encoding="utf-8") as handle:
+        with open(os.path.join(HERE, "src/mem_mcp/api/routes_diary.py"), encoding="utf-8") as handle:
             gui = ast.parse(handle.read())
         endpoint = next(
             n for n in ast.walk(gui)
