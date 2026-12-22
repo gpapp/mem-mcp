@@ -825,11 +825,15 @@ class MobileBreakpointTests(unittest.TestCase):
         self.assertTrue("overflow-x: clip" in merged, merged)
         self.assertFalse("overflow-x: hidden" in merged, merged)
 
-    def test_tabs_scroll_sideways_instead_of_wrapping(self):
-        _assert_declares(self, self.tablet, ".tabs", "overflow-x: auto",
-                         "five tab buttons do not fit a phone")
-        _assert_declares(self, self.tablet, ".tab-btn", "white-space: nowrap",
-                         "a wrapped tab is a two-line target")
+    def test_the_bottom_bar_shares_its_width_instead_of_wrapping(self):
+        # The tab rail is gone: the phone's navigation is the bottom bar, and
+        # its items share the width in one row rather than scrolling or
+        # wrapping into a wall of buttons.
+        _assert_declares(self, self.tablet, ".bottombar", "display: flex",
+                         "the bottom bar is the phone's primary navigation")
+        _assert_declares(self, self.tablet, ".bottombar .nav-item",
+                         "white-space: nowrap",
+                         "a wrapped item is a two-line target")
 
     def test_chip_rails_go_horizontal(self):
         # The graph sidebar sets flex-direction: column inline, so this needs
@@ -963,19 +967,15 @@ class GraphSizeOnMobileTests(unittest.TestCase):
                 )
 
 class ClientFilterOnMobileTests(unittest.TestCase):
-    """The client filter is a child of the tab bar, not of the nav or a sidebar.
+    """The client filter is a content-level row above the pages.
 
-    It is invisible on a phone for a reason no amount of restyling the
-    control itself would fix: `.tabs` becomes a horizontal scroller below
-    900px, and the filter is the *last* flex child of that rail, sitting
-    after every tab button off the right edge of the screen. The
-    scrollbar is hidden, so nothing advertises that it is there -- the
-    markup is present and the control works, it is simply unreachable.
-
-    The fix is to stop the bar being a scroller, wrap it, and give the
-    filter a full-width row of its own. Both halves matter, and the second
-    is the one that is easy to miss: `.cf-panel` is `position: absolute`,
-    so inside a scroller it is clipped to the rail and opens as a sliver.
+    It used to be the last child of the tab rail, which on a phone was a
+    horizontal scroller: the filter sat off the right edge with no
+    scrollbar to advertise it, and its absolutely positioned panel was
+    clipped to the rail. The shell replaced the rail with a sidebar, so the
+    filter now lives in `.page-filter` inside `<main>` -- never inside the
+    navigation -- and these pin the mobile rules that keep it reachable:
+    a full-width row and a panel that is in flow rather than clipped.
     """
 
     @classmethod
@@ -983,38 +983,31 @@ class ClientFilterOnMobileTests(unittest.TestCase):
         cls.tablet = _declarations(_media_block(900))
         cls.base = _declarations(CSS)
 
-    def test_the_filter_is_a_child_of_the_tab_bar_in_the_markup(self):
-        """Pin the structure the bug depends on.
+    def test_the_filter_is_a_content_row_in_the_markup(self):
+        """Pin the structure the mobile rules depend on.
 
-        If the filter is ever moved out of `.tabs`, the wrapping rules
-        below become inert rather than broken, and the panel rule
-        (position: static) is no longer needed. This test is what makes
-        that change visible instead of silent.
+        If the filter is ever moved back into a navigation surface, the
+        full-width row and the in-flow panel rules become inert rather
+        than broken. This test is what makes that change visible instead
+        of silent.
         """
-        tabs = SOURCE.split('<div class="tabs">')[1].split("</div>\n")[0]
-        self.assertIn('id="cf-wrap"', tabs,
-                      "the client filter should still live inside the tab bar")
-        self.assertIn("cf-bar", tabs,
+        main = SOURCE[SOURCE.index('<main id="main">'):]
+        row = main.split('<div class="page-filter">')[1].split("</div>")[0]
+        self.assertIn('id="cf-wrap"', row,
+                      "the client filter should live in the page filter row")
+        self.assertIn("cf-bar", row,
                       "its wrapper needs the .cf-bar class for the mobile row")
-
-    def test_the_tab_bar_stops_being_a_horizontal_scroller(self):
-        _assert_declares(
-            self, self.tablet, ".tabs", "flex-wrap: wrap",
-            "otherwise the filter is the last thing in a scroller off-screen")
-        _assert_declares(
-            self, self.tablet, ".tabs", "overflow-x: visible",
-            "an absolutely positioned panel is clipped by a scroller")
+        sidebar = SOURCE.split('<aside id="sidebar"')[1].split("</aside>")[0]
+        self.assertNotIn('id="cf-bar"', sidebar,
+                         "the filter is a content control, not navigation")
 
     def test_the_filter_gets_a_full_width_row_of_its_own(self):
-        _assert_declares(
-            self, self.tablet, ".cf-bar", "order: 99",
-            "puts the filter after the tabs on its own wrapped line")
         _assert_declares(
             self, self.tablet, ".cf-bar", "width: 100%",
             "a full-width row rather than a sliver beside the last tab")
         _assert_declares(
             self, self.tablet, ".cf-bar", "margin-left: 0",
-            "the desktop auto margin would fight the wrap")
+            "the desktop auto margin would fight the row")
 
     def test_the_panel_is_in_flow_so_it_is_not_clipped(self):
         _assert_declares(

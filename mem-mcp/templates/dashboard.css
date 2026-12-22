@@ -91,44 +91,77 @@
     *, *::before, *::after { box-sizing: border-box; }
     body { margin: 0; font-family: 'Inter', sans-serif; background: var(--bg); color: var(--text); }
 
-    /* ── Nav ── */
-    nav {
-      background: var(--primary); color: var(--on-primary);
-      padding: .9rem 1.5rem; display: flex; align-items: center;
-      justify-content: space-between; position: sticky; top: 0; z-index: 100;
-      box-shadow: var(--shadow-2);
+    /* ── Shell ──
+       One navigation DOM for two layouts: the sidebar is the desktop rail
+       and the mobile drawer; the topbar and bottombar are mobile chrome.
+       These are the desktop rules, and the 900px block inverts them.
+       Heights here are literal pixels rather than new tokens: the token
+       blocks are theme values and the two themes must keep identical sets. */
+    .shell { display: flex; min-height: 100vh; }
+    #main { flex: 1; min-width: 0; }
+    #sidebar {
+      position: sticky; top: 0; z-index: 200;
+      width: 220px; flex: 0 0 220px; height: 100vh;
+      display: flex; flex-direction: column;
+      background: var(--surface); border-right: 1px solid var(--border);
+      overflow: hidden;
     }
-    nav h1 { margin: 0; font-size: 1.15rem; font-weight: 700; letter-spacing: -.3px; }
-    nav h1 a { color: inherit; text-decoration: none; }
-    nav h1 a:hover { text-decoration: underline; }
-    #user-badge { font-size: .82rem; opacity: .9; background: var(--on-primary-soft);
-                  padding: .2rem .7rem; border-radius: 99px; }
+    .sidebar-head { display: flex; align-items: center; gap: .5rem;
+                    padding: .9rem 1rem; border-bottom: 1px solid var(--border); }
+    .brand { flex: 1; min-width: 0; font-size: 1.05rem; font-weight: 700;
+             letter-spacing: -.3px; color: var(--text); text-decoration: none;
+             white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .brand:hover { color: var(--primary); }
+    .icon-btn { display: inline-flex; align-items: center; justify-content: center;
+                border: none; background: none; color: var(--muted); cursor: pointer;
+                border-radius: var(--radius-sm); padding: .3rem .4rem;
+                font-size: .95rem; line-height: 1; }
+    .icon-btn:hover { background: var(--surface-2); color: var(--text); }
+    #sidebar-close { display: none; flex: 0 0 auto; }
+    .nav-groups { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: .75rem .6rem; }
+    .nav-group + .nav-group { margin-top: 1rem; }
+    .nav-label { font-size: .68rem; font-weight: 700; text-transform: uppercase;
+                 letter-spacing: .08em; color: var(--muted); padding: .25rem .6rem .4rem; }
+    .nav-item { display: flex; align-items: center; gap: .55rem; width: 100%;
+                padding: .5rem .6rem; margin: 0 0 .15rem;
+                border: none; border-radius: var(--radius-sm); background: none;
+                color: var(--text); font: 500 .88rem 'Inter', sans-serif;
+                text-align: left; cursor: pointer; white-space: nowrap;
+                transition: background var(--dur) var(--ease); }
+    .nav-item:hover { background: var(--surface-2); }
+    .nav-item.active { background: var(--primary-soft); color: var(--primary); font-weight: 600; }
+    .sidebar-foot { border-top: 1px solid var(--border); padding: .6rem;
+                    display: flex; flex-direction: column; gap: .45rem; }
+    /* Task 5 mounts the single status widget here; the empty host takes no
+       flex space so the footer layout is already final. */
+    #status-widget-host { flex: 0 0 auto; }
+    .sidebar-foot-row { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
+    #user-badge { font-size: .78rem; color: var(--muted); background: var(--surface-2);
+                  padding: .15rem .55rem; border-radius: 99px; }
+    .topbar, .bottombar { display: none; }
+    #sidebar-backdrop { display: none; }
+
     /* Theme toggle. Both buttons share this styling and differ only in
        content: the compact one (icon only) belongs to the mobile topbar, the
        labeled one to the desktop sidebar footer, so each surface shows one.
        The 900px media block swaps which. */
     .theme-toggle {
       display: inline-flex; align-items: center; gap: .4rem;
-      border: 1px solid var(--on-primary-soft); background: transparent;
-      color: var(--on-primary); border-radius: 99px; cursor: pointer;
+      border: 1px solid var(--border); background: var(--surface-2);
+      color: var(--text); border-radius: 99px; cursor: pointer;
       font: 500 .8rem 'Inter', sans-serif; padding: .35rem .75rem;
       transition: background var(--dur) var(--ease);
     }
-    .theme-toggle:hover { background: var(--on-primary-soft); }
-    .theme-toggle:focus-visible { outline: 2px solid var(--on-primary); outline-offset: 2px; }
+    .theme-toggle:hover { background: var(--border); }
+    .theme-toggle:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
     .theme-toggle-icon { font-size: .95rem; line-height: 1; }
     .theme-toggle-compact { display: none; padding: .35rem .5rem; }
-    .theme-toggle-labeled { margin-left: .5rem; }
+    .theme-toggle-labeled { align-self: flex-start; }
 
-    /* ── Tabs ── */
-    .tabs { display: flex; gap: .25rem; padding: 1rem 1.5rem .25rem;
-            border-bottom: 2px solid var(--border); background: var(--surface); }
-    .tab-btn { padding: .5rem 1.1rem; border: none; background: none; cursor: pointer;
-               font: 500 .9rem 'Inter', sans-serif; color: var(--muted); border-radius: 6px 6px 0 0;
-               transition: all .15s; }
-    .tab-btn.active { color: var(--primary); background: var(--primary-light);
-                      border-bottom: 2px solid var(--primary); margin-bottom: -2px; }
-    .tab-btn:hover:not(.active) { background: var(--bg); }
+    /* ── Client filter row ──
+       The filter is a content-level control above the pages, not part of the
+       navigation: it filters what the pages list. */
+    .page-filter { display: flex; align-items: center; padding: .6rem 1rem 0; }
 
     /* ── Layout ── */
     .page { display: none; padding: 1.5rem; max-width: 1100px; margin: 0 auto; }
@@ -957,30 +990,54 @@
          which unsticks the nav. clip does not. */
       body { overflow-x: clip; }
 
-      nav { padding: .6rem .75rem; }
-      nav h1 { font-size: 1rem; }
+      /* The shell inverts: the sidebar becomes the off-canvas drawer and the
+         topbar/bottombar the visible chrome. The drawer's behavior is wired
+         later -- here it is simply translated out, with the backdrop hidden. */
+      .shell { display: block; }
+      #sidebar {
+        position: fixed; top: 0; left: 0; bottom: 0; z-index: 300;
+        width: min(280px, 84vw); height: 100%;
+        transform: translateX(-100%);
+        transition: transform var(--dur) var(--ease);
+      }
+      #sidebar-close { display: inline-flex; }
+      #sidebar-backdrop { position: fixed; inset: 0; z-index: 250;
+                          background: var(--overlay); }
+      #sidebar-backdrop[hidden] { display: none; }
+      .topbar {
+        display: flex; align-items: center; gap: .5rem;
+        position: sticky; top: 0; z-index: 150;
+        padding: .55rem .75rem;
+        background: var(--surface); border-bottom: 1px solid var(--border);
+      }
+      .topbar .brand { flex: 1; }
       /* The topbar has no room for a label: swap the labeled toggle for the
          icon-only one. Both stay in the DOM; the runtime updates both. */
       .theme-toggle-compact { display: inline-flex; }
       .theme-toggle-labeled { display: none; }
-
-      /* Tabs scroll sideways instead of wrapping into a wall of buttons. */
-      .tabs { padding: .6rem .5rem .2rem; overflow-x: auto; scrollbar-width: none; }
-      .tabs::-webkit-scrollbar { display: none; }
-      .tab-btn { flex: 0 0 auto; white-space: nowrap; min-height: 40px; }
-      /* The per-fact dedup modal keeps a smaller gutter on a phone. It lives
-         here rather than in its own media block because test_mobile_layout
-         resolves the 900px rules by the FIRST such block in the stylesheet. */
+      .bottombar {
+        display: flex; position: fixed; left: 0; right: 0; bottom: 0;
+        z-index: 150; background: var(--surface);
+        border-top: 1px solid var(--border);
+        padding: .25rem .35rem;
+      }
+      /* Four tabs plus More share the width: each is an equal column with a
+         stacked label, never a wrapping two-line target. */
+      .bottombar .nav-item {
+        flex: 1 1 0; flex-direction: column; gap: .1rem;
+        justify-content: center; text-align: center;
+        font-size: .68rem; min-height: 44px; margin: 0; padding: .3rem .15rem;
+        white-space: nowrap;
+      }
+      /* Reserve the fixed bar's height so the last page content is reachable. */
+      #main { padding-bottom: 72px; }
+      .page-filter { padding: .5rem .5rem 0; }
       .fact-dedup-overlay { padding: 1rem .5rem; }
 
-      /* The client filter is a child of the tab bar, after all seven tabs.
-         Left as it is on a phone it is the last thing in a horizontal
-         scroller -- present in the DOM, off the right edge of the screen,
-         with no scrollbar to advertise that it is there. So the bar wraps
-         and the filter takes a full-width row of its own below the tabs.         `order` does the work: it is the last flex child, and the tab
-         buttons are all order 0 by default. */
-      .tabs { flex-wrap: wrap; overflow-x: visible; row-gap: .3rem; }
-      .cf-bar { order: 99; width: 100%; margin-left: 0; padding-bottom: .1rem; }
+      /* The filter row spans the width above the pages. On desktop the panel
+         is absolutely positioned under the button; the rules below keep the
+         row and its panel in flow on a phone so nothing is clipped. */
+      .cf-bar { width: 100%; margin-left: 0; padding-bottom: .1rem; }
       .cf-clear { width: 2rem; height: 2rem; margin-left: .4rem; }
       /* The panel is absolutely positioned. Inside a scroller it would be
          clipped to the rail and open as a sliver; with the rail no longer a

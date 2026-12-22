@@ -37,47 +37,83 @@
      every one of them, comment or not. -->
 <body onload="init()"{% if SHARING_ENABLED %} data-sharing-enabled="true"{% endif %}>
 
-<nav>
-  <h1><a href="{{BASE_URL}}/">🧠 Memory Vault</a></h1>
-  <span id="user-badge">Loading…</span> <button onclick="logout()" style="margin-left:.5rem;padding:.2rem .5rem;font-size:.75rem;">Logout</button>
-  <!-- Two theme toggles, one per surface: the icon-only button for the mobile
-       topbar, the labeled one for the desktop sidebar footer. CSS shows one at
-       a time; both carry data-theme-toggle so the runtime updates both. -->
-  <button type="button" class="theme-toggle theme-toggle-compact" data-theme-toggle
-          onclick="toggleTheme()" aria-pressed="false" aria-label="Toggle dark mode" title="Toggle dark mode">
-    <span class="theme-toggle-icon" aria-hidden="true">🌙</span>
-  </button>
-  <button type="button" class="theme-toggle theme-toggle-labeled" data-theme-toggle
-          onclick="toggleTheme()" aria-pressed="false" aria-label="Toggle dark mode" title="Toggle dark mode">
-    <span class="theme-toggle-icon" aria-hidden="true">🌙</span>
-    <span class="theme-toggle-label">Dark mode</span>
-  </button>
-</nav>
+<!-- One navigation DOM, two layouts: below 900px the sidebar goes off-canvas
+     and the topbar/bottombar are the visible chrome (the bottombar's More
+     button opens the drawer); at 900px and up the sidebar is the fixed left
+     rail and the mobile chrome is hidden. The pages and the global client
+     filter live in <main>, so a nav restyle can never take them with it. -->
+<div class="shell">
 
-<div class="tabs">
-  <button class="tab-btn active" data-tab="memories" onclick="switchTab('memories')">📝 Memories</button>
-  <button class="tab-btn" data-tab="diary" onclick="switchTab('diary')">📖 Diary</button>
-  <button class="tab-btn" data-tab="live" onclick="switchTab('live')">🎙️ Live notes</button>
-  <button class="tab-btn" data-tab="chat" onclick="switchTab('chat')">💬 Chat</button>
-  <button class="tab-btn" data-tab="graph" onclick="switchTab('graph')">🕸️ Graph</button>
-  <button class="tab-btn" data-tab="clients" onclick="switchTab('clients')">🏢 Clients</button>
-  <button class="tab-btn" data-tab="actions" onclick="switchTab('actions')">✅ Actions</button>
-  <button class="tab-btn" data-tab="setup" onclick="switchTab('setup')">🔌 Setup</button>
-  {# Loaded models, backup/restore, reclassify and dedup act on the whole
-     vault or the whole server rather than on one account, so the tab is
-     omitted entirely for a non-admin rather than shown and refused. #}
-  {% if IS_ADMIN %}
-  <button class="tab-btn" data-tab="service" onclick="switchTab('service')">⚙️ Service</button>
-  {% endif %}
-  <div class="cf-bar" id="cf-bar">
-    <div class="cf-wrap" id="cf-wrap">
-      <button class="cf-btn" id="cf-btn" onclick="_cfToggle(event)">All clients</button>
-      <div class="cf-panel" id="cf-panel"></div>
+  <aside id="sidebar" class="sidebar" aria-label="Main navigation">
+    <div class="sidebar-head">
+      <a class="brand" href="{{BASE_URL}}/">🧠 Memory Vault</a>
+      <button type="button" id="sidebar-close" class="icon-btn" aria-label="Close navigation">✕</button>
     </div>
-    <button class="cf-clear" id="cf-clear" onclick="_cfClear(event)"
-            title="Clear the client / project filter" hidden>✕</button>
-  </div>
-</div>
+
+    <div class="nav-groups">
+      <div class="nav-group">
+        <div class="nav-label">Workspace</div>
+        <button class="tab-btn nav-item active" data-tab="memories" onclick="switchTab('memories')">📝 Memories</button>
+        <button class="tab-btn nav-item" data-tab="diary" onclick="switchTab('diary')">📖 Diary</button>
+        <button class="tab-btn nav-item" data-tab="live" onclick="switchTab('live')">🎙️ Live notes</button>
+        <button class="tab-btn nav-item" data-tab="chat" onclick="switchTab('chat')">💬 Chat</button>
+        <button class="tab-btn nav-item" data-tab="graph" onclick="switchTab('graph')">🕸️ Graph</button>
+      </div>
+      <div class="nav-group">
+        <div class="nav-label">Manage</div>
+        <button class="tab-btn nav-item" data-tab="clients" onclick="switchTab('clients')">🏢 Clients</button>
+        <button class="tab-btn nav-item" data-tab="actions" onclick="switchTab('actions')">✅ Actions</button>
+        <button class="tab-btn nav-item" data-tab="setup" onclick="switchTab('setup')">🔌 Setup</button>
+        {# Loaded models, backup/restore, reclassify and dedup act on the whole
+           vault or the whole server rather than on one account, so the tab is
+           omitted entirely for a non-admin rather than shown and refused. #}
+        {% if IS_ADMIN %}
+        <button class="tab-btn nav-item" data-tab="service" onclick="switchTab('service')">⚙️ Service</button>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="sidebar-foot">
+      <div id="status-widget-host"></div>
+      <!-- Two theme toggles, one per surface: the icon-only button for the
+           mobile topbar, the labeled one for the desktop sidebar footer. CSS
+           shows one at a time; both carry data-theme-toggle so the runtime
+           updates both. -->
+      <button type="button" class="theme-toggle theme-toggle-labeled" data-theme-toggle
+              onclick="toggleTheme()" aria-pressed="false" aria-label="Toggle dark mode" title="Toggle dark mode">
+        <span class="theme-toggle-icon" aria-hidden="true">🌙</span>
+        <span class="theme-toggle-label">Dark mode</span>
+      </button>
+      <div class="sidebar-foot-row">
+        <span id="user-badge">Loading…</span>
+        <button type="button" class="btn btn-ghost btn-sm" onclick="logout()">Logout</button>
+      </div>
+    </div>
+  </aside>
+
+  <div id="sidebar-backdrop" hidden></div>
+
+  <header class="topbar">
+    <a class="brand" href="{{BASE_URL}}/">🧠 Memory Vault</a>
+    <button type="button" class="theme-toggle theme-toggle-compact" data-theme-toggle
+            onclick="toggleTheme()" aria-pressed="false" aria-label="Toggle dark mode" title="Toggle dark mode">
+      <span class="theme-toggle-icon" aria-hidden="true">🌙</span>
+    </button>
+  </header>
+
+  <main id="main">
+    <!-- The global client filter is a content-level control: it filters what
+         the pages list, so it sits above them rather than in the navigation. -->
+    <div class="page-filter">
+      <div class="cf-bar" id="cf-bar">
+        <div class="cf-wrap" id="cf-wrap">
+          <button class="cf-btn" id="cf-btn" onclick="_cfToggle(event)">All clients</button>
+          <div class="cf-panel" id="cf-panel"></div>
+        </div>
+        <button class="cf-clear" id="cf-clear" onclick="_cfClear(event)"
+                title="Clear the client / project filter" hidden>✕</button>
+      </div>
+    </div>
 
 <!-- ═══ MEMORIES PAGE ═══ -->
 {% include "partials/page-memories.html" %}
@@ -103,6 +139,17 @@
 {% if IS_ADMIN %}
 {% include "partials/page-service.html" %}
 {% endif %}
+  </main>
+
+  <nav class="bottombar" aria-label="Primary navigation">
+    <button class="tab-btn nav-item active" data-tab="memories" onclick="switchTab('memories')">📝 Memories</button>
+    <button class="tab-btn nav-item" data-tab="diary" onclick="switchTab('diary')">📖 Diary</button>
+    <button class="tab-btn nav-item" data-tab="live" onclick="switchTab('live')">🎙️ Live</button>
+    <button class="tab-btn nav-item" data-tab="chat" onclick="switchTab('chat')">💬 Chat</button>
+    <button type="button" id="more-toggle" class="nav-item more-toggle">☰ More</button>
+  </nav>
+
+</div>
 
 <div id="toast"></div>
 
