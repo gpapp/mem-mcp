@@ -129,5 +129,13 @@
      2), so the offset clears the strip dashboard.css reserves under #main,
      plus the home-indicator inset that bar pads past. */
   .chat-composer { position: sticky; bottom: calc(72px + env(safe-area-inset-bottom));
-    z-index: 2; background: var(--surface); }
+    z-index: 2; background: var(--surface); flex-wrap: wrap; }
+  /* The Compact and Send labels squeeze the input on a 360px phone: the
+     input takes a full row of its own and the buttons share the next one. */
+  #chat-input { flex: 1 1 100%; }
+  #chat-send { margin-left: auto; }
+  /* Sticky means the composer floats over the conversation, so the messages
+     reserve its height at the end - otherwise the last lines can never be
+     scrolled clear of it. 8rem covers the two-row composer and its gap. */
+  .chat-messages { padding-bottom: 8rem; }
 }

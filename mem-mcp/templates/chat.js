@@ -246,6 +246,17 @@
     }
   }
 
+  function followDocument(box) {
+    // On a phone the messages pane is released to its content height and
+    // the document scrolls instead, so following the stream means scrolling
+    // the page - under the same rule: only when the reader is at its bottom.
+    if (box.scrollHeight > box.clientHeight + 1) return;
+    const doc = document.scrollingElement || document.documentElement;
+    if (doc.scrollHeight - window.scrollY - window.innerHeight < 80) {
+      window.scrollTo(0, doc.scrollHeight);
+    }
+  }
+
   function chatRenderMessages() {
     const box = el("chat-messages");
     if (!box) return;
@@ -267,7 +278,10 @@
       return;
     }
     box.innerHTML = messages.map((message, index) => renderMessage(message, index)).join("");
-    if (atBottom) box.scrollTop = box.scrollHeight;
+    if (atBottom) {
+      box.scrollTop = box.scrollHeight;
+      followDocument(box);
+    }
   }
 
   function renderConversations() {

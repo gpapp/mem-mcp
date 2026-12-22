@@ -2170,6 +2170,31 @@ class MobilePolishTests(unittest.TestCase):
         self.assertIn("env(safe-area-inset-bottom)", found.group(1),
                       "on a home-indicator phone the bar is taller than the plain reservation")
 
+    def test_the_chat_messages_reserve_the_composers_room(self):
+        # The composer is sticky over the conversation on a phone, so the
+        # last lines can only be scrolled clear of it if the messages leave
+        # that much empty room at their end.
+        chat = open(CHAT_STYLESHEET, "rb").read().decode("utf-8").replace("\r\n", "\n")
+        messages = _decls(_declarations(_media_block(900, chat)), ".chat-messages")
+        found = re.search(r"padding-bottom:\s*([\d.]+)rem;", messages)
+        self.assertIsNotNone(
+            found, f"the mobile messages do not reserve the composer's room: {messages!r}")
+        self.assertGreaterEqual(float(found.group(1)), 6,
+                                "less than the composer's own height")
+
+    def test_the_chat_composer_wraps_so_the_input_keeps_its_width(self):
+        # On a 360px phone the Compact and Send labels leave the input a
+        # sliver of the row. The input gets its own full-width row and the
+        # buttons share the next one.
+        chat = open(CHAT_STYLESHEET, "rb").read().decode("utf-8").replace("\r\n", "\n")
+        block = _declarations(_media_block(900, chat))
+        _assert_declares(self, block, ".chat-composer", "flex-wrap: wrap",
+                         "the buttons squeeze the input on one row")
+        self.assertIn("flex: 1 1 100%", _decls(block, "#chat-input"),
+                      "#chat-input must take the full row")
+        self.assertIn("margin-left: auto", _decls(block, "#chat-send"),
+                      "Send must sit at the end of the button row")
+
     def test_the_diary_editor_gets_the_width_on_a_phone(self):
         # 1.5rem of card padding on a 360px phone leaves the editor narrower
         # than the list it was opened from, and the 250px inline textarea is
