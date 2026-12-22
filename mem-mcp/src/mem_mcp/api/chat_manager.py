@@ -344,7 +344,7 @@ CHAT_TOOLS = {
     ),
     "client_timeline": ChatTool(
         name="client_timeline",
-        description="A chronological timeline of the selected client's activity. Requires a selected client.",
+        description="A chronological timeline of the selected client's meetings and decisions, with the people in each meeting. Requires a selected client.",
         parameters={"type": "object", "properties": {}, "required": []},
         adapter=_client_timeline,
     ),

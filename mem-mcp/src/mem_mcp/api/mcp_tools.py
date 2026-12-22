@@ -957,7 +957,14 @@ def _short_day(value) -> str:
 
 
 def _format_timeline(payload, heading="Timeline") -> str:
-    """Render a timeline payload as Markdown, newest month first."""
+    """Render a timeline payload as Markdown, newest month first.
+
+    Only the conversation is printed: meetings, with the people in them, and
+    decisions. Closed commitments and added records stay in the payload for
+    the dashboard panel, but a chat answer that leads with a commitment log
+    buries the conversations the timeline exists to tell -- the commitment
+    register and the records themselves answer those questions directly.
+    """
     summary = payload.get("summary") or {}
     lines = [f"## {heading}", ""]
 
@@ -965,27 +972,31 @@ def _format_timeline(payload, heading="Timeline") -> str:
     if note:
         lines.extend([f"_{note}_", ""])
 
-    if not payload.get("events"):
-        lines.append("_Nothing recorded for this engagement yet._")
-        return "\n".join(lines)
-
     counts = []
-    for kind, label in (("diary", "meetings"), ("decision", "decisions"),
-                        ("action", "commitments closed"), ("fact", "records")):
+    for kind, label in (("diary", "meetings"), ("decision", "decisions")):
         value = summary.get(kind) or 0
         if value:
             counts.append(f"{value} {label}")
     if counts:
         lines.extend([" · ".join(counts), ""])
 
+    shown = 0
     for group in payload.get("months") or ():
+        events = [event for event in group.get("events") or ()
+                  if (event.get("kind") or "diary") not in ("action", "fact")]
+        if not events:
+            continue
         lines.append(f"### {group.get('label') or 'Undated'}")
         lines.append("")
-        for event in group.get("events") or ():
+        for event in events:
+            shown += 1
             when = _short_day(event.get("at"))
             kind = _TIMELINE_KIND_LABEL.get(event.get("kind") or "", "entry")
             title = (event.get("title") or "").strip() or "(untitled)"
             row = f"- **{when}** — {title} *({kind})*" if when else f"- {title} *({kind})*"
+            people = [p for p in (event.get("participants") or ()) if p]
+            if event.get("kind") == "diary" and people:
+                row += " — with " + ", ".join(people)
             if event.get("kind") == "decision":
                 who = (event.get("decider") or "").strip()
                 status = (event.get("status") or "active").strip()
@@ -1001,6 +1012,8 @@ def _format_timeline(payload, heading="Timeline") -> str:
                 suffix = f" — {extra}" if extra else ""
                 lines.append(f"  - _decided:_ {nested_title}{suffix}")
         lines.append("")
+    if not shown:
+        lines.append("_Nothing recorded for this engagement yet._")
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -1042,14 +1055,14 @@ def _resolve_scope(client: str, context, user):
 @mcp.tool()
 @monitor_mcp_tool("client_timeline", context_provider=_current_user)
 async def client_timeline(client: str, context: Optional[str] = None, limit: int = 200):
-    """Chronological engagement timeline (meetings, decisions, closed commitments, records added), grouped by month.
+    """Chronological engagement timeline of meetings and decisions, grouped by month.
 
     Args:
         client: client name.
         context: optional project name within client.
         limit: max events (default 200).
 
-    Scope read from FOR_CLIENT/IN_CONTEXT edges. Returns Markdown newest-month-first, undated last; decisions carry ids. Shared engagements omit owner's private decision/commitment registers and state that."""
+    Scope read from FOR_CLIENT/IN_CONTEXT edges. Returns Markdown newest-month-first, undated last; each meeting names the people in it and decisions carry ids; closed commitments and added records are not listed. Shared engagements omit owner's private decision/commitment registers and state that."""
     user = _current_user()
     found, context_id, error = _resolve_scope(client, context, user)
     if error:

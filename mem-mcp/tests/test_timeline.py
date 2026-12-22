@@ -13,6 +13,7 @@ empty decision list as if the engagement had none, a both-scopes call answering
 the day it closed.
 """
 
+import ast
 import io
 import os
 import sys
@@ -461,6 +462,95 @@ class EngagementTimelineTests(unittest.TestCase):
         self.assertEqual(payload["clientId"], "c1")
         self.assertIsNone(payload["contextId"])
         self.assertFalse(payload["shared"])
+
+
+class TimelineMarkdownTests(unittest.TestCase):
+    """The chat/MCP rendering of a timeline: the conversation, not the ledger.
+
+    ``mcp_tools`` imports the web framework, so the formatter and the two
+    helpers it names are lifted as real source nodes and exec'd. The payload is
+    the same one the dashboard panel reads; what the formatter chooses to print
+    is the tool's whole contract. A client timeline in chat once returned
+    closed commitments and added records while the meetings -- the only rows
+    carrying people -- went by without their participants.
+    """
+
+    def _format(self, payload, heading="Acme"):
+        path = os.path.join(HERE, "src/mem_mcp/api/mcp_tools.py")
+        with io.open(path, encoding="utf-8") as handle:
+            source = handle.read()
+        wanted = {"_short_day", "_format_timeline",
+                  "_TIMELINE_MONTHS", "_TIMELINE_KIND_LABEL"}
+        picked = []
+        for node in ast.parse(source).body:
+            if isinstance(node, ast.FunctionDef) and node.name in wanted:
+                picked.append(node)
+            elif isinstance(node, ast.Assign):
+                targets = {t.id for t in node.targets if isinstance(t, ast.Name)}
+                if targets & wanted:
+                    picked.append(node)
+        namespace = {}
+        module = ast.Module(body=picked, type_ignores=[])
+        exec(compile(module, "<mcp_tools>", "exec"), namespace)
+        return namespace["_format_timeline"](payload, heading)
+
+    def _payload(self, events, months=None):
+        counts = {"diary": 0, "decision": 0, "action": 0, "fact": 0}
+        for event in events:
+            counts[event["kind"]] = counts.get(event["kind"], 0) + 1
+        return {
+            "events": events,
+            "months": months or [{"label": "November 2026", "events": events}],
+            "summary": counts,
+        }
+
+    def test_a_meeting_names_the_people_in_it(self):
+        out = self._format(self._payload([
+            {"kind": "diary", "at": "2026-11-12", "title": "Kickoff",
+             "participants": ["Alice", "Bob"], "decisions": []}]))
+        self.assertIn("Kickoff", out)
+        self.assertIn("with Alice, Bob", out)
+
+    def test_closed_commitments_and_added_records_are_not_listed(self):
+        out = self._format(self._payload([
+            {"kind": "diary", "at": "2026-11-12", "title": "Kickoff",
+             "participants": [], "decisions": []},
+            {"kind": "action", "at": "2026-11-13", "title": "Send the deck"},
+            {"kind": "fact", "at": "2026-11-14", "title": "Pricing sheet"}]))
+        self.assertNotIn("Send the deck", out)
+        self.assertNotIn("Pricing sheet", out)
+
+    def test_the_summary_counts_only_what_is_listed(self):
+        out = self._format(self._payload([
+            {"kind": "diary", "at": "2026-11-12", "title": "Kickoff",
+             "participants": [], "decisions": []},
+            {"kind": "action", "at": "2026-11-13", "title": "Send the deck"}]))
+        self.assertIn("1 meetings", out)
+        self.assertNotIn("commitments closed", out)
+        self.assertNotIn("records", out)
+
+    def test_a_month_with_only_commitments_is_not_an_empty_heading(self):
+        out = self._format(self._payload(
+            events=[{"kind": "diary", "at": "2026-10-02", "title": "Review",
+                     "participants": [], "decisions": []},
+                    {"kind": "action", "at": "2026-11-13", "title": "Send the deck"}],
+            months=[
+                {"label": "November 2026",
+                 "events": [{"kind": "action", "at": "2026-11-13",
+                             "title": "Send the deck"}]},
+                {"label": "October 2026",
+                 "events": [{"kind": "diary", "at": "2026-10-02",
+                             "title": "Review", "participants": [],
+                             "decisions": []}]},
+            ]))
+        self.assertNotIn("November 2026", out)
+        self.assertIn("October 2026", out)
+
+    def test_nothing_but_commitments_reads_as_nothing_recorded(self):
+        out = self._format(self._payload([
+            {"kind": "action", "at": "2026-11-13", "title": "Send the deck"}]))
+        self.assertIn("Nothing recorded", out)
+        self.assertNotIn("Send the deck", out)
 
 
 if __name__ == "__main__":
