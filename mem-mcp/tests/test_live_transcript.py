@@ -38,6 +38,7 @@ _LIFT_SOURCES = (
     "src/mem_mcp/api/live_jobs.py",
     "src/mem_mcp/api/live_storage.py",
     "src/mem_mcp/api/live_corrections.py",
+    "src/mem_mcp/api/live_pipeline.py",
 )
 
 
@@ -64,9 +65,9 @@ def _lift_manager_functions(names, **extra_globals):
     found = set()
 
     def _lift_import(name, globals=None, locals=None, fromlist=(), level=0):
-        # Spawn sites keep interim `from live_manager import` back-edges until
-        # Task 4; resolve those names from this lifted namespace.
-        if name == "live_manager" and globals is not None:
+        # Spawn sites import the job runners from their owning module; resolve
+        # them from this lifted namespace instead of importing the real module.
+        if name == "live_pipeline" and globals is not None:
             return types.SimpleNamespace(**{
                 attr: globals[attr] for attr in fromlist
             })
@@ -3948,7 +3949,7 @@ class LiveApiRouteTests(unittest.TestCase):
         self.assertEqual(transcript["updatedAt"], harness.transcript["updatedAt"])
 
         # Publish happens only after the graph commit, never before it.
-        source = self._read("src/mem_mcp/api/live_manager.py")
+        source = self._read("src/mem_mcp/api/live_pipeline.py")
         tree = ast.parse(source)
         node = next(n for n in tree.body
                     if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))

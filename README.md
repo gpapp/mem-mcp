@@ -60,6 +60,7 @@ mem-mcp/
 ├── live_jobs.py           # Job machinery: registries, locks, lifecycle, scheduling
 ├── live_storage.py        # Live notes Neo4j persistence: transcriptions, segments, blocks, note links
 ├── live_corrections.py    # Live notes correction rules: CRUD, client rules, preview/apply, change summaries
+├── live_pipeline.py       # LLM orchestration: transcript reconstruction and note generation jobs
 ├── google_auth.py         # OAuth 2.0 authorization-code client over stdlib urllib
 ├── migrate_vault_user.py  # CLI: hand one user's whole vault to another
 ├── reindex_chunks.py      # CLI: backfill chunking for existing long records

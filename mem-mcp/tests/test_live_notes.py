@@ -1148,7 +1148,7 @@ class ContinuousSchedulerTests(unittest.TestCase):
 
     SOURCES = (
         "mem-mcp/src/mem_mcp/api/live_jobs.py",
-        "mem-mcp/src/mem_mcp/api/live_manager.py",
+        "mem-mcp/src/mem_mcp/api/live_pipeline.py",
     )
 
     def _lift(self, *, background=True, debounce=0,
@@ -1457,6 +1457,7 @@ _LIFT_SOURCES = (
     "src/mem_mcp/api/live_manager.py",
     "src/mem_mcp/api/live_jobs.py",
     "src/mem_mcp/api/live_storage.py",
+    "src/mem_mcp/api/live_pipeline.py",
 )
 
 
@@ -2711,7 +2712,7 @@ class NoteStructureRepairTests(unittest.TestCase):
     this pass can detect.
     """
 
-    PATH = "mem-mcp/src/mem_mcp/api/live_manager.py"
+    PATH = "mem-mcp/src/mem_mcp/api/live_pipeline.py"
 
     def _lift(self, reply):
         import ast
@@ -2828,6 +2829,7 @@ class JobContractTests(unittest.TestCase):
         "src/mem_mcp/api/live_manager.py",
         "src/mem_mcp/api/live_jobs.py",
         "src/mem_mcp/api/live_storage.py",
+        "src/mem_mcp/api/live_pipeline.py",
     )
 
     @classmethod
@@ -4291,7 +4293,7 @@ class LiveGateRaceTests(unittest.TestCase):
 
     def _live_llm_call_kwargs(self, function_name):
         import ast
-        source = self._share._read("mem-mcp/src/mem_mcp/api/live_manager.py")
+        source = self._share._read("mem-mcp/src/mem_mcp/api/live_pipeline.py")
         tree = ast.parse(source)
         function = next(
             n for n in tree.body
@@ -4404,7 +4406,7 @@ class RepeatAbortTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         import test_share_endpoints
-        cls.source = test_share_endpoints._read("mem-mcp/src/mem_mcp/api/live_manager.py")
+        cls.source = test_share_endpoints._read("mem-mcp/src/mem_mcp/api/live_pipeline.py")
 
     def test_the_predicate_matches_the_abort_and_nothing_else(self):
         abort = ('Ollama returned HTTP 500 for model \'granite3.3:2b\': '
@@ -4469,7 +4471,7 @@ class NoteCallRetryTests(unittest.TestCase):
     apart.
     """
 
-    PATH = "mem-mcp/src/mem_mcp/api/live_manager.py"
+    PATH = "mem-mcp/src/mem_mcp/api/live_pipeline.py"
 
     def _exec_with_fake(self, fake_llm, warnings=None):
         """Lift `_call_live_llm` with the given `get_llm_response` fake."""
@@ -4979,7 +4981,7 @@ class LiveJobEventTests(unittest.TestCase):
 
     SOURCES = (
         "src/mem_mcp/api/live_jobs.py",
-        "src/mem_mcp/api/live_manager.py",
+        "src/mem_mcp/api/live_pipeline.py",
     )
 
     @classmethod
@@ -5115,7 +5117,7 @@ class LiveNoteUpdateEventTests(unittest.TestCase):
         import ast
         from pathlib import Path
         cls.path = str(Path(__file__).resolve().parent.parent
-                       / "src/mem_mcp/api/live_manager.py")
+                       / "src/mem_mcp/api/live_pipeline.py")
         cls.source = Path(cls.path).read_text()
         cls.tree = ast.parse(cls.source)
 
@@ -5138,7 +5140,7 @@ class LiveNoteUpdateEventTests(unittest.TestCase):
                 found.add(node.name)
         missing = set(names) - found
         self.assertFalse(missing,
-                         msg=f"live_manager.py has no top-level {sorted(missing)}")
+                         msg=f"live_pipeline.py has no top-level {sorted(missing)}")
         module = ast.Module(body=wanted, type_ignores=[])
         ast.fix_missing_locations(module)
         namespace = {}
@@ -6702,7 +6704,7 @@ class NoteTemplateCatalogTests(unittest.TestCase):
     def test_the_window_tools_hide_the_template_tool_once_loaded(self):
         import ast
         import test_share_endpoints
-        source = test_share_endpoints._read("mem-mcp/src/mem_mcp/api/live_manager.py")
+        source = test_share_endpoints._read("mem-mcp/src/mem_mcp/api/live_pipeline.py")
         tree = ast.parse(source)
         node = next(n for n in ast.walk(tree)
                     if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))

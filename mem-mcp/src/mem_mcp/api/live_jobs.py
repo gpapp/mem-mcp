@@ -24,7 +24,6 @@ from live_notes import (
 )
 from live_transcript import blocks_to_note_segments
 from live_storage import (
-    LIVE_LLM_MAX_INTERVAL_SEC,
     _now,
     _require_driver,
     db_get_note_for_transcription,
@@ -585,7 +584,7 @@ def start_note_job(transcription_id: str, user_id: str,
     # Announced before the task starts so a tab that opened between the POST
     # and the first `_set_job` still learns the job exists.
     _announce(job)
-    from live_manager import _run_note_job
+    from live_pipeline import _run_note_job
     job["task"] = asyncio.create_task(_run_note_job(job))
     return _job_public(job)
 
@@ -1214,6 +1213,6 @@ def start_transcript_job(transcription_id: str,
                 _TRANSCRIPT_JOBS.pop(job_id, None)
         _TRANSCRIPT_JOBS[transcription_id] = job
     _announce_transcript(job)
-    from live_manager import _run_transcript_job
+    from live_pipeline import _run_transcript_job
     job["task"] = asyncio.create_task(_run_transcript_job(job))
     return _transcript_job_public(job)
