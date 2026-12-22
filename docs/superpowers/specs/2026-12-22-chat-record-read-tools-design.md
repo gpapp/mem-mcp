@@ -19,7 +19,9 @@ wrong-kind errors get muddier. Two tools match the existing per-kind naming.
 
 - `from` / `to` are **character offsets into the content** (`text` for a fact,
   `content` for a diary entry). Defaults: `from=0`, `to=from+4000`. Both are
-  clamped to `[0, len(content)]`; `to <= from` is an error naming the length.
+  clamped to `[0, len(content)]`; an inverted window (`to < from`) is an
+  error naming the length, while an empty window (`to == from`) renders the
+  metadata with an empty body.
 - **Metadata is always returned in full** - never sliced by the window.
 - The response is **Markdown** (house style): a heading, the content slice, a
   meta line with the id and scope, metadata bullets, and - when content
