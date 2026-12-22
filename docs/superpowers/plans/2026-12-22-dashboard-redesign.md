@@ -100,7 +100,7 @@ def test_core_declares_the_toggle(self):
 ```
 
 - [ ] **Step 2: Run it to verify it fails** - no head script, no functions.
-- [ ] **Step 3: Implement** - the inline head script (before the stylesheet link): read `localStorage.getItem('mv-theme')`, else `matchMedia('(prefers-color-scheme: dark)').matches`, set `document.documentElement.dataset.theme` immediately. In `core.js`: `applyTheme(theme)` sets the attribute, persists and updates every `[data-theme-toggle]`'s `aria-pressed`/label; `toggleTheme()` flips from the current attribute; a `matchMedia(...).addEventListener('change', ...)` applies the OS value only while nothing is stored. Add the two toggle buttons (icon button in the mobile topbar, labeled button in the sidebar footer).
+- [ ] **Step 3: Implement** - the inline head script (before the stylesheet link): read `localStorage.getItem('mv-theme')`, else `matchMedia('(prefers-color-scheme: dark)').matches`, set `document.documentElement.dataset.theme` immediately. In `core.js`: `applyTheme(theme)` sets the attribute, persists, updates every `[data-theme-toggle]`'s `aria-pressed`/label, and dispatches `document.dispatchEvent(new CustomEvent('themechange', {detail: {theme}}))` so canvas-based views can redraw; `toggleTheme()` flips from the current attribute; a `matchMedia(...).addEventListener('change', ...)` applies the OS value only while nothing is stored. `graph.js` listens for `themechange` and re-reads its node/edge palette from `getComputedStyle`. Add the two toggle buttons (icon button in the mobile topbar, labeled button in the sidebar footer).
 - [ ] **Step 4: Run** - `tests.test_dashboard_theme tests.test_dashboard_split` → PASS.
 - [ ] **Step 5: Commit** - `dashboard: add the theme switch with pre-paint application`.
 
@@ -328,7 +328,7 @@ def test_service_is_admin_gated_everywhere(self):
 - The guards that SURVIVE: load order (`core.js` first, page order == load order), the 3-line header rule, `DASHBOARD_ASSETS` == page scripts + `dashboard.css`, Jinja brace guards, page-vs-disk.
 - The guards that RETIRE: the fixture-equality/coverage test (it proved the 2026-12-21 move; the JS is now intentionally edited) and its fixture.
 
-- [ ] **Step 1: Update the tests** - remove the fixture tests and the fixture; keep every surviving guard; add `test_dashboard_theme` and `test_dashboard_ia` to `docs/focused-tests.md` and bump the suite count in `README.md`.
+- [ ] **Step 1: Update the tests** - remove the fixture tests and the fixture; keep every surviving guard; add the wiring guards (every inline `onclick="fn(...)` names a function declared in `js/*.js`; every id passed to `getElementById`/`el(` exists in the expanded source or is on the runtime-created allowlist: `page-chat` and the elements `chat.js` creates); add `test_dashboard_theme` and `test_dashboard_ia` to `docs/focused-tests.md` and bump the suite count in `README.md`.
 - [ ] **Step 2: Run the whole focused suite** - the full command from AGENTS.md → all PASS.
 - [ ] **Step 3: Update the docs** - `AGENTS.md` dashboard paragraph (shell, themes, new suites), `task_history.md` entry for this branch, and `tasks.md` cleanup.
 - [ ] **Step 4: Whitespace check** - `git -c core.whitespace=cr-at-eol,-blank-at-eof diff --check`.

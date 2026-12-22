@@ -170,5 +170,25 @@ off-canvas drawer (one nav DOM), the theme toggle in two places sharing
 one function, the status widget mounting once, the section groupings
 sketched above, and retiring the split fixture test.
 
+**Resolved after the builder check (2026-12-22):**
+
+- *Dark-mode boundary:* JS-rendered colors follow the theme too. The
+  graph canvas cannot read CSS variables, so `graph.js` reads its palette
+  from `getComputedStyle` and redraws when `applyTheme` dispatches a
+  `themechange` event; inline hex left in `diary.js`/`briefing_actions.js`
+  is replaced by classes or tokens. The "no hardcoded color" budget covers
+  JS, not just the stylesheet.
+- *Client filter location:* one control, in the shell filter row above the
+  pages - never mirrored per rail, so no state to sync. The mobile layout
+  test's "child of the tabs bar" assertion is repointed to that row.
+- *Verification bar:* the manual browser checklist stays, and the close-out
+  adds automated wiring guards - every inline `onclick` handler resolves
+  to a declared JS function, and every id the JS queries exists in the
+  markup or is created by a known runtime injector (allowlist).
+- *Status widget on mobile:* visible only inside the More drawer - the
+  accepted cost of mounting it exactly once.
+- *Brand and icons:* the "Memory Vault" name stays (restyled mark); icons
+  come from one Jinja macro for templates plus one JS map for renderers.
+
 **Left to the builder:** component-by-component styling and the per-page
 polish; the implementation plan pins structure, names and tests.
