@@ -115,6 +115,67 @@ def _media_block(css, width):
     return css[start:i - 1]
 
 
+# ── The token guard beyond dashboard.css ────────────────────────────────────
+# The theme is not only the dashboard sheet: the partials, the scripts and
+# the chat sheet all paint, and a literal there is the same dark-mode bug one
+# file away. The two standalone pages predate the theme and carry their own
+# light-only palettes, so they are exempt by file.
+THEMED_SOURCES = (
+    "templates/*.html",
+    "templates/partials/*.html",
+    "templates/js/*.js",
+    "templates/chat.css",
+)
+THEME_EXEMPT = frozenset(("templates/landing.html", "templates/share.html"))
+# Neutral black scrims (a modal backdrop and its shadow): identical in both
+# themes by design, so they are not a theme leak. Exact strings, not a
+# pattern, so a colored literal cannot hide behind them.
+ALLOWED_LITERALS = ("rgba(0,0,0,.45)", "rgba(0,0,0,.3)")
+
+_COLOR_LITERAL = re.compile(
+    r"#[0-9a-fA-F]{3,4}\b|#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{8}\b|\brgba?\(|\bhsla?\(")
+_VAR_REFERENCE = re.compile(r"var\(\s*(--[a-z0-9-]+)")
+_HTML_ENTITY = re.compile(r"&#\d+;")
+
+
+def _themed_sources():
+    """Dashboard-serving sources that paint, as mem-mcp-relative paths."""
+    root = os.path.dirname(source_lookup.HERE)
+    rels = []
+    for pattern in THEMED_SOURCES:
+        for path in sorted(glob.glob(os.path.join(root, pattern))):
+            rel = os.path.relpath(path, root).replace(os.sep, "/")
+            if rel not in THEME_EXEMPT:
+                rels.append(rel)
+    return rels
+
+
+def _defined_tokens(css):
+    return set(re.findall(r"(--[a-z0-9-]+)\s*:", _block(css, ":root")))
+
+
+def _color_literals(text):
+    """Raw color literals in a source.
+
+    Character references (``&#10005;`` is a glyph, not a color) and the
+    documented neutral scrims are removed first.
+    """
+    text = _HTML_ENTITY.sub("", text)
+    for allowed in ALLOWED_LITERALS:
+        text = text.replace(allowed, "")
+    return _COLOR_LITERAL.findall(text)
+
+
+def _undefined_token_refs(text, tokens):
+    """Token names a source reads that dashboard.css never defines.
+
+    This covers ``var(--token, fallback)`` -- the fallback wins forever if
+    the token is a typo -- and the nested form, where the fallback itself
+    reads an undefined token.
+    """
+    return [name for name in _VAR_REFERENCE.findall(text) if name not in tokens]
+
+
 class TokenTest(unittest.TestCase):
     def test_both_themes_define_the_same_tokens(self):
         light = set(re.findall(r"(--[a-z0-9-]+)\s*:", _block(CSS, ":root")))
@@ -130,6 +191,37 @@ class TokenTest(unittest.TestCase):
                        _without_token_blocks(CSS)),
             [],
         )
+
+    def test_no_raw_color_in_any_dashboard_serving_source(self):
+        files = _themed_sources()
+        # A glob that stopped matching would make this test green and blind.
+        self.assertIn("templates/js/core.js", files)
+        self.assertIn("templates/partials/page-graph.html", files)
+        for rel in files:
+            with self.subTest(file=rel):
+                self.assertEqual(
+                    _color_literals(source_lookup.read(rel)), [],
+                    f"{rel} hardcodes a color instead of reading a token")
+
+    def test_no_reference_to_a_token_dashboard_css_does_not_define(self):
+        tokens = _defined_tokens(CSS)
+        self.assertTrue(tokens)
+        for rel in _themed_sources():
+            with self.subTest(file=rel):
+                self.assertEqual(
+                    _undefined_token_refs(source_lookup.read(rel), tokens), [],
+                    f"{rel} reads a token that dashboard.css never defines; "
+                    f"any fallback beside it wins forever")
+
+    def test_the_source_guard_flags_a_planted_literal(self):
+        # The guard is only worth its green: feed it the shapes it exists to
+        # catch and require a hit.
+        self.assertEqual(_color_literals("color:#b4453f;"), ["#b4453f"])
+        self.assertEqual(_color_literals("background:rgba(0,0,0,.45)"), [],
+                         "the neutral scrim allowlist stopped matching")
+        self.assertEqual(
+            _undefined_token_refs("color:var(--nope, var(--danger))", {"--danger"}),
+            ["--nope"])
 
     def test_color_scheme_declared(self):
         self.assertIn("color-scheme: light", _block(CSS, ":root"))
@@ -368,7 +460,8 @@ global.navigator = {};
 __APP_JS__
 
 const out = {};
-const pressed = () => __toggles.map((t) => t.attrs['aria-pressed']);
+const pressed = () => __toggles.map((t) => t.attrs['aria-pressed'] === undefined ? null : t.attrs['aria-pressed']);
+const labels = () => __toggles.map((t) => t.attrs['aria-label']);
 const announced = () => __events.length ? __events[__events.length - 1].detail.theme : null;
 __CASES__
 process.stdout.write(JSON.stringify(out));
@@ -377,12 +470,14 @@ process.stdout.write(JSON.stringify(out));
 _THEME_CASES = r"""
 // What core.js does at load: sync the buttons with the attribute the head
 // script already applied (nothing here, so the light default).
-out.loadSync = { pressed: pressed(), label: __toggles[1].label.textContent,
+out.loadSync = { pressed: pressed(), labels: labels(),
+                 label: __toggles[1].label.textContent,
                  icon: __toggles[0].icon.innerHTML };
 
 applyTheme('dark');
 out.applied = { theme: __html.dataset.theme, stored: __store['mv-theme'],
-                pressed: pressed(), label: __toggles[1].label.textContent,
+                pressed: pressed(), labels: labels(),
+                label: __toggles[1].label.textContent,
                 announced: announced() };
 
 toggleTheme();
@@ -437,7 +532,11 @@ class NodeThemeBehaviourTest(unittest.TestCase):
         return json.loads(proc.stdout)
 
     def test_the_buttons_start_in_step_with_the_applied_theme(self):
-        self.assertEqual(self.out["loadSync"]["pressed"], ["false", "false"])
+        # The name is the action, so there is no toggle state to press: a
+        # pressed "Switch to dark mode" would say dark is already on.
+        self.assertEqual(self.out["loadSync"]["pressed"], [None, None])
+        self.assertEqual(self.out["loadSync"]["labels"],
+                         ["Switch to dark mode", "Switch to dark mode"])
         self.assertEqual(self.out["loadSync"]["label"], "Dark mode")
         # The glyph is an svg now, not an emoji: the moon is the light-mode action.
         self.assertIn('data-icon="moon"', self.out["loadSync"]["icon"])
@@ -445,7 +544,9 @@ class NodeThemeBehaviourTest(unittest.TestCase):
     def test_apply_theme_writes_the_root_attribute_persists_and_announces(self):
         self.assertEqual(self.out["applied"]["theme"], "dark")
         self.assertEqual(self.out["applied"]["stored"], "dark")
-        self.assertEqual(self.out["applied"]["pressed"], ["true", "true"])
+        self.assertEqual(self.out["applied"]["pressed"], [None, None])
+        self.assertEqual(self.out["applied"]["labels"],
+                         ["Switch to light mode", "Switch to light mode"])
         self.assertEqual(self.out["applied"]["label"], "Light mode")
         self.assertEqual(self.out["applied"]["announced"], "dark")
 
@@ -863,6 +964,17 @@ class ThemeContrastTest(unittest.TestCase):
                 # than the page, which is how a toast sinks out of sight.
                 self.assertEqual(inverse > page, theme != ":root",
                                  f"{theme}: --inverse-bg is on the wrong side of --bg")
+
+    def test_the_badge_ink_is_readable_on_its_surface_in_both_themes(self):
+        # .badge-success/.badge-warning paint text on --surface-2; the paint
+        # tokens were ~2.3:1/~2.9:1 there, so the text has its own -ink pair.
+        for theme in self.THEMES:
+            with self.subTest(theme=theme):
+                surface = _luminance(CSS, theme, "--surface-2")
+                for ink in ("--success-ink", "--warning-ink"):
+                    self.assertGreaterEqual(
+                        _contrast(_luminance(CSS, theme, ink), surface), 4.5,
+                        f"{theme}: {ink} on --surface-2 is unreadable")
 
     def test_the_graph_edges_and_labels_are_readable_in_both_themes(self):
         # The canvas cannot resolve var(), so graph.js reads tokens back

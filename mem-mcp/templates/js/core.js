@@ -481,21 +481,23 @@
      duplicated there on purpose; keep the two in step (mv-theme). */
   const THEME_KEY = 'mv-theme';
 
-  // Both toggles show the *action*, not the state: in dark mode they offer
-  // light. aria-pressed mirrors the state for assistive tech, the label the
-  // action for humans.
+  // Both toggles name the *action*, not the state: in dark mode they offer
+  // light. A button whose name changes with the theme is not a toggle
+  // button, so there is no aria-pressed to carry -- it would always describe
+  // the theme the label is *not* naming. The visible short label stays a
+  // prefix of the accessible name (label-in-name).
   function syncThemeButtons(theme) {
     const dark = theme === 'dark';
     const glyph = dark ? 'sun' : 'moon';
-    const label = dark ? 'Light mode' : 'Dark mode';
+    const action = dark ? 'Switch to light mode' : 'Switch to dark mode';
+    const short = dark ? 'Light mode' : 'Dark mode';
     document.querySelectorAll('[data-theme-toggle]').forEach((btn) => {
-      btn.setAttribute('aria-pressed', dark ? 'true' : 'false');
-      btn.setAttribute('aria-label', label);
-      btn.setAttribute('title', label);
+      btn.setAttribute('aria-label', action);
+      btn.setAttribute('title', action);
       const iconEl = btn.querySelector('.theme-toggle-icon');
       if (iconEl) iconEl.innerHTML = icon(glyph);
       const labelEl = btn.querySelector('.theme-toggle-label');
-      if (labelEl) labelEl.textContent = label;
+      if (labelEl) labelEl.textContent = short;
     });
   }
 
