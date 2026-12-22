@@ -344,7 +344,8 @@ DASHBOARD_ASSETS = {"dashboard.css": "dashboard.css", "core.js": "js/core.js",
                     "diary.js": "js/diary.js",
                     "corrections.js": "js/corrections.js",
                     "dedup.js": "js/dedup.js",
-                    "graph.js": "js/graph.js"}
+                    "graph.js": "js/graph.js",
+                    "sharing.js": "js/sharing.js"}
 
 
 def _dashboard_asset(name: str, media_type: str, user_id: str) -> Response:
