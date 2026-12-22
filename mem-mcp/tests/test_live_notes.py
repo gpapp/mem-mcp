@@ -830,7 +830,7 @@ class NoteBlockTests(unittest.TestCase):
 
 
 class ToolSchemaTests(unittest.TestCase):
-    """The schemas are text here; the executors live in `live_manager`."""
+    """The schemas are text here; the executors live in `live_jobs`."""
 
     def test_the_tools_are_offered(self):
         names = [tool["function"]["name"] for tool in ln.LIVE_TOOLS]
@@ -1146,7 +1146,10 @@ class BackgroundSummarizeTests(unittest.TestCase):
 class ContinuousSchedulerTests(unittest.TestCase):
     """Stored segments schedule at most one debounced transcript job."""
 
-    PATH = "mem-mcp/src/mem_mcp/api/live_manager.py"
+    SOURCES = (
+        "mem-mcp/src/mem_mcp/api/live_jobs.py",
+        "mem-mcp/src/mem_mcp/api/live_manager.py",
+    )
 
     def _lift(self, *, background=True, debounce=0,
               start_transcript_job=None, start_note_job=None,
@@ -1156,8 +1159,6 @@ class ContinuousSchedulerTests(unittest.TestCase):
         import threading
         import test_share_endpoints
 
-        source = test_share_endpoints._read(self.PATH)
-        tree = ast.parse(source)
         names = {
             "notify_live_segments_stored",
             "_continuous_after_debounce",
@@ -1166,14 +1167,23 @@ class ContinuousSchedulerTests(unittest.TestCase):
             "_run_note_job",
             "clear_continuous_state",
         }
-        wanted = [n for n in tree.body
-                  if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
-                  and n.name in names]
-        missing = names - {n.name for n in wanted}
+        wanted = []
+        found = set()
+        for relpath in self.SOURCES:
+            try:
+                source = test_share_endpoints._read(relpath)
+            except FileNotFoundError:
+                self.fail(f"lift source does not exist: {relpath}")
+            tree = ast.parse(source)
+            for node in tree.body:
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                        and node.name in names and node.name not in found:
+                    wanted.append((relpath, node))
+                    found.add(node.name)
+        missing = names - found
         if missing:
-            self.fail(f"live_manager.py has no top-level {sorted(missing)}")
-        module = ast.Module(body=wanted, type_ignores=[])
-        ast.fix_missing_locations(module)
+            self.fail(
+                f"{list(self.SOURCES)} has no top-level {sorted(missing)}")
         warnings = []
         if logger is None:
             logger = types.SimpleNamespace(
@@ -1199,7 +1209,10 @@ class ContinuousSchedulerTests(unittest.TestCase):
         }
         if extra:
             namespace.update(extra)
-        exec(compile(module, self.PATH, "exec"), namespace)
+        for relpath, node in wanted:
+            module = ast.Module(body=[node], type_ignores=[])
+            ast.fix_missing_locations(module)
+            exec(compile(module, relpath, "exec"), namespace)
         namespace["warnings"] = warnings
         return namespace
 
@@ -1442,6 +1455,7 @@ class _FakeDriver:
 
 _LIFT_SOURCES = (
     "src/mem_mcp/api/live_manager.py",
+    "src/mem_mcp/api/live_jobs.py",
     "src/mem_mcp/api/live_storage.py",
 )
 
@@ -2812,6 +2826,7 @@ class JobContractTests(unittest.TestCase):
 
     SOURCES = (
         "src/mem_mcp/api/live_manager.py",
+        "src/mem_mcp/api/live_jobs.py",
         "src/mem_mcp/api/live_storage.py",
     )
 
@@ -4962,19 +4977,31 @@ class LiveJobEventTests(unittest.TestCase):
     state change, and the commit announces the fact like any other write.
     """
 
+    SOURCES = (
+        "src/mem_mcp/api/live_jobs.py",
+        "src/mem_mcp/api/live_manager.py",
+    )
+
     @classmethod
     def setUpClass(cls):
         import ast
         from pathlib import Path
-        cls.source = (Path(__file__).resolve().parent.parent / "src/mem_mcp/api/live_manager.py").read_text()
-        cls.tree = ast.parse(cls.source)
+        base = Path(__file__).resolve().parent.parent
+        cls.sources = []
+        for relpath in cls.SOURCES:
+            path = base / relpath
+            if not path.is_file():
+                raise AssertionError(f"lift source does not exist: {relpath}")
+            source = path.read_text()
+            cls.sources.append((relpath, source, ast.parse(source)))
         cls.gui = source_lookup.read("src/mem_mcp/api/routes_live.py")
 
     def _segment(self, name):
         import ast
-        for node in ast.walk(self.tree):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
-                return ast.get_source_segment(self.source, node) or ""
+        for _relpath, source, tree in self.sources:
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
+                    return ast.get_source_segment(source, node) or ""
         self.fail(f"{name} not found")
 
     def _announcer(self):
@@ -4996,11 +5023,15 @@ class LiveJobEventTests(unittest.TestCase):
             "publish_db_event": publish_db_event,
         }
         for name in ("_job_public", "_publish_job_event", "_announce"):
-            node = next(n for n in self.tree.body
-                        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
-                        and n.name == name)
-            exec(compile(ast.get_source_segment(self.source, node), "src/mem_mcp/api/live_manager.py", "exec"),
-                 namespace)
+            for relpath, source, tree in self.sources:
+                node = next(
+                    (n for n in tree.body
+                     if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                     and n.name == name), None)
+                if node is not None:
+                    exec(compile(ast.get_source_segment(source, node),
+                                 relpath, "exec"), namespace)
+                    break
         return namespace, published
 
     def test_announcing_a_job_publishes_the_whole_snapshot(self):
@@ -6459,7 +6490,7 @@ class LiveContinuationTests(unittest.TestCase):
 class LiveContinuationCacheTests(unittest.TestCase):
     """Lifted cache helpers keep continuation history tied to the graph note."""
 
-    PATH = "mem-mcp/src/mem_mcp/api/live_manager.py"
+    PATH = "mem-mcp/src/mem_mcp/api/live_jobs.py"
     TRANSCRIPTION = {
         "clientId": "c1", "contextId": "p1",
         "clientName": "Acme", "contextName": "Rollout",
@@ -6490,7 +6521,7 @@ class LiveContinuationCacheTests(unittest.TestCase):
                   if isinstance(n, ast.FunctionDef) and n.name in names]
         missing = names - {n.name for n in wanted}
         if missing:
-            self.fail(f"live_manager.py has no top-level {sorted(missing)}")
+            self.fail(f"live_jobs.py has no top-level {sorted(missing)}")
         module = ast.Module(body=wanted, type_ignores=[])
         ast.fix_missing_locations(module)
         namespace = {

@@ -514,17 +514,17 @@ async def db_apply_corrections_to_client(user_id: str, client_id: str,
             if not loop_running or not changed:
                 continue
             try:
-                from live_manager import LIVE_GATE
+                from live_jobs import LIVE_GATE
                 if LIVE_GATE.is_recording(user_id):
                     if LIVE_BACKGROUND_SUMMARIZE:
-                        from live_manager import notify_live_segments_stored
+                        from live_jobs import notify_live_segments_stored
                         await notify_live_segments_stored(
                             transcription_id, user_id)
                 else:
                     transcription = db_get_transcription(
                         transcription_id, user_id)
                     if transcription and transcription.get("status") == "paused":
-                        from live_manager import schedule_note_pipeline
+                        from live_jobs import schedule_note_pipeline
                         schedule_note_pipeline(
                             transcription_id, user_id, "unconsumed")
                         result["transcripts"]["scheduled"] += 1

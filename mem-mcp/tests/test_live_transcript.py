@@ -35,6 +35,7 @@ from asr_corrections import apply_corrections
 
 _LIFT_SOURCES = (
     "src/mem_mcp/api/live_manager.py",
+    "src/mem_mcp/api/live_jobs.py",
     "src/mem_mcp/api/live_storage.py",
     "src/mem_mcp/api/live_corrections.py",
 )
@@ -49,6 +50,7 @@ def _lift_manager_functions(names, **extra_globals):
     Sources are scanned in order; the first defining a name wins.
     """
     import ast
+    import builtins
     from pathlib import Path
 
     base = Path(__file__).resolve().parent.parent
@@ -60,7 +62,19 @@ def _lift_manager_functions(names, **extra_globals):
         trees.append((relpath, path, ast.parse(path.read_text(encoding="utf-8"))))
     wanted_names = set(names)
     found = set()
-    namespace = {"__builtins__": __builtins__}
+
+    def _lift_import(name, globals=None, locals=None, fromlist=(), level=0):
+        # Spawn sites keep interim `from live_manager import` back-edges until
+        # Task 4; resolve those names from this lifted namespace.
+        if name == "live_manager" and globals is not None:
+            return types.SimpleNamespace(**{
+                attr: globals[attr] for attr in fromlist
+            })
+        return builtins.__import__(name, globals, locals, fromlist, level)
+
+    namespace = {
+        "__builtins__": {**vars(builtins), "__import__": _lift_import},
+    }
     namespace.update(extra_globals)
     for relpath, path, tree in trees:
         nodes = [node for node in tree.body
@@ -1082,11 +1096,10 @@ class TranscriptStorageTests(unittest.TestCase):
             _require_driver=lambda: driver,
             json=json,
             Optional=object,
-            clear_note_history=lambda tid: histories.append(tid),
         )
-        fake_live_manager = types.SimpleNamespace(
+        fake_live_jobs = types.SimpleNamespace(
             clear_note_history=lambda tid: histories.append(tid))
-        with mock.patch.dict(sys.modules, {"live_manager": fake_live_manager}):
+        with mock.patch.dict(sys.modules, {"live_jobs": fake_live_jobs}):
             released = namespace["release_note_segments"]("note-1", "alice")
         self.assertEqual(released, 2)
         self.assertEqual(histories, ["tr-1"])
@@ -1144,11 +1157,10 @@ class TranscriptStorageTests(unittest.TestCase):
             _require_driver=lambda: driver,
             json=json,
             Optional=object,
-            clear_note_history=lambda tid: histories.append(tid),
         )
-        fake_live_manager = types.SimpleNamespace(
+        fake_live_jobs = types.SimpleNamespace(
             clear_note_history=lambda tid: histories.append(tid))
-        with mock.patch.dict(sys.modules, {"live_manager": fake_live_manager}):
+        with mock.patch.dict(sys.modules, {"live_jobs": fake_live_jobs}):
             self.assertEqual(
                 namespace["release_note_segments"]("note-1", "alice"), 1)
         self.assertEqual(histories, ["tr-1"])
@@ -1231,11 +1243,10 @@ class TranscriptStorageTests(unittest.TestCase):
              "_transcript_dict", "_stamp"),
             _require_driver=lambda: driver,
             json=json, Optional=object,
-            clear_note_history=lambda tid: histories.append(tid),
         )
-        fake_live_manager = types.SimpleNamespace(
+        fake_live_jobs = types.SimpleNamespace(
             clear_note_history=lambda tid: histories.append(tid))
-        with mock.patch.dict(sys.modules, {"live_manager": fake_live_manager}):
+        with mock.patch.dict(sys.modules, {"live_jobs": fake_live_jobs}):
             self.assertEqual(
                 namespace["release_note_segments"]("note-1", "alice"), 1)
         self.assertEqual(len(attempts), 2)
@@ -3709,12 +3720,12 @@ class LiveApiRouteTests(unittest.TestCase):
             LIVE_BACKGROUND_SUMMARIZE=False,
             asyncio=asyncio,
         )
-        fake_live_manager = types.SimpleNamespace(
+        fake_live_jobs = types.SimpleNamespace(
             LIVE_GATE=gate,
             schedule_note_pipeline=lambda *a: scheduled.append(a),
             notify_live_segments_stored=fake_notify,
         )
-        with mock.patch.dict(sys.modules, {"live_manager": fake_live_manager}):
+        with mock.patch.dict(sys.modules, {"live_jobs": fake_live_jobs}):
             result = asyncio.run(namespace["db_apply_corrections_to_client"](
                 "alice", "c1", update_diary=noop_update,
                 update_memory=noop_update))
@@ -3731,7 +3742,7 @@ class LiveApiRouteTests(unittest.TestCase):
         notified.clear()
         gate.recording = True
         namespace["LIVE_BACKGROUND_SUMMARIZE"] = True
-        with mock.patch.dict(sys.modules, {"live_manager": fake_live_manager}):
+        with mock.patch.dict(sys.modules, {"live_jobs": fake_live_jobs}):
             asyncio.run(namespace["db_apply_corrections_to_client"](
                 "alice", "c1", update_diary=noop_update,
                 update_memory=noop_update))
@@ -4165,7 +4176,7 @@ class LiveApiRouteTests(unittest.TestCase):
             asyncio=asyncio,
         )
         apply_fn = sweep_ns["db_apply_corrections_to_client"]
-        fake_live_manager = types.SimpleNamespace(
+        fake_live_jobs = types.SimpleNamespace(
             LIVE_GATE=gate,
             schedule_note_pipeline=lambda *a: scheduled.append(a),
             notify_live_segments_stored=fake_notify,
@@ -4174,7 +4185,7 @@ class LiveApiRouteTests(unittest.TestCase):
         async def noop_update(*a, **k):
             return True
 
-        with mock.patch.dict(sys.modules, {"live_manager": fake_live_manager}):
+        with mock.patch.dict(sys.modules, {"live_jobs": fake_live_jobs}):
             result = asyncio.run(apply_fn("alice", "c1",
                                           update_diary=noop_update,
                                           update_memory=noop_update))
@@ -4200,7 +4211,7 @@ class LiveApiRouteTests(unittest.TestCase):
         notified.clear()
         gate.recording = True
         sweep_ns["LIVE_BACKGROUND_SUMMARIZE"] = True
-        with mock.patch.dict(sys.modules, {"live_manager": fake_live_manager}):
+        with mock.patch.dict(sys.modules, {"live_jobs": fake_live_jobs}):
             asyncio.run(apply_fn("alice", "c1", update_diary=noop_update,
                                  update_memory=noop_update))
         self.assertEqual(invalidations, [
@@ -4212,7 +4223,7 @@ class LiveApiRouteTests(unittest.TestCase):
         notified.clear()
         invalidations.clear()
         sweep_ns["LIVE_BACKGROUND_SUMMARIZE"] = False
-        with mock.patch.dict(sys.modules, {"live_manager": fake_live_manager}):
+        with mock.patch.dict(sys.modules, {"live_jobs": fake_live_jobs}):
             asyncio.run(apply_fn("alice", "c1", update_diary=noop_update,
                                  update_memory=noop_update))
         self.assertEqual(invalidations, [
@@ -4249,6 +4260,12 @@ class MemoryReexportTests(unittest.TestCase):
         manager_functions = {
             node.name for node in live_manager.body
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        }
+        manager_functions |= {
+            alias.asname or alias.name
+            for node in live_manager.body
+            if isinstance(node, ast.ImportFrom)
+            for alias in node.names
         }
         memory = ast.parse(self._read("src/mem_mcp/domain/memory.py"))
         from_live_manager = set()

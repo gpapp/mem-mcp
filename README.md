@@ -57,6 +57,7 @@ mem-mcp/
 ├── live_notes.py          # Stdlib-only: live-note prompts, budgets, pause tail, audio gate
 ├── live_transcript.py     # Dependency-light: transcript reconstruction prompt, parser, renderer, note adapter
 ├── live_manager.py        # Transcript/segment CRUD, reconstruction/note jobs, consumption markers
+├── live_jobs.py           # Job machinery: registries, locks, lifecycle, scheduling
 ├── live_storage.py        # Live notes Neo4j persistence: transcriptions, segments, blocks, note links
 ├── live_corrections.py    # Live notes correction rules: CRUD, client rules, preview/apply, change summaries
 ├── google_auth.py         # OAuth 2.0 authorization-code client over stdlib urllib

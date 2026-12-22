@@ -343,7 +343,7 @@ async def db_delete_transcription(transcription_id: str, user_id: str,
     if not row:
         return None
 
-    from live_manager import (
+    from live_jobs import (
         clear_continuous_state,
         clear_note_history,
         clear_pause_pipeline_state,
@@ -1484,7 +1484,7 @@ def release_note_segments(note_id: str, user_id: str) -> int:
 
         _cas_rewrite_transcript_blocks(
             transcription_id, user_id, _reopen)
-    from live_manager import clear_note_history
+    from live_jobs import clear_note_history
     for linked_row in linked:
         if linked_row.get("id"):
             clear_note_history(linked_row["id"])
