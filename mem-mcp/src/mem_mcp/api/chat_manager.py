@@ -172,6 +172,21 @@ async def _get_fact(args, scope, fns):
     return _format_record_read(record, body, stop, len(content))
 
 
+async def _get_diary_entry(args, scope, fns):
+    entry_id = args["entryId"]
+    entry = fns["get_diary_entry"](entry_id)
+    if not entry:
+        return f"Diary entry {entry_id} was not found."
+    if not _entry_in_scope(entry, scope):
+        return "That diary entry is outside the selected client/project scope."
+    content = entry.get("content") or ""
+    try:
+        body, _, stop = _slice_window(content, args.get("from"), args.get("to"))
+    except ValueError as exc:
+        return str(exc)
+    return _format_record_read(entry, body, stop, len(content))
+
+
 async def _stakeholder_roster(args, scope, fns):
     if not scope.client:
         return NO_CLIENT_GUIDANCE
@@ -217,12 +232,14 @@ def _root_in_scope(fact_id: str, scope: Scope, fns) -> bool:
 def _tool_functions(user: str) -> dict:
     import mcp_tools as mt
     import client_manager as cm
+    import diary_manager as dm
     import fact_manager as fm
     return {
         "search_facts": mt.search_facts,
         "diary_search_entries": mt.diary_search_entries,
         "list_diary_entries": mt.list_diary_entries,
         "get_fact_neighborhood": mt.get_fact_neighborhood,
+        "get_diary_entry": lambda entry_id: dm.db_read_diary_entry(entry_id, user),
         "stakeholder_roster": mt.stakeholder_roster,
         "client_timeline": mt.client_timeline,
         "get_fact_by_id": lambda fact_id: fm.db_get_fact_by_id(fact_id, user),
@@ -301,6 +318,21 @@ CHAT_TOOLS = {
             "required": ["factId"],
         },
         adapter=_get_fact,
+    ),
+    "get_diary_entry": ChatTool(
+        name="get_diary_entry",
+        description=("Read one diary entry by id: content and metadata as Markdown. "
+                     "Long content is windowed with from/to character offsets."),
+        parameters={
+            "type": "object",
+            "properties": {
+                "entryId": {"type": "string"},
+                "from": {"type": "integer", "minimum": 0},
+                "to": {"type": "integer", "minimum": 0},
+            },
+            "required": ["entryId"],
+        },
+        adapter=_get_diary_entry,
     ),
     "stakeholder_roster": ChatTool(
         name="stakeholder_roster",

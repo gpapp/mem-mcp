@@ -1377,6 +1377,66 @@ def db_get_diary_entry(entry_id: str, user_id: str) -> Optional[dict]:
     }
 
 
+def db_read_diary_entry(entry_id: str, user_id: str) -> Optional[dict]:
+    """One diary entry in full - content, metadata, timestamp and scope names.
+
+    The reader's counterpart of `db_get_diary_entry`, which returns identity
+    fields only and exists for `diary_save_entry`. Sharing-aware like
+    `db_list_diary_entries`: widen to readable owners, then filter through the
+    grant's scope ids. A plain sync read - never await it.
+    """
+    neo4j_driver = get_neo4j()
+    if not neo4j_driver:
+        raise RuntimeError("Neo4j not connected.")
+    scope_map = sharing.accessible_owner_scope(user_id)
+    owners = scope_map["owners"] if scope_map else None
+    owner_ids = sharing.readable_owner_ids(user_id)
+    with neo4j_driver.session() as s:
+        row = s.run(
+            """
+            MATCH (d:DiaryEntry {id: $id})
+            WHERE d.userId IN $ownerIds
+            OPTIONAL MATCH (d)-[:FOR_CLIENT]->(c:Client)
+            WITH d, head(collect(c.id)) AS clientId, head(collect(c.name)) AS clientName
+            OPTIONAL MATCH (d)-[:IN_CONTEXT]->(cx:Context)
+            WITH d, clientId, clientName, head(collect(cx.id)) AS contextId, head(collect(cx.name)) AS contextName
+            RETURN d.id AS id, d.userId AS userId, d.name AS name, d.timestamp AS timestamp,
+                   d.content AS content, d.metadata AS metadata,
+                   clientId, clientName, contextId, contextName
+            """,
+            id=entry_id, ownerIds=owner_ids or [user_id],
+        ).single()
+    if not row:
+        return None
+    owner = row.get("userId") or user_id
+    rel = _record_related_ids_sync(neo4j_driver, [entry_id]).get(entry_id, set())
+    if owner != user_id and not _shared_record_visible(
+        owner,
+        (row.get("clientId"),) if row.get("clientId") else (),
+        (row.get("contextId"),) if row.get("contextId") else (),
+        rel, owners,
+    ):
+        return None
+    client = row.get("clientName") or None
+    context = row.get("contextName") or None
+    if owner != user_id and sharing.primary_scope_hidden(
+            owner, row.get("clientId"), row.get("contextId"), rel, owners):
+        client = context = None
+    # Stored as a JSON string, but a hand-written node may hold a map.
+    raw_meta = row.get("metadata")
+    meta = json.loads(raw_meta) if isinstance(raw_meta, str) else (raw_meta or {})
+    return {
+        "id": row["id"],
+        "name": row.get("name") or "Unnamed",
+        "timestamp": str(row["timestamp"]) if row.get("timestamp") else "",
+        "content": row.get("content") or "",
+        "metadata": meta,
+        "client": client,
+        "context": context,
+        "ownerUserId": owner if owner != user_id else None,
+    }
+
+
 async def db_update_diary(entry_id: str, user_id: str, content: Optional[str] = None, name: Optional[str] = None, timestamp: Optional[str] = None, metadata: Optional[dict] = None, linked_facts: Optional[list] = None, client_id: Optional[str] = None, context_id: Optional[str] = None) -> bool:
     """Update a diary entry's content, name, timestamp, metadata, and optionally replace linked facts.
     If linked_facts is provided, existing MENTIONS relationships are cleared and new ones are created.

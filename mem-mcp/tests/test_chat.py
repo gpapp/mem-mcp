@@ -37,12 +37,12 @@ class PresetTests(unittest.TestCase):
 
 
 class RegistryTests(unittest.TestCase):
-    def test_registry_is_exactly_the_seven_read_only_tools(self):
+    def test_registry_is_exactly_the_eight_read_only_tools(self):
         self.assertEqual(
             set(chat_manager.CHAT_TOOLS),
             {"search_facts", "diary_search_entries", "list_diary_entries",
-             "get_fact_neighborhood", "get_fact", "stakeholder_roster",
-             "client_timeline"},
+             "get_fact_neighborhood", "get_fact", "get_diary_entry",
+             "stakeholder_roster", "client_timeline"},
         )
 
     def test_no_schema_exposes_scope_or_tuning_arguments(self):
@@ -223,6 +223,41 @@ class AdapterTests(unittest.TestCase):
             chat_manager.Scope(), {"get_fact_by_id": lambda fid: fact}))
         self.assertIn("Nothing to read", result)
         self.assertIn("50 characters", result)
+
+    def test_get_diary_entry_renders_markdown_with_metadata(self):
+        entry = {"id": "d1", "name": "Standup", "timestamp": "2026-01-05T09:00:00",
+                 "content": "Body text.", "metadata": {"attendees": "A, B"},
+                 "client": "Acme", "context": None}
+        result = asyncio.run(chat_manager.dispatch_tool(
+            "get_diary_entry", {"entryId": "d1"}, chat_manager.Scope(client="Acme"),
+            {"get_diary_entry": lambda eid: entry}))
+        self.assertTrue(result.startswith("### Standup"))
+        self.assertIn("2026-01-05T09:00:00", result)
+        self.assertIn("attendees", result)
+        self.assertIn("Body text.", result)
+
+    def test_get_diary_entry_windows_content_only(self):
+        entry = {"id": "d1", "name": "Long", "timestamp": "t", "content": "z" * 9000,
+                 "metadata": {"k": "v"}}
+        result = asyncio.run(chat_manager.dispatch_tool(
+            "get_diary_entry", {"entryId": "d1", "from": 100, "to": 200},
+            chat_manager.Scope(), {"get_diary_entry": lambda eid: entry}))
+        self.assertIn("z" * 100, result)
+        self.assertNotIn("z" * 101, result)
+        self.assertIn("k", result)
+        self.assertIn("from=200", result)
+
+    def test_get_diary_entry_refuses_out_of_scope_and_unknown_ids(self):
+        entry = {"id": "d1", "name": "N", "timestamp": "t", "content": "c",
+                 "client": "Other", "context": None}
+        refused = asyncio.run(chat_manager.dispatch_tool(
+            "get_diary_entry", {"entryId": "d1"}, chat_manager.Scope(client="Acme"),
+            {"get_diary_entry": lambda eid: entry}))
+        self.assertEqual(refused, "That diary entry is outside the selected client/project scope.")
+        missing = asyncio.run(chat_manager.dispatch_tool(
+            "get_diary_entry", {"entryId": "d9"}, chat_manager.Scope(),
+            {"get_diary_entry": lambda eid: None}))
+        self.assertEqual(missing, "Diary entry d9 was not found.")
 
 
 class PromptAndLimitsTests(unittest.TestCase):
@@ -503,7 +538,7 @@ class JobTests(unittest.TestCase):
         self.assertEqual(kwargs["options"],
                          {"temperature": 0.2, "num_ctx": chat_manager.CHAT_CONTEXT_TOKENS})
         self.assertEqual(kwargs["num_predict"], 1200)
-        self.assertEqual(len(kwargs["tools"]), 7)
+        self.assertEqual(len(kwargs["tools"]), 8)
         self.assertEqual(kwargs["history_seed"], [{"role": "user", "content": "earlier"}])
         self.assertEqual(FakeCall.seen_user, "alice")
 
