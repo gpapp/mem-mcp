@@ -1155,7 +1155,10 @@ class ChatThemeTest(unittest.TestCase):
     def test_the_composer_is_sticky_on_mobile(self):
         mobile = _media_block(CHAT_CSS, 900)
         self.assertRegex(mobile, r"\.chat-composer\s*\{[^}]*position:\s*sticky")
-        self.assertRegex(mobile, r"\.chat-composer\s*\{[^}]*bottom:\s*0")
+        self.assertRegex(
+            mobile, r"\.chat-composer\s*\{[^}]*bottom:\s*calc\(",
+            "the composer is pinned to the viewport edge, which is under the "
+            "fixed bottombar; it must clear the bar")
         self.assertRegex(
             mobile, r"\.chat-composer\s*\{[^}]*background:\s*var\(--surface\)",
             "a sticky composer without a surface shows the scrolling messages through",

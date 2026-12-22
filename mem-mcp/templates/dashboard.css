@@ -1133,6 +1133,12 @@
         display: flex; align-items: center; gap: .5rem;
         position: sticky; top: 0; z-index: 150;
         padding: .55rem .75rem;
+        /* The topbar is the first thing under the system chrome. On a
+           notched phone the status bar and (in landscape) the notch overlap
+           it, so each edge pads past its inset. env() is 0 on a desktop. */
+        padding-top: calc(.55rem + env(safe-area-inset-top));
+        padding-left: calc(.75rem + env(safe-area-inset-left));
+        padding-right: calc(.75rem + env(safe-area-inset-right));
         background: var(--surface); border-bottom: 1px solid var(--border);
       }
       .topbar .brand { flex: 1; }
@@ -1151,6 +1157,12 @@
         z-index: 150; background: var(--surface);
         border-top: 1px solid var(--border);
         padding: .25rem .35rem;
+        /* The home indicator (and a landscape notch) sits on top of the
+           bar; the extra padding keeps the tab targets out of the system
+           gesture area. env() is 0 on a desktop. */
+        padding-bottom: calc(.25rem + env(safe-area-inset-bottom));
+        padding-left: calc(.35rem + env(safe-area-inset-left));
+        padding-right: calc(.35rem + env(safe-area-inset-right));
       }
       /* Four tabs plus More share the width: each is an equal column with a
          stacked label, never a wrapping two-line target. */
@@ -1160,8 +1172,10 @@
         font-size: .68rem; min-height: 44px; margin: 0; padding: .3rem .15rem;
         white-space: nowrap;
       }
-      /* Reserve the fixed bar's height so the last page content is reachable. */
-      #main { padding-bottom: 72px; }
+      /* Reserve the fixed bar's height so the last page content is reachable.
+         The bar grows by the home-indicator inset, so the reservation does
+         too; chat.css pins its sticky composer above this same strip. */
+      #main { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
       .page-filter { padding: .5rem .5rem 0; }
       .fact-dedup-overlay { padding: 1rem .5rem; }
 
@@ -1303,4 +1317,15 @@
          the viewport gives each input about 40px, so the table itself
          becomes the scroll container and the inputs keep their width. */
       #meta-editor-table, #de-meta-editor-table { display: block; overflow-x: auto; }
+
+      /* A phone's controls are thumb targets: the design floor is 44px and
+         the desktop density sits below it. */
+      .nav-item, .btn { min-height: 44px; }
+
+      /* Editing on a phone: the desktop card padding eats the width the
+         inputs need, and the 250px inline textarea is a keyhole once the
+         keyboard is up. The inline style outranks a plain rule, hence
+         !important (same reason as .chips-container above). */
+      .diary-view-card, .diary-editor-card { padding: .75rem; }
+      #diary-content { min-height: 45dvh !important; }
     }

@@ -43,20 +43,25 @@ def _strip_comments(css):
     return re.sub(r"/\*.*?\*/", "", css, flags=re.S)
 
 
-def _media_block(width):
-    """The body of one `@media (max-width: Npx)` block."""
-    m = re.search(r"@media \(max-width: %dpx\) \{" % width, CSS)
+def _media_block(width, css=None):
+    """The body of one `@media (max-width: Npx)` block.
+
+    `css` defaults to the dashboard sheet; the chat sheet has its own copy
+    of the mobile rules and is read through the same parser.
+    """
+    css = CSS if css is None else css
+    m = re.search(r"@media \(max-width: %dpx\) \{" % width, css)
     assert m, f"no @media (max-width: {width}px) block"
     start = m.end()
     depth = 1
     i = start
     while depth:
-        if CSS[i] == "{":
+        if css[i] == "{":
             depth += 1
-        elif CSS[i] == "}":
+        elif css[i] == "}":
             depth -= 1
         i += 1
-    return CSS[start:i - 1]
+    return css[start:i - 1]
 
 
 def _base_css():
@@ -2095,6 +2100,88 @@ class LiveLevelMeterTests(unittest.TestCase):
                           "handler, so one clear covers all three")
         handlers = self._segment("const handlers = {", "await LiveCapture.start(")
         self.assertIn("level: (v) => setLiveVu(v)", handlers)
+
+
+class MobilePolishTests(unittest.TestCase):
+    """The phone chrome: thumb targets, safe areas and the fixed bottom bar.
+
+    None of this is visible without a device: a 40px button still works with
+    a mouse, an env() inset is zero on a desktop, and the bottom bar only
+    covers content once the page scrolls under it.
+    """
+
+    def setUp(self):
+        self.tablet = _declarations(_media_block(900))
+        self.phone = _declarations(_media_block(640))
+
+    def test_nav_and_buttons_meet_the_thumb_floor(self):
+        for selector in (".nav-item", ".btn"):
+            with self.subTest(selector=selector):
+                merged = _decls(self.phone, selector)
+                found = re.search(r"min-height:\s*(\d+)px", merged)
+                self.assertIsNotNone(
+                    found, f"{selector} has no min-height on a phone: {merged!r}")
+                self.assertGreaterEqual(
+                    int(found.group(1)), 44,
+                    f"{selector} is below the 44px thumb floor")
+
+    def test_the_chrome_pads_around_the_safe_area(self):
+        # The topbar sits under the status bar/notch and the bottombar over
+        # the home indicator; without the inset the controls end up half
+        # under the system gesture area. The env() is 0 on a desktop, so the
+        # rule is inert there.
+        for selector, inset in ((".topbar", "safe-area-inset-top"),
+                                (".bottombar", "safe-area-inset-bottom")):
+            with self.subTest(selector=selector):
+                merged = _decls(self.tablet, selector)
+                self.assertIn(f"env({inset})", merged,
+                              f"{selector} ignores {inset}: {merged!r}")
+
+    def test_the_page_content_reserves_the_bottom_bar(self):
+        # The bar is fixed, so it covers the end of the document unless the
+        # page reserves its height. The reservation is on #main, which every
+        # page lives in, and it must grow with the home-indicator inset or
+        # the last rows hide behind the taller bar.
+        merged = _decls(self.tablet, "#main")
+        found = re.search(
+            r"padding-bottom:\s*calc\((\d+)px\s*\+\s*env\(safe-area-inset-bottom\)\)",
+            merged)
+        self.assertIsNotNone(
+            found, f"#main does not reserve the bar plus its safe area: {merged!r}")
+        self.assertGreaterEqual(int(found.group(1)), 44,
+                                "less than one thumb target of clearance")
+
+    def test_the_chat_composer_clears_the_bottom_bar(self):
+        # The composer is sticky at z-index 2 and the bottombar is fixed at
+        # 150: at bottom: 0 the bar paints over the input whenever the
+        # composer reaches the viewport edge. Its offset must match the strip
+        # #main reserves, so the two numbers cannot drift apart.
+        chat = open(CHAT_STYLESHEET, "rb").read().decode("utf-8").replace("\r\n", "\n")
+        composer = _decls(_declarations(_media_block(900, chat)), ".chat-composer")
+        found = re.search(r"bottom:\s*([^;]+);", composer)
+        self.assertIsNotNone(
+            found, f"the mobile composer has no bottom offset: {composer!r}")
+        reserve = re.search(r"padding-bottom:\s*([^;]+);", _decls(self.tablet, "#main"))
+        self.assertIsNotNone(reserve, "the shell no longer reserves the bottom bar")
+        self.assertEqual(
+            found.group(1).strip(), reserve.group(1).strip(),
+            "the composer sits at the bar's edge instead of clearing the strip "
+            "the shell reserves for it")
+        self.assertIn("env(safe-area-inset-bottom)", found.group(1),
+                      "on a home-indicator phone the bar is taller than the plain reservation")
+
+    def test_the_diary_editor_gets_the_width_on_a_phone(self):
+        # 1.5rem of card padding on a 360px phone leaves the editor narrower
+        # than the list it was opened from, and the 250px inline textarea is
+        # a keyhole once the keyboard is up.
+        _assert_declares(self, self.phone, ".diary-editor-card", "padding: .75rem",
+                         "the desktop card padding still eats the editor's width on a phone")
+        merged = _decls(self.phone, "#diary-content")
+        found = re.search(r"min-height:\s*(\d+)dvh", merged)
+        self.assertIsNotNone(
+            found, f"the diary textarea keeps its 250px inline height on a phone: {merged!r}")
+        self.assertGreaterEqual(int(found.group(1)), 40,
+                                "the editor is still a keyhole above the keyboard")
 
 
 if __name__ == "__main__":

@@ -119,9 +119,12 @@
   .chat-sidebar { width: auto; max-height: 32dvh; }
   .chat-conversations { flex: 0 1 auto; }
   .chat-main { min-height: 60dvh; }
-  /* The composer is the one control a phone must always reach: it stays on
-     the viewport's bottom edge while the conversation scrolls behind it,
-     painting the surface so the messages do not show through. */
-  .chat-composer { position: sticky; bottom: 0; z-index: 2;
-    background: var(--surface); }
+  /* The composer is the one control a phone must always reach: it stays at
+     the bottom of the screen while the conversation scrolls behind it,
+     painting the surface so the messages do not show through. `bottom: 0`
+     put it under the fixed bottombar (z-index 150 against this element's
+     2), so the offset clears the strip dashboard.css reserves under #main,
+     plus the home-indicator inset that bar pads past. */
+  .chat-composer { position: sticky; bottom: calc(72px + env(safe-area-inset-bottom));
+    z-index: 2; background: var(--surface); }
 }
