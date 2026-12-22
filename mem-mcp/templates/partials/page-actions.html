@@ -1,7 +1,7 @@
 <div id="page-actions" class="page">
   <div class="actions-layout">
     <div class="actions-sidebar">
-      <div class="actions-sidebar-header">Actions</div>
+      <div class="actions-sidebar-header">{{ icon_actions }} Actions</div>
       <div class="actions-sidebar-note">
         Open commitments, extracted from every meeting's <code>## Actions</code>
         and <code>## Open Questions</code> bullets. Overdue first. Pick a
@@ -9,14 +9,18 @@
       </div>
     </div>
     <div class="actions-main">
-      <div class="card" id="my-actions-card">
-        <div style="display:flex;gap:.5rem;margin-bottom:.6rem;flex-wrap:wrap;">
-          <input id="new-action-text" type="text" placeholder="What is owed…" style="max-width:320px;width:auto;flex:1;" onkeydown="if(event.key==='Enter') createActionItem()">
-          <input id="new-action-owner" type="text" placeholder="Owner" style="max-width:120px;width:auto;">
-          <input id="new-action-due" type="date" style="max-width:150px;width:auto;">
+      <div class="card actions-card" id="my-actions-card">
+        <div class="actions-card-head">
+          <h2 class="actions-card-title">Open commitments</h2>
+          <p class="actions-card-note">Overdue first; the client filter narrows the register.</p>
+        </div>
+        <div class="actions-composer">
+          <input id="new-action-text" class="actions-composer-text" type="text" placeholder="What is owed…" aria-label="What is owed" onkeydown="if(event.key==='Enter') createActionItem()">
+          <input id="new-action-owner" class="actions-composer-owner" type="text" placeholder="Owner" aria-label="Owner">
+          <input id="new-action-due" class="actions-composer-due" type="date" aria-label="Due date">
           <button class="btn btn-primary btn-sm" onclick="createActionItem()">{{ icon_plus }} Add</button>
         </div>
-        <div id="my-actions-list"><p class="empty">Loading…</p></div>
+        <div id="my-actions-list" class="actions-list"><p class="empty">Loading…</p></div>
       </div>
     </div>
   </div>

@@ -683,6 +683,27 @@
        own margin on top of it. */
     .clients-main > .card + .card, .actions-main > .card + .card { margin-top: 0; }
 
+    /* Actions: one card holds the composer row and the commitment register.
+       Every piece is a class because an inline style would outrank these
+       themed rules at any specificity. */
+    .actions-card { display: flex; flex-direction: column; gap: .9rem; }
+    .actions-card-head { display: flex; flex-direction: column; gap: .15rem; }
+    .actions-card-title { margin: 0; font-size: 1rem; font-weight: 700; }
+    .actions-card-note { margin: 0; color: var(--muted); font-size: .82rem; line-height: 1.4; }
+    .actions-composer { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+    /* The base input rule is width: 100%; a composer control sizes to content. */
+    .actions-composer input { width: auto; }
+    .actions-composer-text { flex: 1 1 220px; max-width: 320px; }
+    .actions-composer-owner { flex: 0 1 140px; max-width: 140px; }
+    .actions-composer-due { flex: 0 0 auto; max-width: 150px; }
+    /* The register table is rendered by briefing_actions.js with its own
+       inline cell padding; what the stylesheet still owns is the header
+       typography and the row hover. */
+    .actions-list { min-width: 0; }
+    .actions-list th { color: var(--muted); font-size: .7rem; font-weight: 700;
+      text-transform: uppercase; letter-spacing: .05em; }
+    .actions-list tbody tr:hover td { background: var(--surface-2); }
+
     /* Clients master-detail: the sidebar is the searchable master list, the
        main pane is the selected client's detail. */
     .clients-sidebar { width: 250px; }

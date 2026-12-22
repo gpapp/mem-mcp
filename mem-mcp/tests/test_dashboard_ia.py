@@ -568,5 +568,51 @@ class ServiceSubTabsTests(unittest.TestCase):
         self.assertIn("audit-log", audit)
 
 
+_ACTIONS_PAGE = source_lookup.read("templates/partials/page-actions.html")
+
+
+class ActionsPageRestyleTests(unittest.TestCase):
+    """The Actions page is a restyle only, built from the component vocabulary.
+
+    It was the last page carrying its own inline layout styles. An inline
+    style beats the stylesheet at any specificity, so a themed component can
+    never reach it -- the restyle moves every one of them into a named class.
+    Nothing about the page's behavior changes: the ids the action register
+    renderer and the onclick handlers address are the contract, and the Add
+    control keeps the shared button intent.
+    """
+
+    # Every id briefing_actions.js addresses inside this page.
+    CONTROLS = ("my-actions-card", "my-actions-list", "new-action-text",
+                "new-action-owner", "new-action-due")
+
+    def test_the_controls_keep_their_ids(self):
+        for control in self.CONTROLS:
+            with self.subTest(control=control):
+                self.assertEqual(_ACTIONS_PAGE.count(f'id="{control}"'), 1,
+                                 f"{control} was dropped or duplicated")
+
+    def test_no_inline_style_is_left(self):
+        self.assertNotIn(
+            "style=", _ACTIONS_PAGE,
+            "an inline style outranks the stylesheet, so the themed rule "
+            "for that box never applies")
+
+    def test_the_page_is_built_on_the_component_classes(self):
+        self.assertRegex(_ACTIONS_PAGE, r'class="[^"]*\bcard\b',
+                         "the register card lost its .card component class")
+        self.assertRegex(_ACTIONS_PAGE, r'class="[^"]*\bbtn\b[^"]*\bbtn-primary\b[^"]*\bbtn-sm\b',
+                         "the Add control is no longer the shared primary button")
+
+    def test_every_class_it_uses_is_defined_in_the_stylesheet(self):
+        tokens = {token for group in re.findall(r'class="([^"]+)"', _ACTIONS_PAGE)
+                  for token in group.split()}
+        for token in sorted(tokens):
+            with self.subTest(token=token):
+                self.assertRegex(
+                    _DASHBOARD_CSS, r'\.%s(?![\w-])' % re.escape(token),
+                    f".{token} is used in the page but never styled")
+
+
 if __name__ == "__main__":
     unittest.main()
