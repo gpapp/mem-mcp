@@ -1815,7 +1815,12 @@ class FactDedupMenuTests(unittest.TestCase):
                          msg="scanning must not write -- it is a read")
 
     def test_merging_confirms_posts_and_refreshes_the_list(self):
-        seg = self._between("async function fdMergeCluster(", "// Declared at top of script")
+        # fdMergeCluster is the last function in js/dedup.js. The comment that
+        # used to follow it stayed with the graph code in the page, and
+        # dashboard_source() puts the page text before every js file -- so read
+        # the file that now holds the function and slice it there.
+        dedup = source_lookup.read(os.path.join("templates", "js", "dedup.js"))
+        seg = dedup[dedup.index("async function fdMergeCluster("):]
         self.assertIn("confirm(", seg)
         self.assertIn("api.post('duplicates/merge'", seg)
         self.assertIn("closeFactDedup()", seg)
