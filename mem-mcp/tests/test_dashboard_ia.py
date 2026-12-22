@@ -140,5 +140,144 @@ class ShellSurfacesTest(unittest.TestCase):
         self.assertNotIn('id="cf-bar"', _bottombar())
 
 
+_CLIENTS_JS = source_lookup.read("templates/js/clients.js")
+_CLIENTS_PAGE = source_lookup.read("templates/partials/page-clients.html")
+_DASHBOARD_CSS = source_lookup.read("templates/dashboard.css")
+
+
+def _js_function(source, name):
+    """One top-level JS function's source, by brace matching.
+
+    The dashboard is a template served as plain JS files, so ``ast`` cannot
+    read it, and a substring search for a name would also match the call
+    sites in onclick handlers - which is how a guard on a renderer ends up
+    asserting about its caller.
+    """
+    marker = f"function {name}("
+    start = source.find(marker)
+    if start == -1:
+        raise AssertionError(f"{name} is not defined")
+    depth, index = 0, source.index("{", start)
+    while index < len(source):
+        if source[index] == "{":
+            depth += 1
+        elif source[index] == "}":
+            depth -= 1
+            if depth == 0:
+                return source[start:index + 1]
+        index += 1
+    raise AssertionError(f"unbalanced braces in {name}")
+
+
+class ClientsMasterDetailTests(unittest.TestCase):
+    """The Clients page is a master-detail layout, not a stack of cards.
+
+    Left is one searchable client list; right is the selected client's detail:
+    a chip header and four sections (projects, sharing, corrections, danger).
+    Every action the old card offered buttons for has to stay reachable -- now
+    behind the row's ``...`` menu -- and a shared client stays read-only.
+    """
+
+    # Declared in clients.js itself.
+    CLIENT_ACTIONS = (
+        "createClient", "createProjectFor", "renameClient", "renameContext",
+        "toggleClient", "toggleContext", "toggleCrossClient", "deleteClient",
+        "deleteContext",
+    )
+    # Declared beside it (sharing.js / corrections.js); the Clients page owns
+    # the call sites that make them reachable.
+    CROSS_FILE_ACTIONS = ("openShareDialog", "openClientCorrections")
+
+    def test_the_page_is_master_detail(self):
+        for needle in ('id="client-search"', 'id="client-list"',
+                       'id="client-detail"', 'class="clients-layout"',
+                       'id="client-back"'):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, _CLIENTS_PAGE)
+
+    def test_every_client_action_is_still_reachable(self):
+        for name in self.CLIENT_ACTIONS:
+            with self.subTest(action=name):
+                self.assertIn(f"function {name}(", _CLIENTS_JS,
+                              f"{name} was dropped from clients.js")
+        for name in self.CROSS_FILE_ACTIONS:
+            with self.subTest(action=name):
+                self.assertIn(f"function {name}(", SOURCE,
+                              f"{name} is no longer declared anywhere")
+                self.assertIn(name + "(", _CLIENTS_JS,
+                              f"the Clients page no longer calls {name}")
+
+    def test_the_detail_renders_the_four_sections(self):
+        body = _js_function(_CLIENTS_JS, "_renderClientCard")
+        for title in ("Projects & contexts", "Sharing", "Corrections",
+                      "Danger zone"):
+            with self.subTest(title=title):
+                self.assertIn(f"<h3>{title}</h3>", body)
+
+    def test_the_detail_has_a_single_entry_point(self):
+        self.assertIn("function renderClientDetail(", _CLIENTS_JS)
+        self.assertIn("function selectClient(", _CLIENTS_JS)
+        self.assertIn("renderClientDetail(",
+                      _js_function(_CLIENTS_JS, "selectClient"),
+                      "selectClient does not go through renderClientDetail, so "
+                      "later sections would need a second plumbing path")
+
+    def test_no_action_button_sits_directly_in_a_client_row(self):
+        row = _js_function(_CLIENTS_JS, "_renderClientRow")
+        buttons = re.findall(r"<button[^>]*>", row)
+        self.assertTrue(buttons, "the row has no button at all")
+        for tag in buttons:
+            with self.subTest(tag=tag[:80]):
+                self.assertIn("menu-btn", tag,
+                              "the row grows an action button instead of the menu")
+        for handler in ("toggleClient(", "toggleContext(", "renameClient(",
+                        "renameContext(", "deleteClient(", "deleteContext(",
+                        "toggleCrossClient(", "openShareDialog(",
+                        "openClientCorrections("):
+            with self.subTest(handler=handler):
+                self.assertNotIn(handler, row,
+                                 f"a write action is inlined into the client row: {handler}")
+
+    def test_the_row_menu_opens_the_menu_popover(self):
+        row = _js_function(_CLIENTS_JS, "_renderClientRow")
+        self.assertIn('class="menu-btn"', row)
+        self.assertIn("_toggleClientMenu(this", row)
+        self.assertIn('class="menu"', row)
+        toggle = _js_function(_CLIENTS_JS, "_toggleClientMenu")
+        self.assertIn("hidden = false", toggle,
+                      "the popover is never shown")
+        self.assertIn("hidden = true",
+                      _js_function(_CLIENTS_JS, "_closeClientMenus"),
+                      "the popover is never hidden again")
+
+    def test_a_shared_client_renders_read_only(self):
+        menu = _js_function(_CLIENTS_JS, "_clientMenuItems")
+        self.assertIn("const clientActions = c.shared ? '' : `", menu)
+        self.assertIn("if (c.shared)", menu,
+                      "the shared branch is gone, so the owned actions render for a grantee")
+        ctx = _js_function(_CLIENTS_JS, "_renderContextRow")
+        self.assertIn("const canWrite = !c.shared && !x.shared;", ctx,
+                      "a context of a shared client still renders write actions")
+        self.assertIn("const menuItems = canWrite ?", ctx)
+
+    def test_load_clients_keeps_the_shared_state_contract(self):
+        body = _js_function(_CLIENTS_JS, "loadClients")
+        self.assertIn("clientListCache = clients", body)
+        self.assertIn("clientActiveMap[c.id] = c.effectiveActive !== false", body)
+
+    def test_mobile_detail_open_hides_the_list_and_shows_the_detail(self):
+        mobile = _DASHBOARD_CSS[_DASHBOARD_CSS.index("@media (max-width: 900px)"):]
+        self.assertRegex(
+            mobile, r"\.clients-layout\.detail-open \.clients-sidebar\s*\{[^}]*display:\s*none",
+            "the master list is still visible under the opened detail")
+        self.assertRegex(
+            mobile, r"\.clients-layout\.detail-open \.clients-main\s*\{[^}]*display:\s*flex",
+            "the detail pane is not released when a row is selected")
+        self.assertIn("classList.add('detail-open')",
+                      _js_function(_CLIENTS_JS, "selectClient"))
+        self.assertIn("classList.remove('detail-open')",
+                      _js_function(_CLIENTS_JS, "clientBack"))
+
+
 if __name__ == "__main__":
     unittest.main()

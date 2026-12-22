@@ -5,21 +5,27 @@
       <div class="clients-sidebar-note">
         Inactive clients are deprioritized in unscoped search. Toggle pins the status.
       </div>
-    </div>
-    <div class="clients-main">
-      <div class="card">
-        <div style="display:flex;gap:.5rem;margin-bottom:.75rem;">
-          <input id="new-client-name" type="text" placeholder="New client name…" style="max-width:240px;width:auto;flex:1;" onkeydown="if(event.key==='Enter') createClient()">
-          <button class="btn btn-primary btn-sm" onclick="createClient()">{{ icon_plus }} Add Client</button>
+      <div class="clients-sidebar-tools">
+        <input id="client-search" type="search" placeholder="Search clients…"
+               aria-label="Search clients" oninput="_filterClientList()">
+        <div class="client-create">
+          <input id="new-client-name" type="text" placeholder="New client name…"
+                 onkeydown="if(event.key==='Enter') createClient()">
+          <button class="btn btn-primary btn-sm" onclick="createClient()">{{ icon_plus }} Add</button>
         </div>
-        <div id="client-list"><p class="empty">Loading…</p></div>
       </div>
+      <div id="client-list"><p class="empty">Loading…</p></div>
       {% if SHARING_ENABLED %}
-      <div class="card">
-        <h2 style="margin-top:0;">{{ icon_share }} Shared with me</h2>
+      <div class="clients-shared">
+        <div class="clients-shared-head">{{ icon_share }} Shared with me</div>
         <div id="shared-with-me"><p class="empty">Loading…</p></div>
       </div>
       {% endif %}
+    </div>
+    <div class="clients-main">
+      <button type="button" id="client-back" class="btn btn-ghost btn-sm"
+              onclick="clientBack()">← All clients</button>
+      <div id="client-detail"><p class="empty">Select a client to see its details.</p></div>
     </div>
   </div>
 </div>
