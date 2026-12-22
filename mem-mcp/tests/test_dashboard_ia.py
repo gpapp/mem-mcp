@@ -146,6 +146,85 @@ _CORRECTIONS_JS = source_lookup.read("templates/js/corrections.js")
 _DASHBOARD_CSS = source_lookup.read("templates/dashboard.css")
 
 
+_SETUP_PAGE = source_lookup.read("templates/partials/page-setup.html")
+
+
+class SetupSectionsTests(unittest.TestCase):
+    """The Setup page is three functional sections behind a sticky index.
+
+    Setup used to be one stream of cards: connection instructions, access
+    keys, troubleshooting, the live-transcription key and the skills list.
+    The regroup keeps every control reachable and groups it by what the
+    reader came for, with an anchor index -- no JS, so nothing can switch
+    sections that the tab runtime does not already know about.
+    """
+
+    SECTIONS = ("setup-connect", "setup-access", "setup-skills")
+    # Every id a form, a renderer or an onclick handler addresses today.
+    # A pure regroup moves markup; it must not orphan one of these.
+    CONTROLS = (
+        "mcp-connect-cmd", "mcp-connect-json",
+        "psk-label", "psk-expiry", "psk-create-btn", "psk-status",
+        "psk-new", "psk-new-value", "psk-list", "session-list",
+        "asr-token-state", "asr-token-form", "asr-token-input",
+        "asr-token-save", "asr-token-test", "asr-token-clear",
+        "asr-token-hint", "skills-list",
+    )
+
+    def _section(self, name):
+        start = _SETUP_PAGE.index(f'id="{name}"')
+        later = [s for s in self.SECTIONS if s != name
+                 and _SETUP_PAGE.find(f'id="{s}"', start) != -1]
+        end = min((_SETUP_PAGE.index(f'id="{s}"', start) for s in later),
+                  default=len(_SETUP_PAGE))
+        return _SETUP_PAGE[start:end]
+
+    def test_the_three_sections_exist_in_order(self):
+        positions = [_SETUP_PAGE.index(f'id="{name}"') for name in self.SECTIONS]
+        self.assertEqual(positions, sorted(positions),
+                         "Connect, Access and Skills are out of order")
+
+    def test_the_index_links_to_each_section(self):
+        index = _region(_SETUP_PAGE, 'id="setup-index"', "</nav>")
+        self.assertLess(_SETUP_PAGE.index('id="setup-index"'),
+                        _SETUP_PAGE.index('id="setup-connect"'),
+                        "the index belongs above the sections it navigates")
+        for name in self.SECTIONS:
+            with self.subTest(section=name):
+                self.assertIn(f'href="#{name}"', index)
+
+    def test_the_index_is_sticky_and_collapses_on_a_phone(self):
+        desktop = _DASHBOARD_CSS[:_DASHBOARD_CSS.index("@media (max-width: 900px)")]
+        self.assertRegex(desktop, r"\.setup-index\s*\{[^}]*position:\s*sticky",
+                         "the index scrolls away instead of staying with the page")
+        mobile = _DASHBOARD_CSS[_DASHBOARD_CSS.index("@media (max-width: 900px)"):
+                               _DASHBOARD_CSS.index("@media (max-width: 640px)")]
+        self.assertRegex(mobile, r"\.setup-index\s*\{[^}]*flex-direction:\s*row",
+                         "the index is still a tall column on a phone")
+        self.assertRegex(mobile, r"\.setup-index\s*\{[^}]*overflow-x:\s*auto",
+                         "a row of links that cannot scroll is cut off on a narrow phone")
+
+    def test_every_control_id_survives_the_regroup(self):
+        for control in self.CONTROLS:
+            with self.subTest(control=control):
+                self.assertIn(f'id="{control}"', _SETUP_PAGE)
+
+    def test_each_section_owns_its_content(self):
+        connect = self._section("setup-connect")
+        for needle in ("mcp-connect-cmd", "mcp-connect-json",
+                       "When a client refuses to connect", "Check it by hand"):
+            with self.subTest(section="connect", needle=needle):
+                self.assertIn(needle, connect)
+        access = self._section("setup-access")
+        for needle in ("psk-list", "session-list", "asr-token-form"):
+            with self.subTest(section="access", needle=needle):
+                self.assertIn(needle, access)
+        skills = self._section("setup-skills")
+        self.assertIn("skills-list", skills)
+        self.assertNotIn("psk-list", skills,
+                         "the skills section swallowed the access section")
+
+
 def _js_function(source, name):
     """One top-level JS function's source, by brace matching.
 
