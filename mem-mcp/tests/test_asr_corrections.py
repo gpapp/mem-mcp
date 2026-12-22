@@ -179,7 +179,7 @@ class CompileRulesTests(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# Storage -- lifted out of live_manager.py
+# Storage -- lifted out of live_corrections.py
 # ---------------------------------------------------------------------------
 
 class _FakeResult:
@@ -226,18 +226,18 @@ class _FakeDriver:
 
 
 def _lift_manager(*names, **extra_globals):
-    """Exec named functions out of ``live_manager.py`` with stub imports.
+    """Exec named functions out of ``live_corrections.py`` with stub imports.
 
     The same constraint `test_live_notes.py` documents for its own lifts:
-    ``live_manager`` imports ``common``, which imports httpx, so it cannot be
-    imported on a machine with no web dependencies.
+    ``live_corrections`` imports ``common``, which imports httpx, so it cannot
+    be imported on a machine with no web dependencies.
     """
     import ast
     import types
 
     from asr_corrections import normalise_rule
 
-    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/mem_mcp/api/live_manager.py")
+    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src/mem_mcp/api/live_corrections.py")
     with open(path, "r", encoding="utf-8") as handle:
         tree = ast.parse(handle.read())
     wanted = set(names)
@@ -263,7 +263,7 @@ def _lift_manager(*names, **extra_globals):
             found[node.name] = namespace[node.name]
     missing = wanted - set(found)
     if missing:
-        raise AssertionError(f"not found in live_manager.py: {sorted(missing)}")
+        raise AssertionError(f"not found in live_corrections.py: {sorted(missing)}")
     return found
 
 

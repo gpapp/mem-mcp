@@ -36,6 +36,7 @@ from asr_corrections import apply_corrections
 _LIFT_SOURCES = (
     "src/mem_mcp/api/live_manager.py",
     "src/mem_mcp/api/live_storage.py",
+    "src/mem_mcp/api/live_corrections.py",
 )
 
 
@@ -3708,9 +3709,15 @@ class LiveApiRouteTests(unittest.TestCase):
             LIVE_BACKGROUND_SUMMARIZE=False,
             asyncio=asyncio,
         )
-        result = asyncio.run(namespace["db_apply_corrections_to_client"](
-            "alice", "c1", update_diary=noop_update,
-            update_memory=noop_update))
+        fake_live_manager = types.SimpleNamespace(
+            LIVE_GATE=gate,
+            schedule_note_pipeline=lambda *a: scheduled.append(a),
+            notify_live_segments_stored=fake_notify,
+        )
+        with mock.patch.dict(sys.modules, {"live_manager": fake_live_manager}):
+            result = asyncio.run(namespace["db_apply_corrections_to_client"](
+                "alice", "c1", update_diary=noop_update,
+                update_memory=noop_update))
         self.assertEqual(invalidations, [
             ("tr-1", "alice", ["s1"]), ("tr-2", "alice", ["s2"]),
             ("tr-3", "alice", ["s3"])])
@@ -3724,9 +3731,10 @@ class LiveApiRouteTests(unittest.TestCase):
         notified.clear()
         gate.recording = True
         namespace["LIVE_BACKGROUND_SUMMARIZE"] = True
-        asyncio.run(namespace["db_apply_corrections_to_client"](
-            "alice", "c1", update_diary=noop_update,
-            update_memory=noop_update))
+        with mock.patch.dict(sys.modules, {"live_manager": fake_live_manager}):
+            asyncio.run(namespace["db_apply_corrections_to_client"](
+                "alice", "c1", update_diary=noop_update,
+                update_memory=noop_update))
         self.assertEqual(notified, [("tr-2", "alice")])
         self.assertEqual(scheduled, [])
 
@@ -4157,13 +4165,19 @@ class LiveApiRouteTests(unittest.TestCase):
             asyncio=asyncio,
         )
         apply_fn = sweep_ns["db_apply_corrections_to_client"]
+        fake_live_manager = types.SimpleNamespace(
+            LIVE_GATE=gate,
+            schedule_note_pipeline=lambda *a: scheduled.append(a),
+            notify_live_segments_stored=fake_notify,
+        )
 
         async def noop_update(*a, **k):
             return True
 
-        result = asyncio.run(apply_fn("alice", "c1",
-                                      update_diary=noop_update,
-                                      update_memory=noop_update))
+        with mock.patch.dict(sys.modules, {"live_manager": fake_live_manager}):
+            result = asyncio.run(apply_fn("alice", "c1",
+                                          update_diary=noop_update,
+                                          update_memory=noop_update))
         self.assertEqual(writes, [("s1", "the OneDP team"),
                                   ("s3", "OneDP again")])
         self.assertEqual(invalidations, [
@@ -4186,8 +4200,9 @@ class LiveApiRouteTests(unittest.TestCase):
         notified.clear()
         gate.recording = True
         sweep_ns["LIVE_BACKGROUND_SUMMARIZE"] = True
-        asyncio.run(apply_fn("alice", "c1", update_diary=noop_update,
-                             update_memory=noop_update))
+        with mock.patch.dict(sys.modules, {"live_manager": fake_live_manager}):
+            asyncio.run(apply_fn("alice", "c1", update_diary=noop_update,
+                                 update_memory=noop_update))
         self.assertEqual(invalidations, [
             ("tr-1", "alice", ["s1"]), ("tr-2", "alice", ["s3"])])
         self.assertEqual(notified, [("tr-1", "alice"), ("tr-2", "alice")])
@@ -4197,8 +4212,9 @@ class LiveApiRouteTests(unittest.TestCase):
         notified.clear()
         invalidations.clear()
         sweep_ns["LIVE_BACKGROUND_SUMMARIZE"] = False
-        asyncio.run(apply_fn("alice", "c1", update_diary=noop_update,
-                             update_memory=noop_update))
+        with mock.patch.dict(sys.modules, {"live_manager": fake_live_manager}):
+            asyncio.run(apply_fn("alice", "c1", update_diary=noop_update,
+                                 update_memory=noop_update))
         self.assertEqual(invalidations, [
             ("tr-1", "alice", ["s1"]), ("tr-2", "alice", ["s3"])])
         self.assertEqual(notified, [])

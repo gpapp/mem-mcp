@@ -58,6 +58,7 @@ mem-mcp/
 ├── live_transcript.py     # Dependency-light: transcript reconstruction prompt, parser, renderer, note adapter
 ├── live_manager.py        # Transcript/segment CRUD, reconstruction/note jobs, consumption markers
 ├── live_storage.py        # Live notes Neo4j persistence: transcriptions, segments, blocks, note links
+├── live_corrections.py    # Live notes correction rules: CRUD, client rules, preview/apply, change summaries
 ├── google_auth.py         # OAuth 2.0 authorization-code client over stdlib urllib
 ├── migrate_vault_user.py  # CLI: hand one user's whole vault to another
 ├── reindex_chunks.py      # CLI: backfill chunking for existing long records
