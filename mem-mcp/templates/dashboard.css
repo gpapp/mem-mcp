@@ -736,6 +736,24 @@
     .client-danger h3 { color: var(--danger); }
     .client-danger-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
 
+    /* The sharing table in the client detail: one row per grant on the client
+       or one of its projects. A revoked grant stays listed (dimmed) for the
+       same reason the overlay keeps it - a recipient that vanishes reads as
+       one that was never added - and the permission cell only carries controls
+       when the client is the viewer's own. */
+    .grant-table-wrap { overflow-x: auto; }
+    .grant-table { width: 100%; border-collapse: collapse; font-size: .82rem; }
+    .grant-table th { text-align: left; color: var(--muted); font-weight: 600;
+      font-size: .68rem; text-transform: uppercase; letter-spacing: .04em;
+      padding: .3rem .4rem; border-bottom: 1px solid var(--border); }
+    .grant-table td { padding: .35rem .4rem; border-bottom: 1px solid var(--border);
+      vertical-align: middle; }
+    .grant-table tr:last-child td { border-bottom: none; }
+    .grant-table tr.revoked { opacity: .55; }
+    .grant-table select { font-size: .78rem; padding: .15rem .25rem; }
+    .grant-table .btn { margin-left: .3rem; }
+    #client-corrections-body .lc-list { margin-top: .4rem; }
+
     .sidebar-item {
       padding: .6rem .8rem; cursor: pointer; border-radius: 6px;
       font-size: .88rem; color: var(--muted); transition: all .15s;

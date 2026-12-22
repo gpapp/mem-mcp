@@ -1,4 +1,4 @@
-// clients.js - owns the clients UI: the client filter (renderClientFilterSelect, _cfUpdateBtn, _cfClear, _cfRenderPanel, _cfToggle, _cfClose, _cfApply, onClientFilterChange, toggleHideInactive), client loading and the master-detail page (loadClients, _renderClientRow, _renderClientCard, renderClientDetail, selectClient, clientBack, _filterClientList, _clientMenuItems, _renderContextRow, _renderSharingSection, _renderCorrectionsSection, _renderDangerSection, _toggleClientMenu, _closeClientMenus, _positionClientMenu), the shared-with-me and brief-phase helpers (loadSharedWithMe, _closeScopeBrief, setBriefStatus, briefPhaseLabel, briefUrl, renderBriefResult, onBriefJobEvent), the client/project actions (createClient, createProjectFor, deleteClient, deleteContext, toggleContext, toggleClient, toggleCrossClient, ensureClients, renameClient, renameContext) and the project-fill helpers (fillEpProjects, fillNewProjects, onNewClientChange, onEpClientChange, fillDeProjects, onDeClientChange), plus the briefJobScope and selectedClientId state.
+// clients.js - owns the clients UI: the client filter (renderClientFilterSelect, _cfUpdateBtn, _cfClear, _cfRenderPanel, _cfToggle, _cfClose, _cfApply, onClientFilterChange, toggleHideInactive), client loading and the master-detail page (loadClients, _renderClientRow, _renderClientCard, renderClientDetail, selectClient, clientBack, _filterClientList, _clientMenuItems, _renderContextRow, _renderSharingSection, _clientGrants, _grantPermissionCell, renderClientSharing, loadClientSharing, changeClientGrant, revokeClientGrant, _renderCorrectionsSection, _renderDangerSection, _toggleClientMenu, _closeClientMenus, _positionClientMenu), the shared-with-me and brief-phase helpers (loadSharedWithMe, _closeScopeBrief, setBriefStatus, briefPhaseLabel, briefUrl, renderBriefResult, onBriefJobEvent), the client/project actions (createClient, createProjectFor, deleteClient, deleteContext, toggleContext, toggleClient, toggleCrossClient, ensureClients, renameClient, renameContext) and the project-fill helpers (fillEpProjects, fillNewProjects, onNewClientChange, onEpClientChange, fillDeProjects, onDeClientChange), plus the briefJobScope and selectedClientId state.
 // expects from core.js: api, toast, toastApiError, emptyState, the client state (clientFilter, contextFilter, hideInactiveClients, activeLetterFilter, clientListCache, clientActiveMap, SHARING_ENABLED), memories, activeTab, switchTab, saveSessionState, renderMemories, renderCategorySidebar, renderGraphCategorySidebar, renderAlphabetFilter, renderDiaryMonthPager, renderDiarySidebar, loadGraph, loadMyActions, marked and the Jinja consts; escHtml, resyncBrief and showScopeBrief are declared later in the page and only read at runtime.
 // load-time rule: this file declares functions and its own top-level let state (briefJobScope, selectedClientId) only - nothing executes at load time, so no binding here may be read before core.js init() runs at onload.
 
@@ -280,21 +280,101 @@
 
   function _renderSharingSection(c) {
     if (!SHARING_ENABLED) return '<p class="client-muted">Sharing is disabled on this server.</p>';
-    if (c.shared) {
-      return `<p class="client-muted">Shared by ${escHtml(c.owner || '')} (${escHtml(c.permission === 'write' ? 'read & write' : 'read only')}).</p>`;
-    }
-    return `<div class="client-section-tools">
+    const head = c.shared
+      ? `<p class="client-muted">Shared by ${escHtml(c.owner || '')} (${escHtml(c.permission === 'write' ? 'read & write' : 'read only')}).</p>`
+      : `<div class="client-section-tools">
         <button class="btn btn-sm btn-ghost" onclick="openShareDialog('client','${c.id}','${escHtml(c.name)}')">🔗 Share this client</button>
-      </div>
-      <div id="client-sharing-grants" data-client-id="${c.id}"><p class="client-muted">Grants for this client and its projects will be listed here.</p></div>`;
+      </div>`;
+    return `${head}
+      <div id="client-sharing-grants" data-client-id="${c.id}"><p class="client-muted">Loading grants…</p></div>`;
+  }
+
+  // ── Sharing section ────────────────────────────────────────────────
+  // One table for the client and every project under it. An owner sees the
+  // grants they handed out and can change or revoke them; a grantee sees the
+  // grants they hold, read-only - a grant is not a licence to re-share, so
+  // there is nothing on somebody else's client to edit.
+  function _clientGrants(c, grants) {
+    const ids = new Set([c.id]);
+    (c.contexts || []).forEach(x => ids.add(x.id));
+    return (grants || []).filter(g => ids.has(g.target_id));
+  }
+
+  function _grantPermissionCell(g, canEdit) {
+    const dead = g.status === 'revoked';
+    const label = escHtml(SHARE_PERM_LABEL[g.permission] || g.permission || '');
+    if (!canEdit || dead) {
+      return `<span class="client-muted">${label}${dead ? ' · revoked' : ''}</span>`;
+    }
+    return `<select onchange="changeClientGrant('${g.id}', this.value)">
+        <option value="read"${g.permission === 'read' ? ' selected' : ''}>Read only</option>
+        <option value="write"${g.permission === 'write' ? ' selected' : ''}>Read &amp; write</option>
+      </select>
+      <button class="btn btn-sm btn-danger" onclick="revokeClientGrant('${g.id}')">Revoke</button>`;
+  }
+
+  function renderClientSharing(c, grants) {
+    const rows = _clientGrants(c, grants);
+    const canEdit = !c.shared;
+    if (!rows.length) {
+      return `<p class="client-muted">${canEdit ? 'Nobody has access yet.' : 'No grants to show.'}</p>`;
+    }
+    return `<div class="grant-table-wrap"><table class="grant-table">
+      <thead><tr><th>Target</th><th>Shared with</th><th>Permission</th></tr></thead>
+      <tbody>${rows.map(g => `<tr${g.status === 'revoked' ? ' class="revoked"' : ''}>
+        <td>${escHtml(_sharedTargetName(g.target_type, g.target_id))}</td>
+        <td>${escHtml(g.grantee_user_id || '')}</td>
+        <td>${_grantPermissionCell(g, canEdit)}</td>
+      </tr>`).join('')}</tbody>
+    </table></div>`;
+  }
+
+  async function loadClientSharing(c) {
+    const el = document.getElementById('client-sharing-grants');
+    if (!el || !SHARING_ENABLED) return;
+    try {
+      // The owner reads every grant they ever gave in one request and the
+      // table filters to this client's subtree; a grantee reads their own
+      // grants from the same route the "Shared with me" list uses.
+      const r = c.shared ? await api.get('share/mine') : await api.get('share/grants');
+      const grants = (r && r.grants) ? r.grants : [];
+      el.innerHTML = renderClientSharing(c, grants);
+    } catch (e) {
+      el.innerHTML = '<p class="client-muted">⚠️ Could not load grants.</p>';
+    }
+  }
+
+  async function _reloadClientSharing() {
+    const c = selectedClientId ? _clientById(selectedClientId) : null;
+    if (c) await loadClientSharing(c);
+  }
+
+  async function changeClientGrant(id, permission) {
+    try {
+      await api.put('share/grants/' + id, { permission: permission });
+      toast('Permission updated');
+    } catch (e) {
+      toastApiError(e, 'Could not change the permission');
+    }
+    await _reloadClientSharing();
+  }
+
+  async function revokeClientGrant(id) {
+    if (!confirm('Revoke this access? The recipient loses it immediately.')) return;
+    try {
+      await api.delete('share/grants/' + id);
+      toast('Access revoked');
+    } catch (e) {
+      toastApiError(e, 'Could not revoke the access');
+    }
+    await _reloadClientSharing();
   }
 
   function _renderCorrectionsSection(c) {
     if (c.shared) return '<p class="client-muted">Corrections belong to the client\'s owner.</p>';
-    return `<div class="client-section-tools">
-        <button class="btn btn-sm btn-ghost" onclick="openClientCorrections('${c.id}')">📖 Open corrections</button>
-      </div>
-      <div id="client-corrections-body" data-client-id="${c.id}"><p class="client-muted">Recurring mishears and their replacements are managed here.</p></div>`;
+    return `<div id="client-corrections-body" data-client-id="${c.id}">
+        ${renderClientCorrections(c)}
+      </div>`;
   }
 
   function _renderDangerSection(c) {
@@ -376,6 +456,12 @@
       : (clients.find(x => x.name === clientName) || clients.find(x => x.id === clientName));
     el.innerHTML = c ? _renderClientCard(c)
       : '<p class="empty">Select a client to see its details.</p>';
+    if (!c) return;
+    // The sections paint their shell synchronously; the rows come from the
+    // existing read routes, one request each, after the paint. A shared
+    // client reads the grants they hold and has no corrections to edit.
+    if (SHARING_ENABLED) loadClientSharing(c);
+    if (!c.shared) loadInlineCorrections();
   }
 
   function selectClient(id) {

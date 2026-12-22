@@ -142,6 +142,7 @@ class ShellSurfacesTest(unittest.TestCase):
 
 _CLIENTS_JS = source_lookup.read("templates/js/clients.js")
 _CLIENTS_PAGE = source_lookup.read("templates/partials/page-clients.html")
+_CORRECTIONS_JS = source_lookup.read("templates/js/corrections.js")
 _DASHBOARD_CSS = source_lookup.read("templates/dashboard.css")
 
 
@@ -277,6 +278,114 @@ class ClientsMasterDetailTests(unittest.TestCase):
                       _js_function(_CLIENTS_JS, "selectClient"))
         self.assertIn("classList.remove('detail-open')",
                       _js_function(_CLIENTS_JS, "clientBack"))
+
+
+class ClientDetailSectionsTests(unittest.TestCase):
+    """The detail's Sharing and Corrections sections are working panels.
+
+    Task 11 left the seam: ``_renderSharingSection`` /
+    ``_renderCorrectionsSection`` emit stable containers and
+    ``renderClientDetail`` is the one entry point. These tests pin what fills
+    them: one grants table for the client and its projects, an inline
+    corrections panel rather than a second overlay, and the shared-with-me
+    list kept in the master column. The flag-off and shared-client gates are
+    asserted here too, because both are invisible in a screenshot - the
+    controls simply work against routes that answer 404/403.
+    """
+
+    def test_the_sharing_table_has_the_exact_headers(self):
+        body = _js_function(_CLIENTS_JS, "renderClientSharing")
+        self.assertEqual(re.findall(r"<th>([^<]*)</th>", body),
+                         ["Target", "Shared with", "Permission"])
+
+    def test_the_sharing_table_covers_the_client_and_its_projects(self):
+        grants = _js_function(_CLIENTS_JS, "_clientGrants")
+        self.assertIn("g.target_id", grants)
+        self.assertIn("c.contexts", grants,
+                      "a grant on one of the client's projects is not in the table")
+        table = _js_function(_CLIENTS_JS, "renderClientSharing")
+        self.assertIn("_sharedTargetName(g.target_type, g.target_id)", table,
+                      "grant rows resolve their target through the one name helper")
+
+    def test_the_grant_loader_uses_the_existing_routes(self):
+        body = _js_function(_CLIENTS_JS, "loadClientSharing")
+        self.assertIn("api.get('share/grants')", body)
+        self.assertIn("api.get('share/mine')", body)
+        routes = set(re.findall(r"api\.(?:get|post|put|patch|delete)\('([^']+)'", body))
+        self.assertEqual(routes, {"share/grants", "share/mine"},
+                         "the detail must not invent a new endpoint")
+
+    def test_a_shared_client_gets_a_read_only_grant_table(self):
+        table = _js_function(_CLIENTS_JS, "renderClientSharing")
+        self.assertIn("const canEdit = !c.shared;", table,
+                      "the table no longer knows the client is read-only")
+        cell = _js_function(_CLIENTS_JS, "_grantPermissionCell")
+        self.assertIn("if (!canEdit", cell,
+                      "the editable controls render for a grantee")
+        # The write controls live only in that helper, so a shared client
+        # reaches them only through the gate asserted above.
+        self.assertIn("changeClientGrant(", cell)
+        self.assertIn("revokeClientGrant(", cell)
+
+    def test_sharing_controls_are_withheld_when_the_flag_is_off(self):
+        body = _js_function(_CLIENTS_JS, "_renderSharingSection")
+        self.assertIn("if (!SHARING_ENABLED) return", body)
+        self.assertLess(body.index("if (!SHARING_ENABLED)"),
+                        body.index("openShareDialog("),
+                        "a share control is emitted before the flag is checked")
+        self.assertIn("if (!el || !SHARING_ENABLED) return;",
+                      _js_function(_CLIENTS_JS, "loadClientSharing"),
+                      "with sharing off the detail still calls a route that answers 404")
+
+    def test_the_corrections_panel_is_inside_the_detail(self):
+        section = _js_function(_CLIENTS_JS, "_renderCorrectionsSection")
+        self.assertIn('id="client-corrections-body"', section)
+        self.assertIn("renderClientCorrections(", section)
+        self.assertNotIn("corrections-overlay", section,
+                         "the detail mounts the overlay instead of an inline panel")
+        panel = _js_function(_CORRECTIONS_JS, "renderClientCorrections")
+        for element_id in ("client-corrections-wrong", "client-corrections-right",
+                           "client-corrections-list", "client-corrections-apply",
+                           "client-corrections-preview"):
+            self.assertIn(element_id, panel)
+        self.assertNotIn('id="corrections-', panel,
+                         "the inline panel copies the overlay markup instead of owning its own")
+
+    def test_the_inline_panel_reuses_the_overlay_logic(self):
+        # One implementation per operation, parameterised by surface.
+        for shared in ("_loadCorrectionsOn", "_renderCorrectionsOn",
+                       "_addCorrectionOn", "_editCorrectionOn",
+                       "_deleteCorrectionOn", "_previewCorrectionsOn",
+                       "_applyCorrectionsOn"):
+            self.assertIn(f"function {shared}(", _CORRECTIONS_JS,
+                          f"{shared} is missing, so one surface has its own copy")
+        self.assertIn("_loadCorrectionsOn('overlay')",
+                      _js_function(_CORRECTIONS_JS, "loadCorrections"))
+        self.assertIn("_loadCorrectionsOn('inline')",
+                      _js_function(_CORRECTIONS_JS, "loadInlineCorrections"))
+        # The overlay entry points the Live toolbar calls survive.
+        for name in ("openCorrections", "addCorrection", "editCorrection",
+                     "deleteCorrection", "previewCorrections", "applyCorrections"):
+            self.assertIn(f"function {name}(", _CORRECTIONS_JS)
+
+    def test_the_detail_loads_its_sections_after_painting(self):
+        body = _js_function(_CLIENTS_JS, "renderClientDetail")
+        self.assertIn("loadClientSharing(c)", body)
+        self.assertIn("loadInlineCorrections()", body)
+
+    def test_the_overlays_stay_at_body_level(self):
+        main_end = SOURCE.index("</main>")
+        self.assertGreater(SOURCE.index('id="share-overlay"'), main_end,
+                           "the share overlay is inside a page, so it renders on that tab only")
+        self.assertGreater(SOURCE.index('id="corrections-overlay"'), main_end,
+                           "the corrections overlay is inside a page, so the "
+                           "client page cannot open it while Live is showing")
+
+    def test_shared_with_me_is_a_section_of_the_list_column(self):
+        main_at = _CLIENTS_PAGE.index('class="clients-main"')
+        self.assertIn('id="shared-with-me"', _CLIENTS_PAGE[:main_at])
+        self.assertNotIn('id="shared-with-me"', _CLIENTS_PAGE[main_at:],
+                         "the shared-with-me list drifted into the detail column")
 
 
 if __name__ == "__main__":
