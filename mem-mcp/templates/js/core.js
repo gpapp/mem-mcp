@@ -1,4 +1,4 @@
-// core.js - owns the shared scope (api helpers, session state, toast, markdown editor, SSE init, switchTab, the cross-tab navigation helpers showFactInMemories/startFactEditById/goToDiaryDate, LiveCapture) and EVERY load-time statement in the original script order; expects nothing from other dashboard files because it loads first; the Jinja consts PSK_PREFIX/MCP_URL/SESSION_MAX_AGE_DAYS moved here from the Setup section, before their first reader.
+// core.js - owns the shared scope (api helpers, session state, the svg icon set icon/emptyState, the theme switch applyTheme/toggleTheme, the mobile drawer openSidebar/closeSidebar, toast, markdown editor, SSE init, switchTab, the cross-tab navigation helpers showFactInMemories/startFactEditById/goToDiaryDate, LiveCapture) and EVERY load-time statement in the original script order; expects nothing from other dashboard files because it loads first; the Jinja consts PSK_PREFIX/MCP_URL/SESSION_MAX_AGE_DAYS moved here from the Setup section, before their first reader.
 // expects from core.js: nothing - core.js is the first script; later files expect its globals.
 // load-time rule: only this file runs executable top-level statements; later files may declare state but nothing may read it at load time, and core's load-time code references only bindings it declares itself.
 
@@ -269,8 +269,10 @@
   let activeTab = 'memories';
   // Which Service sub-tab is open. Persisted alongside activeTab for the same
   // reason: an admin who is mid-repair when the browser closes should come back
-  // to the repair panel, not to Users.
-  const SERVICE_TABS = ['users', 'models', 'data'];
+  // to the repair panel, not to Users. Backup, Maintenance and Audit were one
+  // Data panel until they were split; a persisted 'data' from that build fails
+  // this list and falls back to 'users'.
+  const SERVICE_TABS = ['users', 'models', 'backup', 'maintenance', 'audit'];
   let serviceTab = 'users';
   // Live notes. `liveTab` and the selected transcription are persisted with
   // the rest of the view state for the same reason as serviceTab: a reload
@@ -421,6 +423,117 @@
 
   // Load session state immediately upon script parsing so globals are populated
   loadSessionState();
+
+  /* ── Icons ──────────────────────────────────────────────────────────────
+     The renderers build markup in the browser, so they cannot call the Jinja
+     macro in partials/icons.html; this map is the same vocabulary and
+     tests.test_dashboard_theme pins the two copies equal. Decorative by
+     default: an icon-only control carries its own aria-label. */
+  const ICON_PATHS = {
+    memories: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h5"/>',
+    diary: '<path d="M4 5a2 2 0 0 1 2-2h12v18H6a2 2 0 0 1-2-2z"/><path d="M4 17h14"/><path d="M8 7h6"/>',
+    live: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>',
+    chat: '<path d="M21 12a8 8 0 0 1-8 8H7l-4 3V12a8 8 0 0 1 8-8h2a8 8 0 0 1 8 8z"/>',
+    graph: '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8.2 7.2l6 9.2M15.8 7.2l-6 9.2"/>',
+    clients: '<rect x="4" y="3" width="16" height="18" rx="1"/><path d="M9 7h2M13 7h2M9 11h2M13 11h2M9 15h2M13 15h2"/><path d="M10 21v-3h4v3"/>',
+    actions: '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',
+    setup: '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3"/><path d="M1 14h6M9 8h6M17 16h6"/>',
+    service: '<rect x="3" y="4" width="18" height="7" rx="1"/><rect x="3" y="13" width="18" height="7" rx="1"/><path d="M7 7.5h.01M7 16.5h.01"/>',
+    more: '<path d="M3 6h18M3 12h18M3 18h18"/>',
+    close: '<path d="M18 6L6 18M6 6l12 12"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>',
+    moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
+    search: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    menu: '<circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/>',
+    share: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/>',
+    trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/>',
+    edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+    check: '<path d="M20 6L9 17l-5-5"/>',
+    alert: '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><path d="M12 9v4M12 17h.01"/>',
+  };
+
+  function icon(name) {
+    const body = ICON_PATHS[name];
+    if (!body) return '';
+    return '<svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" '
+      + 'stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+      + 'stroke-linejoin="round" aria-hidden="true" focusable="false" '
+      + 'data-icon="' + name + '">' + body + '</svg>';
+  }
+
+  // A one-pattern empty state: muted ink, an optional decorative icon and an
+  // optional hint, instead of each list inventing its own muted paragraph.
+  function emptyState(message, opts) {
+    const o = opts || {};
+    return '<div class="empty-state">'
+      + (o.icon ? icon(o.icon) : '')
+      + '<p>' + message + '</p>'
+      + (o.hint ? '<p class="empty-state-hint">' + o.hint + '</p>' : '')
+      + '</div>';
+  }
+
+  /* ── Theme ──────────────────────────────────────────────────────────────
+     The pre-paint script in dashboard.html has already set data-theme on
+     <html> from localStorage, else the OS preference -- that attribute is the
+     single source of truth here, never a local variable, so a toggle and an
+     OS change cannot disagree about the current theme. The storage key is
+     duplicated there on purpose; keep the two in step (mv-theme). */
+  const THEME_KEY = 'mv-theme';
+
+  // Both toggles name the *action*, not the state: in dark mode they offer
+  // light. A button whose name changes with the theme is not a toggle
+  // button, so there is no aria-pressed to carry -- it would always describe
+  // the theme the label is *not* naming. The visible short label stays a
+  // prefix of the accessible name (label-in-name).
+  function syncThemeButtons(theme) {
+    const dark = theme === 'dark';
+    const glyph = dark ? 'sun' : 'moon';
+    const action = dark ? 'Switch to light mode' : 'Switch to dark mode';
+    const short = dark ? 'Light mode' : 'Dark mode';
+    document.querySelectorAll('[data-theme-toggle]').forEach((btn) => {
+      btn.setAttribute('aria-label', action);
+      btn.setAttribute('title', action);
+      const iconEl = btn.querySelector('.theme-toggle-icon');
+      if (iconEl) iconEl.innerHTML = icon(glyph);
+      const labelEl = btn.querySelector('.theme-toggle-label');
+      if (labelEl) labelEl.textContent = short;
+    });
+  }
+
+  // persist:false is for the OS listener: following the system must not turn
+  // the system's value into an explicit choice, or the next OS change is
+  // ignored forever. A user toggle always persists.
+  function applyTheme(theme, opts) {
+    const next = theme === 'dark' ? 'dark' : 'light';
+    document.documentElement.dataset.theme = next;
+    if (!opts || opts.persist !== false) {
+      try { localStorage.setItem(THEME_KEY, next); } catch (e) { /* storage unavailable */ }
+    }
+    syncThemeButtons(next);
+    // vis draws on a canvas and cannot resolve CSS variables; this is how
+    // graph.js learns to re-read its palette.
+    document.dispatchEvent(new CustomEvent('themechange', {detail: {theme: next}}));
+  }
+
+  function toggleTheme() {
+    applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+  }
+
+  // Follow the OS only while the user has not chosen: a stored value wins.
+  if (window.matchMedia) {
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (event) => {
+      let stored = null;
+      try { stored = localStorage.getItem(THEME_KEY); } catch (e) { /* storage unavailable */ }
+      // Only a value this app writes is a choice; a stale or hand-edited
+      // value must not freeze the theme out of following the OS.
+      if (stored === 'dark' || stored === 'light') return;
+      applyTheme(event.matches ? 'dark' : 'light', {persist: false});
+    });
+  }
+  // Sync the buttons with what the head script applied; this must not persist,
+  // or an OS-derived default would be frozen into a stored choice.
+  syncThemeButtons(document.documentElement.dataset.theme || 'light');
 
   /* ── Browser-extension noise ────────────────────────────────────────────
      Chrome reports an extension's own failure as an unhandled rejection
@@ -732,6 +845,7 @@
   };
 
   function init() {
+    initSidebar();
     loadMemories();
     loadDiary();
     loadWhoami();
@@ -999,11 +1113,11 @@
     }
     activeTab = tab;
     document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
-    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
     document.getElementById('page-' + tab).classList.add('active');
-    document.querySelectorAll('.tab-btn').forEach(b => {
-      if (b.dataset.tab === tab) b.classList.add('active');
-    });
+    _syncNavActive(tab);
+    // The drawer is the mobile nav: once a tab is chosen it has done its job
+    // (this is also the on-load call, where it is already closed).
+    if (_navIsMobile()) closeSidebar();
     if (tab === 'memories' && !memories.length) loadMemories();
     if (tab === 'diary' && !diaryEntries.length) loadDiary();
     if (tab === 'graph' && !graphLoaded) loadGraph();
@@ -1087,3 +1201,72 @@
     if (!ov.contains(e.target)) return;
     closeShareDialog();
   });
+
+  /* ── Navigation drawer ──────────────────────────────────────────────────
+     One nav DOM: #sidebar is the desktop rail and, below the breakpoint, the
+     off-canvas drawer that #more-toggle opens. `.open` on the sidebar is the
+     only state -- the desktop sheet has no rule for it, the mobile block
+     slides the drawer in and shows the backdrop. The body class is the
+     scroll lock, styled only in the mobile block, and it is torn down here
+     too so a drawer open when the viewport grows cannot leave the page
+     locked. Focus goes back to #more-toggle on dismissal: the drawer is
+     where keyboard focus came from, and it must not be left inside a
+     translated-off panel. */
+  const mobileNavQuery = window.matchMedia ? window.matchMedia('(max-width: 900px)') : null;
+
+  function _navIsMobile() {
+    return !!(mobileNavQuery && mobileNavQuery.matches);
+  }
+
+  function openSidebar() {
+    const sidebar = document.getElementById('sidebar');
+    if (!sidebar) return;
+    sidebar.classList.add('open');
+    const backdrop = document.getElementById('sidebar-backdrop');
+    if (backdrop) backdrop.hidden = false;
+    if (_navIsMobile()) document.body.classList.add('sidebar-open');
+  }
+
+  // `restoreFocus` is false only for the implicit close on resize, where the
+  // More button is no longer on screen and there is nothing to return to.
+  function closeSidebar(restoreFocus = true) {
+    const sidebar = document.getElementById('sidebar');
+    const wasOpen = !!(sidebar && sidebar.classList.contains('open'));
+    if (sidebar) sidebar.classList.remove('open');
+    const backdrop = document.getElementById('sidebar-backdrop');
+    if (backdrop) backdrop.hidden = true;
+    document.body.classList.remove('sidebar-open');
+    if (wasOpen && restoreFocus) {
+      const more = document.getElementById('more-toggle');
+      if (more) more.focus();
+    }
+  }
+
+  function _syncNavActive(tab) {
+    // One pass over every surface: the sidebar and the bottom bar share the
+    // .tab-btn/data-tab contract, so matching them together is what keeps a
+    // tab that only one surface lists from leaving the other stale.
+    document.querySelectorAll('.tab-btn').forEach(b => {
+      b.classList.toggle('active', b.dataset.tab === tab);
+    });
+  }
+
+  function initSidebar() {
+    const more = document.getElementById('more-toggle');
+    if (more) more.addEventListener('click', openSidebar);
+    const close = document.getElementById('sidebar-close');
+    if (close) close.addEventListener('click', () => closeSidebar());
+    const backdrop = document.getElementById('sidebar-backdrop');
+    if (backdrop) backdrop.addEventListener('click', () => closeSidebar());
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      const sidebar = document.getElementById('sidebar');
+      if (!sidebar || !sidebar.classList.contains('open')) return;
+      closeSidebar();
+    });
+    if (mobileNavQuery && mobileNavQuery.addEventListener) {
+      mobileNavQuery.addEventListener('change', (e) => {
+        if (!e.matches) closeSidebar(false);
+      });
+    }
+  }

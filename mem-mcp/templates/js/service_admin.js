@@ -4,20 +4,24 @@
 
   async function loadServiceData() {
     // Entering the tab primes only the panel the admin is actually looking at.
-    // Data is the expensive one -- `loadSavepoints` reads the Qdrant snapshot
-    // list and reclassify status reads the job -- so priming all three on every
-    // entry would do work whose result is thrown away the moment they switch
-    // away from it. The models fetch is one snapshot the SSE stream is already
-    // pushing to every signed-in user, so it costs nothing extra.
+    // Backup (`loadSavepoints` reads the Qdrant snapshot list) and Maintenance
+    // (reclassify status reads the job) are the expensive ones, so priming all
+    // of them on every entry would do work whose result is thrown away the
+    // moment they switch away from it. The models fetch is one snapshot the SSE
+    // stream is already pushing to every signed-in user, so it costs nothing
+    // extra. Audit stays manual: its panel has the Refresh button.
     const panel = serviceTab || 'users';
     if (panel === 'users') loadUsers();
-    if (panel === 'data') loadDataPanel();
+    if (panel === 'backup') loadSavepoints();
+    if (panel === 'maintenance') loadDataPanel();
     if (panel === 'models') api.get('status').then(renderServerStatus).catch(() => {});
   }
 
   function loadDataPanel() {
+    // The Maintenance panel: the reclassify job's current state and the dedup
+    // panel's first render. Savepoints moved to the Backup panel, which primes
+    // them itself.
     loadReclassifyStatus();
-    loadSavepoints();
     if (!duplicateClusters.length) renderDuplicateEmptyState();
   }
 
@@ -102,7 +106,7 @@
             : `<button class="btn btn-sm" onclick="disableUser('${escHtml(u.user_id)}')">⏸️ Disable</button>`)
         : `<span style="font-size:.78rem; color:var(--muted);">${escHtml(u.manage_note || 'not suspendable')}</span>`;
       const remove = u.can_delete
-        ? ` <button class="btn btn-sm btn-danger" onclick="deleteUser('${escHtml(u.user_id)}')">🗑️ Delete</button>`
+        ? ` <button class="btn btn-sm btn-danger" onclick="deleteUser('${escHtml(u.user_id)}')">${icon('trash')} Delete</button>`
         : '';
       const actions = suspend + remove;
       return `<tr>

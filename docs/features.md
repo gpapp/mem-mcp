@@ -348,10 +348,70 @@ Modify or delete links between memories directly from the UI.
   - `loadDiary` is lazy (the diary tab fetches on first visit), so a picker opened on the Memories tab has an empty `diaryEntries`. `ensureDiaryEntries()` fetches the list *without* `loadDiary`'s side effects (it selects an entry and re-renders the sidebar, month pager and graph category sidebar) and de-duplicates concurrent calls.
   - An entry already linked to the fact needs no separate exclusion: it arrives in `source.links` as an incoming `MENTIONS`, so the existing `linked` set already covers it. A second MENTIONS to the same fact is a duplicate, not a new link.
 
+### Dashboard Shell & Theme
+
+The dashboard is one page with one navigation DOM rendered two ways: a desktop
+sidebar, and on a phone a topbar plus a bottom bar whose **More** button opens
+that same sidebar as an off-canvas drawer. The switch is the `900px` media
+query; the drawer is an `.open` class plus a transform (the backdrop uses
+`hidden`), it closes on Escape, a backdrop click and any tab choice, and focus
+returns to `#more-toggle` on dismissal. Pages stay `<div id="page-<tab>" class="page">`
+selected by `.page.active` through `switchTab(tab)`, which resolves the page
+first and falls back to `memories` for a tab name persisted in localStorage but
+no longer present. The Service tab renders only for `IS_ADMIN`, in every nav
+surface.
+
+- **Heights are in `dvh`, measured against the shell.** The old
+  `calc(100vh - 140px)` was derived from header chrome the shell replaced, and
+  `vh` on a phone is the *largest* viewport (URL bar hidden), so a fixed pane's
+  bottom edge sat under the browser chrome. The shell states the viewport in
+  `dvh` and every reading screen subtracts the same 65px chrome budget; on a
+  phone the layouts are released to `height: auto` and `#main` reserves the
+  fixed bottom bar (plus the safe-area inset) with `padding-bottom`.
+- **The theme is applied before paint and owned in one place.** An inline head
+  script reads `localStorage['mv-theme']`, falling back to
+  `prefers-color-scheme`, and sets `data-theme` on `<html>`; it has to be inline
+  and in the head because `core.js` loads at the end of the body and could only
+  repaint after a flash. `applyTheme`/`toggleTheme` in `core.js` write the same
+  attribute (the single source of truth), persist the choice, and dispatch a
+  `themechange` event; the OS-change listener must not override a stored
+  choice. Two buttons (the labeled one in the sidebar footer, the icon-only one
+  in the mobile topbar) share `toggleTheme`, and CSS shows one at a time. The
+  stylesheet defines the light tokens in `:root` and the dark ones in
+  `[data-theme="dark"]`, with both blocks declaring the same token set and no
+  raw color outside them; the graph canvas cannot read CSS variables, so
+  `graph.js` reads its palette from `getComputedStyle` and repaints on
+  `themechange`.
+- **One status widget, in the sidebar footer.** The shell mounts it once inside
+  `#status-widget-host`, so every page shares it; on a phone it rides in the
+  More drawer. See Server Status Widget in AGENTS.md.
+- **Icons come from one vocabulary.** A Jinja macro (`partials/icons.html`) for
+  the templates and a matching name→svg map in `core.js` for the JS renderers;
+  the two must stay in step.
+
+The three dashboard suites pin it without a browser:
+`tests.test_dashboard_theme` (the token blocks and the theme runtime),
+`tests.test_dashboard_ia` (the shell surfaces and the page IA) and
+`tests.test_dashboard_split` (the script structure plus the wiring guards: an
+inline handler must name a declared function and a queried id must exist).
+
 ### Client Panel Navigation
 Opening a client or project shows one panel that answers six questions: what is
 linked, where it got to, what is outstanding, why it is the way it is, who is in
 the room, and what the client received.
+
+- **The Clients page is master-detail.** `.clients-layout` is a flex row of
+  `.clients-sidebar` (search, the create field, `#client-list` and - when
+  sharing is on - `#shared-with-me`) and `.clients-main`, which holds
+  `#client-detail` and the `#client-back` button. Selecting a row goes through
+  the one entry point `renderClientDetail` and adds `.detail-open`; `clientBack`
+  removes it. On a phone `.detail-open` hides the sidebar and shows the main
+  pane, so **`#client-back` is the only way out of a client** - do not hide it.
+  The detail pane carries the client's Projects & contexts, Sharing,
+  Corrections and Danger zone sections; the section shells paint synchronously
+  and their rows arrive afterwards from the existing read routes
+  (`loadClientSharing`, `loadInlineCorrections`), one request each. A shared
+  client reads the grants they hold and has no corrections to edit.
 
 - **The six answers are a segmented switcher, not a stack.** They used to be six
   collapsible blocks under a brief button: the one a reader wanted sat below the
@@ -425,7 +485,7 @@ than the rail. It now cuts each column at the next column's opening tag.
 `.page` is `max-width: 1100px; margin: 0 auto`, which is right for a form page and wrong
 for a three-pane reading screen; `#page-memories` has always overridden it and `#page-diary`
 did not, so the diary tab was capped and centred with a gutter on both sides. But the pane
-height is `calc(100vh - 140px)`, and that constant is *the chrome above the pane* — which
+height is `calc(100dvh - 65px)`, and that constant is *the chrome above the pane* — which
 includes this page's own padding. So the two defects **compound**: widen the page and leave
 the constant alone and the row is now shorter than the space it has, showing a band of dead
 space at the bottom. The diary budget had been `180px`, sized for the old `1.5rem` page
@@ -1139,18 +1199,19 @@ diary list row would be a join in the renderer for a badge most entries do not
 have.
 
 ### Dashboard Deduplication
-Service → **🧹 Deduplicate memories** provides a review-first merge workflow. It is on the
-admin-only **Service** tab, not a top-level tab: the tab rail held eight tabs and this one is a
-maintenance task, not a daily view. The six controls (`#dedup-category`, `#dedup-threshold`,
-`#dedup-max-cluster`, `#dedup-scan-btn`, `#dedup-status`, `#dedup-clusters`) live inside
-`#page-service`'s single `.card`, between the Maintenance and Backup sections.
+Service → Maintenance → **🧹 Deduplicate memories** provides a review-first merge workflow. It
+is on the admin-only **Service** tab, not a top-level tab: it is a maintenance task, not a
+daily view. The six controls (`#dedup-category`, `#dedup-threshold`, `#dedup-max-cluster`,
+`#dedup-scan-btn`, `#dedup-status`, `#dedup-clusters`) live in the Maintenance panel
+(`#service-maintenance`) of `#page-service`'s single `.card`, with reclassification above
+them and the consistency tools below.
 
 - Scan a category with a configurable similarity threshold and maximum cluster size.
 - Select the records to merge, choose the master, and use the LLM to generate an editable merged title and text draft from only those records.
 - Merges require explicit confirmation and use the same ownership validation and recovery marker as the MCP `merge_facts` tool.
 - GUI endpoints: `GET /api/duplicates`, `POST /api/duplicates/draft`, and `POST /api/duplicates/merge`.
 
-**Moving a page out of the tab rail has a persistence hazard.** `activeTab` is saved to
+**Moving a page out of the navigation has a persistence hazard.** `activeTab` is saved to
 `localStorage` under `mem_vault_session_state`, so anyone who left the Deduplicate tab open has
 `'deduplicate'` in their saved state forever. A `switchTab` that does
 `document.getElementById('page-' + tab).classList.add('active')` then dereferences `null` and takes

@@ -1,6 +1,6 @@
 <div id="page-graph" class="page">
   <div class="card">
-    <h2 style="margin-top:0;">🕸️ Knowledge Graph</h2>
+    <h2 style="margin-top:0;">{{ icon_graph }} Knowledge Graph</h2>
     <div class="graph-controls">
       <div class="mode-toggle">
         <button id="mode-full" class="active" onclick="setGraphMode('full')">Full Graph</button>
@@ -8,18 +8,16 @@
       </div>
       <span id="build-status" class="build-status" style="display:none;"></span>
       <button id="clear-build-btn" class="btn btn-ghost btn-sm" onclick="clearBuildGraph()" style="display:none;">
-        🗑️ Clear
+        {{ icon_trash }} Clear
       </button>
     </div>
     <div class="graph-layout">
       <div class="graph-sidebar">
         <div style="font-size:.7rem; font-weight:700; text-transform:uppercase; letter-spacing:.5px; color:var(--muted); padding-bottom:.6rem;">Categories</div>
         <div id="graph-categories-sidebar" class="chips-container"></div>
-        <!-- The status strip renders itself from the SSE snapshot (querySelectorAll over .srv-status). -->
-        <div class="srv-status" data-srv></div>
       </div>
       <div class="graph-main">
-        <div id="graph-truncation-note" style="display: none; font-size: .78rem; color: var(--muted); background: var(--bg-subtle, #f8fafc); border: 1px solid var(--border); border-radius: 6px; padding: .5rem .7rem;"></div>
+        <div id="graph-truncation-note" style="display: none; font-size: .78rem; color: var(--muted); background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: .5rem .7rem;"></div>
         <div id="graph-container"></div>
       </div>
       <aside id="graph-detail-pane" class="graph-detail-pane" hidden></aside>

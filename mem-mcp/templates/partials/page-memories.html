@@ -5,8 +5,6 @@
     <div class="memories-sidebar" style="padding: .75rem .5rem;">
       <div style="font-size:.7rem; font-weight:700; text-transform:uppercase; letter-spacing:.5px; color:var(--muted); padding:.25rem .5rem .6rem;">Categories</div>
       <div id="categories-sidebar" class="chips-container"></div>
-      <!-- Server status: rendered from the SSE snapshot, never polled. -->
-      <div class="srv-status" data-srv></div>
     </div>
 
     <!-- Col 2: Fact list -->
@@ -67,7 +65,7 @@
               </div>
             </div>
             <div style="display:flex; justify-content:flex-end;">
-              <button class="btn btn-primary" onclick="addMemory()">＋ Add Fact</button>
+              <button class="btn btn-primary" onclick="addMemory()">{{ icon_plus }} Add Fact</button>
             </div>
           </div>
         </div>

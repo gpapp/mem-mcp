@@ -40,7 +40,7 @@ The dependency-light regression suites cover matching, scope, auth, sharing, doc
 
 ```bash
 cd mem-mcp
-python3 -m unittest -v tests.test_matching_regressions tests.test_embedding_reliability tests.test_chunking tests.test_cypher_safety tests.test_backup_compression tests.test_people_extraction tests.test_graph_scope tests.test_mobile_layout tests.test_llm_reliability tests.test_llm_harness tests.test_env_wiring tests.test_status_monitor tests.test_sessions tests.test_auth_guard tests.test_google_auth tests.test_registration tests.test_vault_migration tests.test_sharing tests.test_share_endpoints tests.test_sharing_readpaths tests.test_live_notes tests.test_live_transcript tests.test_skill_catalogue tests.test_action_items tests.test_briefing tests.test_roster tests.test_model_bench tests.test_decision_log tests.test_timeline tests.test_deliverables tests.test_asr_corrections tests.test_docs_trees tests.test_prompts
+python3 -m unittest -v tests.test_matching_regressions tests.test_embedding_reliability tests.test_chunking tests.test_cypher_safety tests.test_backup_compression tests.test_people_extraction tests.test_graph_scope tests.test_mobile_layout tests.test_llm_reliability tests.test_llm_harness tests.test_env_wiring tests.test_status_monitor tests.test_sessions tests.test_auth_guard tests.test_google_auth tests.test_registration tests.test_vault_migration tests.test_sharing tests.test_share_endpoints tests.test_sharing_readpaths tests.test_live_notes tests.test_live_transcript tests.test_skill_catalogue tests.test_action_items tests.test_briefing tests.test_roster tests.test_model_bench tests.test_decision_log tests.test_timeline tests.test_deliverables tests.test_asr_corrections tests.test_docs_trees tests.test_prompts tests.test_dashboard_theme tests.test_dashboard_ia tests.test_dashboard_split
 ```
 
 Run `git -c core.whitespace=cr-at-eol,-blank-at-eof diff --check` after documentation or code edits (the `cr-at-eol` avoids false positives on the CRLF files, and `-blank-at-eof` allows the prompt files under `templates/prompts/` that deliberately end with a blank line to reproduce a prompt ending in a newline). The suites use pure helpers and fake callbacks so they do not require Neo4j, Qdrant, or Ollama, and none imports a DB driver.
@@ -100,8 +100,16 @@ group's subdir; `templates/` (including the prompt prose under
 The dashboard front end is an entry template, `templates/dashboard.html`: it
 includes `partials/*.html`, links `dashboard.css` and loads the ordered classic
 scripts in `js/` (`core.js` first; they share one global scope, no ES modules).
-Every line of the original inline script lives in exactly one js file, proven
-against a committed fixture by `tests.test_dashboard_split`.
+The shell is one navigation DOM for two layouts -- a desktop sidebar and, on a
+phone, a topbar plus a bottom bar whose More button opens that same sidebar as a
+drawer -- with a light/dark theme applied before paint and toggled from two
+buttons, and the single status widget mounted in the sidebar footer. Three
+suites pin it: `tests.test_dashboard_split` the structure (load order, headers,
+`DASHBOARD_ASSETS`) and the wiring guards (every inline handler names a
+declared function; every queried id is in the markup, created by a script, or
+a documented runtime injector), `tests.test_dashboard_theme` the token blocks
+and the theme runtime, `tests.test_dashboard_ia` the shell's information
+architecture. `tests.test_mobile_layout` keeps the phone-layout invariants.
 
 ## Document Map
 
@@ -116,7 +124,7 @@ AGENTS.md keeps only cross-cutting rules. Topic detail lives in `docs/`; each st
 | [`docs/backup-and-restore.md`](docs/backup-and-restore.md) | savepoint format/ordering, gzip snapshot traps, fingerprint skip, maintenance lock (incl. the vault-move exception) |
 | [`docs/chunking-embeddings-and-llm.md`](docs/chunking-embeddings-and-llm.md) | long-record chunking, embedding retry/truncation/logging rules, query-rewrite cache, LLM chat reliability (timeouts, degenerate-answer guard) |
 | [`docs/llm-harness.md`](docs/llm-harness.md) | the generic LLM conversation harness (prefix rule, conversation id, tool loop) |
-| [`docs/server-status-widget.md`](docs/server-status-widget.md) | one SSE poller, wall-clock-free fingerprint, processor labels, CPU-fallback warnings, unload via `keep_alive: 0`, rail placement |
+| [`docs/server-status-widget.md`](docs/server-status-widget.md) | one SSE poller, wall-clock-free fingerprint, processor labels, CPU-fallback warnings, unload via `keep_alive: 0`, the single sidebar-footer mount |
 | [`docs/gotchas.md`](docs/gotchas.md) | env-wiring, middleware order, credential parsing, substring-guard and Cypher traps, Python 3.11/3.14 annotation and CRLF hazards, JS validation, mobile layout traps |
 | [`docs/search.md`](docs/search.md) | matching/merge safety, `score` vs `confidence` vs `evidence`, scope-priority ranking (never filtering), narrowing filters (dates/people remove) |
 | [`docs/focused-tests.md`](docs/focused-tests.md) | per-suite accounts |
@@ -199,7 +207,7 @@ Cache the **rewrite**, not the results (results change with the vault). Only a r
 
 ## Server Status Widget
 
-One process-wide poller (`status_monitor.broadcast_loop`), SSE to subscribers, stored snapshot for `GET /api/status`. Hard rules: the change fingerprint **excludes wall-clock fields** (`checked`/`expiresAt` in `VOLATILE_SNAPSHOT_KEYS`; countdown is client-side); only *resident* models get a processor label (recomputed from size/VRAM — `/api/ps` has no processor field); CPU-fallback warnings name the model and the `cuInit`/`device lost` log lines, gated by `MEM_GPU_EXPECTED` (split and cold models excluded); unload is `keep_alive: 0` after validating the name against the live snapshot; subscriber queues bounded to one; widget pinned inside each rail (`margin-top: auto`), queried by class, never id. Full account: [`docs/server-status-widget.md`](docs/server-status-widget.md).
+One process-wide poller (`status_monitor.broadcast_loop`), SSE to subscribers, stored snapshot for `GET /api/status`. Hard rules: the change fingerprint **excludes wall-clock fields** (`checked`/`expiresAt` in `VOLATILE_SNAPSHOT_KEYS`; countdown is client-side); only *resident* models get a processor label (recomputed from size/VRAM — `/api/ps` has no processor field); CPU-fallback warnings name the model and the `cuInit`/`device lost` log lines, gated by `MEM_GPU_EXPECTED` (split and cold models excluded); unload is `keep_alive: 0` after validating the name against the live snapshot; subscriber queues bounded to one; one widget only, mounted in the sidebar footer host (`#status-widget-host`, `flex: 0 0 auto; margin-top: auto`) and never re-added to a page rail, queried by class rather than a per-rail id. Full account: [`docs/server-status-widget.md`](docs/server-status-widget.md).
 
 ## Gotchas
 
@@ -219,7 +227,7 @@ Three independent numbers per result — never confuse them: `score` ranks only 
 
 ## Features
 
-Feature contracts live in [`docs/features.md`](docs/features.md): Access Keys & Sessions, Google sign-in, Registration, Build Graph Mode, Link Management, Client Panel Navigation, Diary Screen Layout, Diary Metadata Without the Body, Write-Scope Matching, Diary Search, Markdown Editor, Open Commitments, Meeting-Prep Brief, Stakeholder Roster, Dashboard Deduplication, Backup & Restore, Skills System, Diary Keyword Extraction, People Candidate Resolution, Diary People Extraction. Read the relevant subsection there before changing that feature; this file keeps only cross-cutting rules.
+Feature contracts live in [`docs/features.md`](docs/features.md): Access Keys & Sessions, Google sign-in, Registration, Build Graph Mode, Link Management, Dashboard Shell & Theme, Client Panel Navigation, Diary Screen Layout, Diary Metadata Without the Body, Write-Scope Matching, Diary Search, Markdown Editor, Open Commitments, Meeting-Prep Brief, Stakeholder Roster, Dashboard Deduplication, Backup & Restore, Skills System, Diary Keyword Extraction, People Candidate Resolution, Diary People Extraction. Read the relevant subsection there before changing that feature; this file keeps only cross-cutting rules.
 
 ## Live Notes
 

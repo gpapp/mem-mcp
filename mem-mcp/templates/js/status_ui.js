@@ -118,11 +118,9 @@
 
   function renderServerStatus(snap) {
     serverStatus = snap;
-    // One widget per left rail (Memories, Diary, Graph, Live), all filled
-    // from the same snapshot. Query by
-    // class rather than by id: a duplicated id would be silently dropped from
-    // the second, and only some of the rails would ever show a status.
-    document.querySelectorAll('.srv-status').forEach(el => { el.innerHTML = statusWidgetHtml(snap); });
+    // One widget for the shell, mounted in the sidebar footer host.
+    document.querySelectorAll('#status-widget-host .status-widget')
+      .forEach(el => { el.innerHTML = statusWidgetHtml(snap); });
     renderModelsPanel(snap);
   }
 

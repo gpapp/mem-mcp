@@ -1,103 +1,59 @@
-"""Coverage for the dashboard JS split: every moved line lands exactly once.
+"""Coverage for the dashboard JS split: the page, the files and the whitelist.
 
-The dashboard's one inline script is being cut into ordered classic scripts
-under ``templates/js/``. The shared scope hides a lost or duplicated line
-until the browser happens to hit it, so this suite compares the js files
-against the original script line by line:
+The dashboard's one inline script was cut into ordered classic scripts under
+``templates/js/``. The line-by-line move against the original script is done:
+its fixture-based coverage check was retired when the js files legitimately
+diverged from the original (the theme runtime in ``core.js``, the palette in
+``graph.js``), and the 2026-12-21 fixture was deleted with it. What remains
+here is the wiring that still has to hold:
 
-* ``Counter(js lines) - Counter(original lines)`` must be empty - a js file
-  may never invent a line or carry one twice;
-* ``Counter(original lines) - Counter(js lines)`` must equal exactly the
-  inline script still left in ``dashboard.html`` - nothing lost, and nothing
-  declared in a js file that was not cut from the page. The final task's
-  inline remainder is empty, which makes the full equality assertion.
-
-Blank lines are ignored (they carry no code and file boundaries add them),
-and each js file's first three lines are its index comment, dropped before
-counting.
-
-A controller-ruled deviation from the pure move is declared in ``DEVIATIONS``
-(the original line and the lines that stand in its place) and asserted real on
-both sides - a silent edit still fails as a surplus line, a stale entry fails
-its own assertion. The fixture is never edited, so the reference stays fixed.
-
-The original script text is committed as a fixture, read once from the base
-commit (035099c) of this split, because a test cannot read git history and
-the page no longer holds it: the reference must not move while the files do.
-The fixture is never edited - if it changes, the check proves nothing.
-
-Top-level function declarations are counted the same way: every name the
-original script declares with ``^  (async )?function`` must appear exactly
-once across the js files.
-
-Load order is pinned separately: ``core.js`` must be the first script the page
-runs, and the page's ``<script src>`` list must name every file in ``js/``
-exactly once -- a file left on disk but off the page is dead code that the
-coverage check would still count as moved.
-
-The asset whitelist is pinned to the page too: ``DASHBOARD_ASSETS`` in
-``gui.py`` (parsed with AST -- importing it needs fastapi) must name exactly
-the js files the page loads plus ``dashboard.css``, and the page must link
-that stylesheet. A js file loaded by the page but missing from the whitelist
-404s in the browser, leaving a whole tab's functions undefined, while every
-other suite stays green.
+* Load order: ``core.js`` must be the first script the page runs, and the
+  page's ``<script src>`` list must name every file in ``js/`` exactly once --
+  a file left on disk but off the page is dead code.
+* The header contract: each js file opens with its 3-line index comment
+  (path/owner, expects-from, load-time rule).
+* The asset whitelist: ``DASHBOARD_ASSETS`` in ``gui.py`` (parsed with AST --
+  importing it needs fastapi) must name exactly the js files the page loads
+  plus ``dashboard.css``, and the page must link that stylesheet. A js file
+  loaded by the page but missing from the whitelist 404s in the browser,
+  leaving a whole tab's functions undefined, while every other suite stays
+  green.
 
 The load-time rule this split rests on: only ``core.js`` runs executable
 top-level statements, and its load-time code references only bindings it
 declares itself - a later file's ``let`` read at load time is a TDZ
 ReferenceError that ``node --check`` cannot catch.
+
+The last two classes are the wiring guards the redesign's close-out added:
+no browser runs in this repo, so the two ways a template and its script can
+drift apart silently are pinned as source-level properties - an inline
+handler that names a function no script declares, and an id the JS queries
+that no markup, script or documented runtime injector provides.
 """
 
 import ast
 import os
 import re
 import unittest
-from collections import Counter
 
 import source_lookup
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FIXTURE = os.path.join(HERE, "fixtures", "dashboard_script_base.js")
 JS_DIR = os.path.join(HERE, "..", "templates", "js")
 GUI = os.path.join(HERE, "..", "src", "mem_mcp", "api", "gui.py")
 CSS_LINK = '<link rel="stylesheet" href="{{BASE_URL}}/gui/dashboard.css">'
-
-# <script src="{{BASE_URL}}/gui/js/core.js"></script> - the name is all this
-# suite needs; the URL prefix is the page's wiring, not the coverage fact.
-_INLINE_SCRIPT = re.compile(r"<script>\n(.*?)\n</script>", re.S)
-_TOP_FUNCTION = re.compile(r"^  (async )?function (\w+)")
 HEADER_LINES = 3
-
-# Controller-ruled deviations from the pure move: (js file, the original lines)
-# -> the lines that stand in their place. One entry, ruled in review: the whoami
-# continuation may run before the rest of the dashboard has executed (the HTML
-# parser yields between script executions), so loadMemories is called only
-# once it exists. A deviation is not a hole in the coverage check: each one is
-# asserted to be real on both sides (the original block exactly once in the
-# fixture, the replacement exactly once in its file), so a silent edit still
-# fails as a surplus line and a stale entry fails its own assertion.
-DEVIATIONS = {
-    ("core.js", (
-        "    mdEditorMount('diary-content');",
-        "    loadMemories();",
-    )): (
-        "    mdEditorMount('diary-content');",
-        "    // May live in a later script when this continuation runs (the page then",
-        "    // loads it before onload), so call it only once it exists.",
-        "    if (typeof loadMemories === 'function') loadMemories();",
-    ),
-}
-
-
-def original_lines():
-    """The original inline script's lines, from the committed fixture."""
-    with open(FIXTURE, encoding="utf-8") as handle:
-        return handle.read().splitlines()
 
 
 def script_names():
     """The js file names dashboard.html loads, in load order."""
     return source_lookup.dashboard_script_names()
+
+
+def js_header(name):
+    """The first lines of a js file; the header contract is three."""
+    path = os.path.join("templates", "js", name)
+    return source_lookup.read(path).splitlines()[:HEADER_LINES]
 
 
 def dashboard_assets():
@@ -117,114 +73,29 @@ def dashboard_assets():
     raise AssertionError("DASHBOARD_ASSETS is not defined in gui.py")
 
 
-def inline_lines():
-    """The script text still inline in dashboard.html ([] once it is empty)."""
-    page = source_lookup.read("templates/dashboard.html")
-    match = _INLINE_SCRIPT.search(page)
-    return match.group(1).splitlines() if match else []
-
-
-def js_lines_by_file():
-    """name -> lines of each js file, its 3-line index comment dropped."""
-    out = {}
-    for name in script_names():
-        lines = source_lookup.read(os.path.join("templates", "js", name)).splitlines()
-        header = lines[:HEADER_LINES]
-        assert len(header) == HEADER_LINES and all(h.startswith("//") for h in header), \
-            f"{name} does not open with a 3-line index comment: {header!r}"
-        out[name] = lines[HEADER_LINES:]
-    return out
-
-
-def js_lines():
-    """Every line the dashboard's js files carry, in load order.
-
-    Controller-ruled deviations are mapped back to the original line, so the
-    coverage math compares the script that was cut: a deviation is an asserted
-    exception, not a hole in the check.
-    """
-    out = []
-    for name, lines in js_lines_by_file().items():
-        text = "\n".join(lines)
-        for (filename, original), replacement in DEVIATIONS.items():
-            if filename == name:
-                text = text.replace("\n".join(replacement), "\n".join(original))
-        out.extend(text.splitlines())
-    return out
-
-
-def deviation_problems(testcase, original, files):
-    """Assert each declared deviation is real on both sides, and return none.
-
-    A deviation whose original block is not in the fixture exactly once, or
-    whose replacement is not in its file exactly once, is stale or was edited
-    silently -- either way the exception list no longer describes the files.
-    """
-    fixture = "\n".join(original)
-    for (name, block), replacement in DEVIATIONS.items():
-        with testcase.subTest(file=name, lines=block[0]):
-            testcase.assertEqual(
-                fixture.count("\n".join(block)), 1,
-                msg=f"the deviation's original block is not in the fixture "
-                    f"exactly once:\n  " + "\n  ".join(block))
-            testcase.assertIn(name, files, msg=f"no loaded js file named {name}")
-            testcase.assertEqual(
-                "\n".join(files[name]).count("\n".join(replacement)), 1,
-                msg=f"the replacement for\n  " + "\n  ".join(block)
-                    + f"\ndoes not appear exactly once in {name}")
-
-
-def remainder():
-    """Original lines not yet moved into a js file (blank lines ignored)."""
-    original = Counter(line for line in original_lines() if line.strip())
-    return original - Counter(line for line in js_lines() if line.strip())
-
-
-def declared_functions(lines):
-    """Top-level function names, in order (`^  (async )?function <name>`)."""
-    return [match.group(2) for line in lines
-            for match in [_TOP_FUNCTION.match(line)] if match]
-
-
 class DashboardScriptCoverageTests(unittest.TestCase):
     def test_the_page_loads_the_js_files_it_says_it_does(self):
-        """Self-check: an empty list would make every coverage test vacuous."""
+        """Self-check: an empty list would make the wiring tests vacuous."""
         self.assertTrue(script_names(), msg="dashboard.html loads no js/*.js")
         self.assertIn("core.js", script_names())
         self.assertEqual(script_names()[0], "core.js",
                          msg="core.js must be the first dashboard script")
 
-    def test_no_js_line_is_invented_or_duplicated(self):
-        original = Counter(line for line in original_lines() if line.strip())
-        surplus = Counter(line for line in js_lines() if line.strip()) - original
-        self.assertEqual(
-            surplus, Counter(),
-            msg="these lines are in the js files but not in the original script "
-                "(invented, or moved twice):\n  "
-                + "\n  ".join(f"{count}x {line!r}" for line, count in surplus.items()))
+    def test_every_js_file_opens_with_its_three_line_header(self):
+        """The header is the contract for what a file owns, expects and may run.
 
-    def test_declared_deviations_are_real_and_not_stale(self):
-        """The exception list is verified on both sides, never trusted."""
-        deviation_problems(self, original_lines(), js_lines_by_file())
-
-    def test_the_js_files_equal_the_original_script(self):
-        """Full equality: every original line is in a js file and the page is bare.
-
-        Compared as multisets, not sequences: the split is by function, so the
-        load order reassembles non-contiguous ranges of the original script -
-        a line-by-line sequence comparison could never hold. Nothing may be
-        left over, and nothing may still be inline.
+        Line 1 names the file and the globals it owns, line 2 what it expects
+        from other files, line 3 the load-time rule -- a reader (or the next
+        task) trusts it to know where a symbol lives.
         """
-        inline = Counter(line for line in inline_lines() if line.strip())
-        self.assertEqual(
-            inline, Counter(),
-            msg="dashboard.html still carries an inline <script>; its lines:\n  "
-                + "\n  ".join(repr(l) for l in list(inline)[:10]))
-        left = remainder()
-        self.assertEqual(
-            left, Counter(),
-            msg="these original script lines are in no js file (lost):\n  "
-                + "\n  ".join(f"{count}x {line!r}" for line, count in left.items()))
+        for name in script_names():
+            with self.subTest(file=name):
+                header = js_header(name)
+                self.assertEqual(len(header), HEADER_LINES,
+                                 msg=f"{name} is shorter than its 3-line header")
+                for line in header:
+                    self.assertTrue(line.startswith("//"),
+                                    msg=f"{name}: header line is not a comment: {line!r}")
 
     def test_every_js_file_is_loaded_exactly_once(self):
         """The page's <script src> list is exactly js/, core.js first."""
@@ -267,31 +138,299 @@ class DashboardScriptCoverageTests(unittest.TestCase):
             CSS_LINK, source_lookup.read("templates/dashboard.html"),
             msg="dashboard.html no longer links the whitelisted dashboard.css")
 
-    def test_every_top_level_function_appears_exactly_once(self):
-        """One declaration per original function: none lost, none doubled."""
-        original = Counter(declared_functions(original_lines()))
-        declared = Counter(declared_functions(js_lines()))
-        twice = {name: count for name, count in declared.items() if count > 1}
-        self.assertEqual(twice, {}, msg=f"declared more than once across js files: {twice}")
-        unknown = sorted(set(declared) - set(original))
-        self.assertEqual(unknown, [],
-                         msg=f"declared in a js file but not in the original: {unknown}")
-        missing = sorted(set(original) - set(declared))
-        self.assertEqual(missing, [], msg=f"declared in the original but in no js file: {missing}")
-        self.assertEqual(declared, original)
 
-    def test_function_declarations_conserve(self):
-        original = Counter(declared_functions(original_lines()))
-        inline = Counter(declared_functions(inline_lines()))
-        in_js = Counter(declared_functions(js_lines()))
-        self.assertEqual(in_js + inline, original)
+# --------------------------------------------------------------------------
+# Wiring guards: an inline handler must name a declared function, and an id
+# the JS queries must exist in the markup or be created at runtime.
+# --------------------------------------------------------------------------
 
-    def test_the_remainder_is_reported(self):
-        """Progress, not an assertion: what the next tasks still have to move."""
-        left = remainder()
-        if left:
-            print(f"\n{sum(left.values())} non-blank lines still inline "
-                  f"({len(left)} distinct)")
+_HANDLER = re.compile(r'\bon([a-z]+)\s*=\s*"([^"]*)"')
+_CALL = re.compile(r"([A-Za-z_$][\w$]*)\s*\(")
+_JS_KEYWORDS = frozenset({"if", "for", "while", "return", "typeof", "function",
+                          "switch", "catch", "new", "else", "do", "delete"})
+# A name is "declared" when it is bound to a function. Bare data bindings
+# (const el = document.getElementById(...)) are deliberately not counted: a
+# handler can only call a function.
+_DECLARED_FUNCTION = (
+    re.compile(r"function\s+([A-Za-z_$][\w$]*)"),
+    re.compile(r"(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*(?:function\b|\()"),
+    re.compile(r"([A-Za-z_$][\w$]*)\s*=\s*function\b"),
+    re.compile(r"window\.([A-Za-z_$][\w$]*)\s*="),
+)
+
+
+def template_files():
+    """Every template of the dashboard front end, as source_lookup relpaths.
+
+    dashboard.html is the entry, partials/ its sections, and chat_tab.html
+    the chat page it carries (the include stays literal in the expanded
+    source, but its handlers are still the page's handlers).
+    """
+    partial_dir = os.path.join(HERE, "..", "templates", "partials")
+    return (["templates/dashboard.html", "templates/chat_tab.html"]
+            + ["templates/partials/" + name
+               for name in sorted(os.listdir(partial_dir)) if name.endswith(".html")])
+
+
+def declared_functions(js_text):
+    """Every name the dashboard scripts bind to a function.
+
+    Depth is not tracked: a name declared inside a closure counts too. The
+    guard's job is to catch a renamed or deleted function, and the browser
+    smoke checklist is what proves an inline handler can reach it.
+    """
+    names = set()
+    for pattern in _DECLARED_FUNCTION:
+        names.update(pattern.findall(js_text))
+    return names
+
+
+def handler_calls(template_text):
+    """{name: the handler that first calls it} for one template text.
+
+    Handlers are the inline ``on<event>="..."`` attributes; the names are
+    every call in the body except JS keywords (``if(...)`` is not a call).
+    """
+    calls = {}
+    for match in _HANDLER.finditer(template_text):
+        for name in _CALL.findall(match.group(2)):
+            if name not in _JS_KEYWORDS:
+                calls.setdefault(name, "on%s=%s" % (match.group(1), match.group(2)))
+    return calls
+
+
+def dangling_handlers(templates, js_text):
+    """{name: where it is used} for handler calls no script declares."""
+    declared = declared_functions(js_text)
+    findings = {}
+    for path, text in templates.items():
+        for name, where in handler_calls(text).items():
+            if name not in declared:
+                findings.setdefault(name, f"{path}: {where}")
+    return findings
+
+
+class InlineHandlerWiringTests(unittest.TestCase):
+    def _templates(self):
+        return {path: source_lookup.read(path) for path in template_files()}
+
+    def _js(self):
+        return "\n".join(source_lookup.read("templates/js/" + name)
+                         for name in script_names())
+
+    def test_every_inline_handler_names_a_declared_function(self):
+        """A handler calling a renamed function throws ReferenceError on click."""
+        findings = dangling_handlers(self._templates(), self._js())
+        self.assertEqual(
+            findings, {},
+            "an inline handler calls a function no dashboard script declares:\n  "
+            + "\n  ".join(f"{name}: {where}" for name, where in sorted(findings.items())))
+
+    def test_the_handler_scan_sees_the_real_handlers(self):
+        """Self-check: a regex that stopped matching would make the guard vacuous."""
+        calls = {}
+        for text in self._templates().values():
+            calls.update(handler_calls(text))
+        for name in ("init", "switchTab", "toggleTheme", "logout", "switchServiceTab"):
+            with self.subTest(name=name):
+                self.assertIn(name, calls)
+
+    def test_a_dangling_handler_is_reported(self):
+        """The guard's negative case, on a deliberately broken sample."""
+        findings = dangling_handlers(
+            {"sample.html": '<button onclick="missingFn()">x</button>'},
+            "function present() {}\n")
+        self.assertEqual(set(findings), {"missingFn"})
+
+
+_ID_QUERY = re.compile(
+    r"\bgetElementById\(\s*([^)]*?)\s*\)"
+    r"|(?<![\w$.])el\(\s*([^)]*?)\s*\)")
+_QUOTED = re.compile(r"""(['"`])(.*?)\1""")
+# The literal start of an id the JS creates, by any of the forms it uses:
+# id="..." in a markup string and .id = '...' on a built node. A dynamic
+# suffix stops at the first non-id character, leaving its prefix. The
+# lookbehind keeps data-id="..." from reading as an id declaration.
+_ID_DECLARATION = re.compile(r"""(?:(?<![\w-])id\s*=\s*|\.id\s*=\s*)['"]([A-Za-z0-9_-]+)""")
+_MARKUP_ID = re.compile(r'\bid="([^"{}]+)"')
+_PARTIAL_INCLUDE = re.compile(r'\{%\s*include\s+"(partials/[^"]+)"\s*%\}')
+_INLINE_SCRIPT = re.compile(r"<script>(.*?)</script>", re.S)
+
+# Ids the JS may query that neither the dashboard source nor the JS itself
+# provides, and the runtime injector that provides them. Keep this explicit
+# and minimal: a new entry is a claim that something outside dashboard.html
+# and its partials creates the element.
+RUNTIME_INJECTORS = (
+    "templates/chat_tab.html",
+)
+
+# Queries whose id is a parameter, not a literal: there is nothing static to
+# match them against. Keyed by (file, expression) so a new one cannot hide
+# behind an old excuse, and pinned exactly by a test below.
+UNRESOLVABLE_QUERIES = {
+    ("templates/js/core.js", "taId"):
+        "markdown editor helpers: the id is the textarea id the templates pass in",
+    ("templates/js/clients.js", "menuId"):
+        "the client menu id, built as 'client-menu-' + id beside the row",
+    ("templates/js/briefing_actions.js", "id"):
+        "forEach over the three new-action ids listed just above it",
+    ("templates/chat.js", "id"):
+        "el()'s own definition - it forwards the caller's id",
+}
+
+
+def dashboard_markup():
+    """dashboard.html with its partial includes expanded - the page the JS sees.
+
+    The chat tab's include stays literal, as in source_lookup.dashboard_source:
+    chat_tab.html is a runtime injector (see RUNTIME_INJECTORS), not part of
+    this page text.
+    """
+    def expand(name):
+        text = source_lookup.read("templates/" + name)
+        return _PARTIAL_INCLUDE.sub(lambda match: expand(match.group(1)), text)
+    return expand("dashboard.html")
+
+
+def id_expressions(js_text):
+    """Every expression passed to getElementById(...) or chat's el(...)."""
+    return [match.group(1) if match.group(1) is not None else match.group(2)
+            for match in _ID_QUERY.finditer(js_text)]
+
+
+def id_literals(expr):
+    """The string literals in one id expression, a template's ${...} cut off.
+
+    Each quote starts a candidate run that ends at the next quote of the
+    same kind. A non-greedy pair scan instead loses ``pane-link-form-`` in
+    ``' + q('pane-link-form-' + m.id``: its closing quote opens the next
+    run, so every quote must be allowed to start one.
+    """
+    parts = []
+    for match in re.finditer(r"""(['"`])""", expr):
+        quote, start = match.group(1), match.end()
+        end = expr.find(quote, start)
+        if end < 0:
+            continue
+        body = expr[start:end]
+        if quote == "`":
+            body = body.split("${")[0]
+        if body:
+            parts.append(body)
+    return parts
+
+
+def exact_id(expr):
+    """The id when the expression is exactly one string literal, else None."""
+    match = _QUOTED.fullmatch(expr.strip())
+    if not match or (match.group(1) == "`" and "${" in match.group(2)):
+        return None
+    return match.group(2)
+
+
+def dangling_id_queries(js_sources, markup, injectors):
+    """{(file, expr): why} for every id query nothing can provide.
+
+    An id resolves when it is in the markup, when the JS creates it (the
+    creation may be dynamic, so a literal query id matches an exact
+    declaration and a prefix matches a declaration that starts with it), or
+    when a listed runtime injector provides it. Expressions with no literal
+    at all must be documented in UNRESOLVABLE_QUERIES.
+    """
+    all_js = "\n".join(js_sources.values())
+    created = _ID_DECLARATION.findall(all_js)
+    provided = set(_MARKUP_ID.findall(markup))
+    for text in injectors.values():
+        provided.update(_MARKUP_ID.findall(text))
+
+    findings = {}
+    for path, text in js_sources.items():
+        for expr in id_expressions(text):
+            ident = exact_id(expr)
+            if ident is not None:
+                if ident in provided or ident in created:
+                    continue
+            else:
+                parts = id_literals(expr)
+                if not parts:
+                    if (path, expr.strip()) not in UNRESOLVABLE_QUERIES:
+                        findings[(path, expr)] = "no literal id and no documented excuse"
+                    continue
+                # A compound expression (ternary, concatenation, a template
+                # suffix) is satisfied by any one known family: a fully
+                # renamed branch still passes here, which is the documented
+                # cost of not parsing JS.
+                if any(any(candidate.startswith(part) for candidate in provided) or
+                       any(candidate.startswith(part) for candidate in created)
+                       for part in parts):
+                    continue
+            findings[(path, expr)] = "no markup, script or injector provides it"
+    return findings
+
+
+class QueriedIdWiringTests(unittest.TestCase):
+    def _js_sources(self):
+        """Every JS text the dashboard runs, keyed by its path."""
+        sources = {"templates/chat.js": source_lookup.read("templates/chat.js")}
+        for name in script_names():
+            sources["templates/js/" + name] = source_lookup.read("templates/js/" + name)
+        page = source_lookup.read("templates/dashboard.html")
+        sources["templates/dashboard.html (inline)"] = "\n".join(
+            _INLINE_SCRIPT.findall(page))
+        return sources
+
+    def _injectors(self):
+        return {path: source_lookup.read(path) for path in RUNTIME_INJECTORS}
+
+    def test_every_queried_id_exists_or_is_created(self):
+        """A query for a gone id is a silent null - the browser throws later."""
+        findings = dangling_id_queries(self._js_sources(), dashboard_markup(),
+                                       self._injectors())
+        self.assertEqual(
+            findings, {},
+            "the JS queries an id nothing provides:\n  "
+            + "\n  ".join(f"{path}: {expr} - {why}"
+                         for (path, expr), why in sorted(findings.items())))
+
+    def test_the_scan_sees_the_real_queries(self):
+        """Self-check: an empty scan would make the guard vacuous."""
+        expressions = [expr for text in self._js_sources().values()
+                       for expr in id_expressions(text)]
+        self.assertGreater(len(expressions), 300)
+        for expr in ("toast", "page-' + tab", "id"):
+            with self.subTest(expr=expr):
+                self.assertTrue(any(expr in found for found in expressions))
+
+    def test_every_runtime_injector_is_needed(self):
+        """An injector nothing resolves through is a stale allowlist entry."""
+        sources, markup = self._js_sources(), dashboard_markup()
+        injectors = self._injectors()
+        for path in injectors:
+            with self.subTest(injector=path):
+                without = dangling_id_queries(
+                    sources, markup, {p: t for p, t in injectors.items() if p != path})
+                with_it = dangling_id_queries(sources, markup, injectors)
+                self.assertNotEqual(
+                    without, with_it,
+                    f"{path} provides nothing the JS queries - drop it from the allowlist")
+
+    def test_every_unresolvable_query_is_documented(self):
+        """The parameter-only queries are pinned exactly: no new ones can slip in."""
+        found = {(path, expr.strip())
+                 for path, text in self._js_sources().items()
+                 for expr in id_expressions(text)
+                 if not id_literals(expr)}
+        self.assertEqual(found, set(UNRESOLVABLE_QUERIES),
+                         "a parameter-only id query appeared or disappeared: "
+                         "document it in UNRESOLVABLE_QUERIES with a reason")
+
+    def test_a_dangling_id_query_is_reported(self):
+        """The guard's negative case, on a deliberately broken sample."""
+        findings = dangling_id_queries(
+            {"sample.js": "document.getElementById('nowhere');"},
+            '<div id="here"></div>', {})
+        self.assertEqual(len(findings), 1)
+        self.assertIn(("sample.js", "'nowhere'"), findings)
 
 
 if __name__ == "__main__":

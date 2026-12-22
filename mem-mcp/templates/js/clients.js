@@ -1,6 +1,6 @@
-// clients.js - owns the clients UI: the client filter (renderClientFilterSelect, _cfUpdateBtn, _cfClear, _cfRenderPanel, _cfToggle, _cfClose, _cfApply, onClientFilterChange, toggleHideInactive), client loading and cards (loadClients, _renderClientCard), the shared-with-me and brief-phase helpers (loadSharedWithMe, _closeScopeBrief, setBriefStatus, briefPhaseLabel, briefUrl, renderBriefResult, onBriefJobEvent), the client/project actions (createClient, createProjectFor, deleteClient, deleteContext, toggleContext, toggleClient, toggleCrossClient, ensureClients, renameClient, renameContext) and the project-fill helpers (fillEpProjects, fillNewProjects, onNewClientChange, onEpClientChange, fillDeProjects, onDeClientChange), plus the briefJobScope state.
-// expects from core.js: api, toast, toastApiError, the client state (clientFilter, contextFilter, hideInactiveClients, activeLetterFilter, clientListCache, clientActiveMap, SHARING_ENABLED), memories, activeTab, switchTab, saveSessionState, renderMemories, renderCategorySidebar, renderGraphCategorySidebar, renderAlphabetFilter, renderDiaryMonthPager, renderDiarySidebar, loadGraph, loadMyActions, marked and the Jinja consts; escHtml, resyncBrief and showScopeBrief are declared later in the page and only read at runtime.
-// load-time rule: this file declares functions and its own top-level let state (briefJobScope) only - nothing executes at load time, so no binding here may be read before core.js init() runs at onload.
+// clients.js - owns the clients UI: the client filter (renderClientFilterSelect, _cfUpdateBtn, _cfClear, _cfRenderPanel, _cfToggle, _cfClose, _cfApply, onClientFilterChange, toggleHideInactive), client loading and the master-detail page (loadClients, _renderClientRow, _renderClientCard, renderClientDetail, selectClient, clientBack, _filterClientList, _clientMenuItems, _renderContextRow, _renderSharingSection, _clientGrants, _grantPermissionCell, renderClientSharing, loadClientSharing, changeClientGrant, revokeClientGrant, _renderCorrectionsSection, _renderDangerSection, _toggleClientMenu, _closeClientMenus, _positionClientMenu), the shared-with-me and brief-phase helpers (loadSharedWithMe, _closeScopeBrief, setBriefStatus, briefPhaseLabel, briefUrl, renderBriefResult, onBriefJobEvent), the client/project actions (createClient, createProjectFor, deleteClient, deleteContext, toggleContext, toggleClient, toggleCrossClient, ensureClients, renameClient, renameContext) and the project-fill helpers (fillEpProjects, fillNewProjects, onNewClientChange, onEpClientChange, fillDeProjects, onDeClientChange), plus the briefJobScope and selectedClientId state.
+// expects from core.js: api, toast, toastApiError, emptyState, the client state (clientFilter, contextFilter, hideInactiveClients, activeLetterFilter, clientListCache, clientActiveMap, SHARING_ENABLED), memories, activeTab, switchTab, saveSessionState, renderMemories, renderCategorySidebar, renderGraphCategorySidebar, renderAlphabetFilter, renderDiaryMonthPager, renderDiarySidebar, loadGraph, loadMyActions, marked and the Jinja consts; escHtml, resyncBrief and showScopeBrief are declared later in the page and only read at runtime.
+// load-time rule: this file declares functions and its own top-level let state (briefJobScope, selectedClientId) only - nothing executes at load time, so no binding here may be read before core.js init() runs at onload.
 
   function renderClientFilterSelect() {
     // Alias kept so all existing callers still work; rebuilds the custom dropdown.
@@ -162,6 +162,28 @@
   }
 
 
+  // ── Clients: master-detail ──────────────────────────────────────────
+  // The master pane is #client-list (one searchable row per client,
+  // including the ones shared with us); the detail pane is #client-detail.
+  // renderClientDetail(clientName) is the single entry point that paints
+  // the detail: later sections (sharing, corrections) fill in their own
+  // renderer rather than re-plumbing the selection. On a phone the layout
+  // shows one pane at a time: selecting a row adds .detail-open, the back
+  // button removes it.
+  let selectedClientId = null;
+
+  function _clientById(id) {
+    return (clientListCache || []).find(x => x.id === id) || null;
+  }
+
+  function _filterClientList() {
+    const inp = document.getElementById('client-search');
+    const q = ((inp && inp.value) || '').trim().toLowerCase();
+    document.querySelectorAll('#client-list .client-row-group').forEach(g => {
+      g.hidden = !!q && !(g.dataset.name || '').includes(q);
+    });
+  }
+
   async function loadClients() {
     const el = document.getElementById('client-list');
     if (!el) return;
@@ -172,63 +194,324 @@
       clientListCache = clients;
       renderClientFilterSelect();
       if (!clients.length) {
-        el.innerHTML = '<p class="empty">No clients yet — add one above or they are created automatically from meeting transcriptions.</p>';
-        return;
+        el.innerHTML = emptyState('No clients yet — add one above or they are created automatically from meeting transcriptions.', {icon: 'clients'});
+      } else {
+        el.innerHTML = clients.map(c => _renderClientRow(c)).join('');
       }
-      el.innerHTML = clients.map(c => _renderClientCard(c)).join('');
+      _filterClientList();
+      // A rename, a toggle or a delete comes back through here. Re-render the
+      // open detail so it never shows the previous name or status; a deleted
+      // selection falls back to the list.
+      const selected = selectedClientId ? _clientById(selectedClientId) : null;
+      if (selected) {
+        renderClientDetail(selected.name);
+      } else {
+        selectedClientId = null;
+        renderClientDetail(null);
+        const layout = document.querySelector('.clients-layout');
+        if (layout) layout.classList.remove('detail-open');
+      }
     } catch(e) { el.innerHTML = '<p class="empty">⚠️ Could not load clients.</p>'; }
   }
 
+  function _renderClientRow(c) {
+    const on = c.effectiveActive !== false;
+    const selected = c.id === selectedClientId;
+    const badges = [
+      c.statusPinned ? '<span class="badge badge-accent" title="Status pinned">📌</span>' : '',
+      c.crossClient ? '<span class="badge" title="Cross-client">cross</span>' : '',
+      c.shared ? `<span class="badge badge-success" title="Shared by ${escHtml(c.owner || '')}">🔗</span>` : '',
+    ].join('');
+    return `<div class="client-row-group" data-name="${escHtml((c.name || '').toLowerCase())}">
+      <div class="client-row${selected ? ' selected' : ''}" data-client-id="${c.id}" onclick="selectClient('${c.id}')">
+        <span class="client-dot ${on ? 'on' : 'off'}" aria-hidden="true"></span>
+        <span class="client-row-name">${escHtml(c.name)}</span>
+        <span class="client-row-badges">${badges}</span>
+        <button class="menu-btn" type="button" aria-label="Actions for ${escHtml(c.name)}"
+                onclick="event.stopPropagation(); _toggleClientMenu(this, 'client-menu-${c.id}')">${icon('menu')}</button>
+      </div>
+      <div class="menu" id="client-menu-${c.id}" hidden>${_clientMenuItems(c)}</div>
+    </div>`;
+  }
+
+  // The `...` menu's contents. A shared client is somebody else's vault: the
+  // menu shows who shared it and what we may do, never a write action.
+  function _clientMenuItems(c) {
+    if (c.shared) {
+      return `<div class="menu-label">Shared by ${escHtml(c.owner || '')}</div>
+        <div class="menu-label">${escHtml(c.permission === 'write' ? 'Read & write' : 'Read only')}</div>`;
+    }
+    const on = c.effectiveActive !== false;
+    const clientActions = c.shared ? '' : `
+      <button class="menu-item" onclick="toggleClient('${c.id}', ${on ? 'false' : 'true'})">${on ? 'Deactivate client' : 'Activate client'}</button>
+      <button class="menu-item" onclick="toggleCrossClient('${c.id}', ${c.crossClient ? 'false' : 'true'})">${c.crossClient ? 'Un-cross client' : 'Mark cross-client'}</button>
+      <button class="menu-item" onclick="renameClient('${c.id}')">${icon('edit')} Rename client</button>
+      <button class="menu-item" onclick="openClientCorrections('${c.id}')">📖 Corrections</button>
+      ${SHARING_ENABLED ? `<button class="menu-item" onclick="openShareDialog('client','${c.id}','${escHtml(c.name)}')">🔗 Share client</button>` : ''}
+      <div class="menu-sep"></div>
+      <button class="menu-item danger" onclick="deleteClient('${c.id}')">${icon('trash')} Delete client</button>`;
+    return clientActions;
+  }
+
+  function _renderContextRow(x, c) {
+    const xon = x.effectiveActive !== false;
+    const xshared = x.shared
+      ? `<span class="badge badge-success" title="Shared by ${escHtml(x.owner || '')}">🔗 shared (${escHtml(x.permission || 'read')})</span>`
+      : '';
+    const canWrite = !c.shared && !x.shared;
+    const menuItems = canWrite ? `
+      <button class="menu-item" onclick="toggleContext('${x.id}', ${xon ? 'false' : 'true'})">${xon ? 'Deactivate project' : 'Activate project'}</button>
+      <button class="menu-item" onclick="renameContext('${x.id}')">${icon('edit')} Rename project</button>
+      ${SHARING_ENABLED ? `<button class="menu-item" onclick="openShareDialog('context','${x.id}','${escHtml(x.name)}')">🔗 Share project</button>` : ''}
+      <div class="menu-sep"></div>
+      <button class="menu-item danger" onclick="deleteContext('${x.id}')">${icon('trash')} Delete project</button>` : '';
+    return `<div class="client-ctx">
+      <div class="client-ctx-row">
+        <span class="client-dot ${xon ? 'on' : 'off'}" aria-hidden="true"></span>
+        <span class="client-ctx-name" onclick="toggleScopeItems('ctx-${x.id}', 'context', '${x.id}')">${escHtml(x.name)}</span>
+        ${xshared}
+        ${menuItems ? `<button class="menu-btn" type="button" aria-label="Actions for ${escHtml(x.name)}"
+                onclick="_toggleClientMenu(this, 'ctx-menu-${x.id}')">${icon('menu')}</button>
+        <div class="menu" id="ctx-menu-${x.id}" hidden>${menuItems}</div>` : ''}
+      </div>
+      <div class="scope-items-panel" id="scope-items-ctx-${x.id}"></div>
+    </div>`;
+  }
+
+  function _renderSharingSection(c) {
+    if (!SHARING_ENABLED) return '<p class="client-muted">Sharing is disabled on this server.</p>';
+    const head = c.shared
+      ? `<p class="client-muted">Shared by ${escHtml(c.owner || '')} (${escHtml(c.permission === 'write' ? 'read & write' : 'read only')}).</p>`
+      : `<div class="client-section-tools">
+        <button class="btn btn-sm btn-ghost" onclick="openShareDialog('client','${c.id}','${escHtml(c.name)}')">🔗 Share this client</button>
+      </div>`;
+    return `${head}
+      <div id="client-sharing-grants" data-client-id="${c.id}"><p class="client-muted">Loading grants…</p></div>`;
+  }
+
+  // ── Sharing section ────────────────────────────────────────────────
+  // One table for the client and every project under it. An owner sees the
+  // grants they handed out and can change or revoke them; a grantee sees the
+  // grants they hold, read-only - a grant is not a licence to re-share, so
+  // there is nothing on somebody else's client to edit.
+  function _clientGrants(c, grants) {
+    const ids = new Set([c.id]);
+    (c.contexts || []).forEach(x => ids.add(x.id));
+    return (grants || []).filter(g => ids.has(g.target_id));
+  }
+
+  function _grantPermissionCell(g, canEdit) {
+    const dead = g.status === 'revoked';
+    const label = escHtml(SHARE_PERM_LABEL[g.permission] || g.permission || '');
+    if (!canEdit || dead) {
+      return `<span class="client-muted">${label}${dead ? ' · revoked' : ''}</span>`;
+    }
+    return `<select onchange="changeClientGrant('${g.id}', this.value)">
+        <option value="read"${g.permission === 'read' ? ' selected' : ''}>Read only</option>
+        <option value="write"${g.permission === 'write' ? ' selected' : ''}>Read &amp; write</option>
+      </select>
+      <button class="btn btn-sm btn-danger" onclick="revokeClientGrant('${g.id}')">Revoke</button>`;
+  }
+
+  function renderClientSharing(c, grants) {
+    const rows = _clientGrants(c, grants);
+    const canEdit = !c.shared;
+    if (!rows.length) {
+      return `<p class="client-muted">${canEdit ? 'Nobody has access yet.' : 'No grants to show.'}</p>`;
+    }
+    return `<div class="grant-table-wrap"><table class="grant-table">
+      <thead><tr><th>Target</th><th>Shared with</th><th>Permission</th></tr></thead>
+      <tbody>${rows.map(g => `<tr${g.status === 'revoked' ? ' class="revoked"' : ''}>
+        <td>${escHtml(_sharedTargetName(g.target_type, g.target_id))}</td>
+        <td>${escHtml(g.grantee_user_id || '')}</td>
+        <td>${_grantPermissionCell(g, canEdit)}</td>
+      </tr>`).join('')}</tbody>
+    </table></div>`;
+  }
+
+  async function loadClientSharing(c) {
+    const el = document.getElementById('client-sharing-grants');
+    if (!el || !SHARING_ENABLED) return;
+    try {
+      // The owner reads every grant they ever gave in one request and the
+      // table filters to this client's subtree; a grantee reads their own
+      // grants from the same route the "Shared with me" list uses.
+      const r = c.shared ? await api.get('share/mine') : await api.get('share/grants');
+      const grants = (r && r.grants) ? r.grants : [];
+      el.innerHTML = renderClientSharing(c, grants);
+    } catch (e) {
+      el.innerHTML = '<p class="client-muted">⚠️ Could not load grants.</p>';
+    }
+  }
+
+  async function _reloadClientSharing() {
+    const c = selectedClientId ? _clientById(selectedClientId) : null;
+    if (c) await loadClientSharing(c);
+  }
+
+  async function changeClientGrant(id, permission) {
+    try {
+      await api.put('share/grants/' + id, { permission: permission });
+      toast('Permission updated');
+    } catch (e) {
+      toastApiError(e, 'Could not change the permission');
+    }
+    await _reloadClientSharing();
+  }
+
+  async function revokeClientGrant(id) {
+    if (!confirm('Revoke this access? The recipient loses it immediately.')) return;
+    try {
+      await api.delete('share/grants/' + id);
+      toast('Access revoked');
+    } catch (e) {
+      toastApiError(e, 'Could not revoke the access');
+    }
+    await _reloadClientSharing();
+  }
+
+  function _renderCorrectionsSection(c) {
+    if (c.shared) return '<p class="client-muted">Corrections belong to the client\'s owner.</p>';
+    return `<div id="client-corrections-body" data-client-id="${c.id}">
+        ${renderClientCorrections(c)}
+      </div>`;
+  }
+
+  function _renderDangerSection(c) {
+    if (c.shared) {
+      return '<p class="client-muted">This client was shared with you; only its owner can change or delete it.</p>';
+    }
+    const on = c.effectiveActive !== false;
+    return `<div class="client-danger-actions">
+        <button class="btn btn-sm btn-ghost" onclick="toggleClient('${c.id}', ${on ? 'false' : 'true'})">${on ? 'Deactivate client' : 'Activate client'}</button>
+        <button class="btn btn-sm btn-danger" onclick="deleteClient('${c.id}')">${icon('trash')} Delete client</button>
+      </div>`;
+  }
+
+  // The detail body for one client. Driven directly by the sharing tests, so
+  // it stays a pure string renderer: no DOM reads, no state writes.
   function _renderClientCard(c) {
     const on = c.effectiveActive !== false;
-    const pinned = c.statusPinned ? ' 📌' : '';
-    const sharedBadge = c.shared ? ` <span title="Shared by ${escHtml(c.owner || '')}" style="font-size:.75rem;color:var(--muted);">🔗 shared by ${escHtml(c.owner || '')} (${escHtml(c.permission || 'read')})</span>` : '';
-    const ctxRows = (c.contexts || []).map(x => {
-      const xon = x.effectiveActive !== false;
-      const xpinned = x.statusPinned ? ' 📌' : '';
-      const xshared = x.shared ? ` <span title="Shared by ${escHtml(x.owner || '')}" style="font-size:.75rem;color:var(--muted);">🔗 shared (${escHtml(x.permission || 'read')})</span>` : '';
-      const xactions = x.shared ? '' : `
-          <button class="btn btn-sm btn-ghost" onclick="toggleContext('${x.id}', ${xon ? 'false' : 'true'})">${xon ? 'Deactivate' : 'Activate'}</button>
-          <button class="btn btn-sm btn-ghost" onclick="renameContext('${x.id}')">✏️ Rename</button>
-          <button class="btn btn-sm btn-danger" onclick="deleteContext('${x.id}')">🗑️</button>`;
-      const xshare = (x.shared || !SHARING_ENABLED) ? '' : `<button class="btn btn-sm btn-ghost" onclick="openShareDialog('context','${x.id}','${escHtml(x.name)}')">🔗 Share</button>`;
-      return `
-      <div class="scope-card" style="margin:.3rem 0 0 1.2rem;">
-        <div class="scope-card-header" onclick="toggleScopeItems('ctx-${x.id}', 'context', '${x.id}')">
-          <span class="scope-card-name" style="font-size:.83rem;">${xon ? '🟢' : '⚪'} ${escHtml(x.name)}${xpinned}${xshared}</span>
-          <div class="scope-card-actions" onclick="event.stopPropagation()">
-            ${xshare}${xactions}
-          </div>
-        </div>
-        <div class="scope-items-panel" id="scope-items-ctx-${x.id}"></div>
-      </div>`;
-    }).join('');
-    // Add-project row, inside the card that owns the client. A shared client is
-    // somebody else's — creating a project under it would write into their
-    // vault and the server refuses it — so the row goes with the other gated
-    // controls. The input id carries the client id so two cards never share one.
+    const chips = [
+      `<span class="badge ${on ? 'badge-success' : ''}">${on ? '🟢 Active' : '⚪ Inactive'}</span>`,
+      c.statusPinned ? '<span class="badge badge-accent">📌 Status pinned</span>' : '',
+      c.crossClient ? '<span class="badge">Cross-client</span>' : '',
+      c.shared ? `<span class="badge badge-success" title="Shared by ${escHtml(c.owner || '')}">🔗 shared by ${escHtml(c.owner || '')} (${escHtml(c.permission || 'read')})</span>` : '',
+    ].join('');
+    const ctxRows = (c.contexts || []).map(x => _renderContextRow(x, c)).join('');
+    // A shared client is somebody else's - creating a project under it would
+    // write into their vault and the server refuses it - so the add row goes
+    // with the other gated controls. The input id carries the client id so
+    // two clients never share one.
     const addProject = c.shared ? '' : `
-      <div style="display:flex;gap:.4rem;margin:.45rem 0 0 1.2rem;">
-        <input id="new-project-name-${c.id}" type="text" placeholder="New project name…" style="flex:1;min-width:0;font-size:.82rem;" onkeydown="if(event.key==='Enter') createProjectFor('${c.id}')">
-        <button class="btn btn-sm btn-ghost" onclick="createProjectFor('${c.id}')">＋ Project</button>
+      <div class="client-add-project">
+        <input id="new-project-name-${c.id}" type="text" placeholder="New project name…"
+               onkeydown="if(event.key==='Enter') createProjectFor('${c.id}')">
+        <button class="btn btn-sm btn-ghost" onclick="createProjectFor('${c.id}')">${icon('plus')} Project</button>
       </div>`;
-    const clientActions = c.shared ? '' : `
-          <button class="btn btn-sm btn-ghost" onclick="toggleClient('${c.id}', ${on ? 'false' : 'true'})">${on ? 'Deactivate' : 'Activate'}</button>
-          <button class="btn btn-sm btn-ghost" onclick="toggleCrossClient('${c.id}', ${c.crossClient ? 'false' : 'true'})" title="Toggle cross-client flag">${c.crossClient ? 'Un-cross' : 'Cross-client'}</button>
-          <button class="btn btn-sm btn-ghost" onclick="openClientCorrections('${c.id}')" title="Find and replace this client's recurring mishears">📖 Corrections</button>
-          <button class="btn btn-sm btn-ghost" onclick="renameClient('${c.id}')">✏️ Rename</button>
-          <button class="btn btn-sm btn-danger" onclick="deleteClient('${c.id}')">🗑️</button>
-          ${SHARING_ENABLED ? `<button class="btn btn-sm btn-ghost" onclick="openShareDialog('client','${c.id}','${escHtml(c.name)}')">🔗 Share</button>` : ''}`;
-    return `<div class="scope-card">
-      <div class="scope-card-header" onclick="toggleScopeItems('cli-${c.id}', 'client', '${c.id}')">
-        <span class="scope-card-name">${on ? '🟢' : '⚪'} ${escHtml(c.name)}${pinned}${c.crossClient ? ' <span title="Cross-client" style="font-size:.75rem;color:var(--muted);">[cross]</span>' : ''}${sharedBadge}</span>
-        <div class="scope-card-actions" onclick="event.stopPropagation()">
-          ${clientActions}
+    return `
+      <div class="client-detail-head">
+        <div class="client-detail-title">
+          <span class="client-dot ${on ? 'on' : 'off'}" aria-hidden="true"></span>
+          <h2>${escHtml(c.name)}</h2>
+        </div>
+        <div class="client-detail-chips">${chips}</div>
+        <div class="client-detail-actions">
+          <button class="menu-btn" type="button" aria-label="Client actions"
+                  onclick="_toggleClientMenu(this, 'detail-client-menu')">${icon('menu')}</button>
+          <div class="menu" id="detail-client-menu" hidden>${_clientMenuItems(c)}
+            <div class="menu-sep"></div>
+            <button class="menu-item" onclick="toggleScopeItems('cli-${c.id}', 'client', '${c.id}')">📚 Browse client items</button>
+          </div>
         </div>
       </div>
       <div class="scope-items-panel" id="scope-items-cli-${c.id}"></div>
-      ${ctxRows}${addProject}
-    </div>`;
+      <section class="client-section">
+        <h3>Projects & contexts</h3>
+        ${ctxRows || '<p class="client-muted">No projects yet.</p>'}
+        ${addProject}
+      </section>
+      <section class="client-section">
+        <h3>Sharing</h3>
+        ${_renderSharingSection(c)}
+      </section>
+      <section class="client-section">
+        <h3>Corrections</h3>
+        ${_renderCorrectionsSection(c)}
+      </section>
+      <section class="client-section client-danger">
+        <h3>Danger zone</h3>
+        ${_renderDangerSection(c)}
+      </section>`;
+  }
+
+  // The one entry point for the detail pane. Accepts the client name (the
+  // contract later sections call it with) and falls back to an id so a caller
+  // holding a row's id does not need to resolve it first.
+  function renderClientDetail(clientName) {
+    const el = document.getElementById('client-detail');
+    if (!el) return;
+    const clients = clientListCache || [];
+    const c = !clientName ? null
+      : (clients.find(x => x.name === clientName) || clients.find(x => x.id === clientName));
+    el.innerHTML = c ? _renderClientCard(c)
+      : '<p class="empty">Select a client to see its details.</p>';
+    if (!c) return;
+    // The sections paint their shell synchronously; the rows come from the
+    // existing read routes, one request each, after the paint. A shared
+    // client reads the grants they hold and has no corrections to edit.
+    if (SHARING_ENABLED) loadClientSharing(c);
+    if (!c.shared) loadInlineCorrections();
+  }
+
+  function selectClient(id) {
+    const c = _clientById(id);
+    if (!c) return;
+    selectedClientId = id;
+    document.querySelectorAll('#client-list .client-row').forEach(r => {
+      r.classList.toggle('selected', r.dataset.clientId === id);
+    });
+    renderClientDetail(c.name);
+    const layout = document.querySelector('.clients-layout');
+    if (layout) layout.classList.add('detail-open');
+  }
+
+  function clientBack() {
+    const layout = document.querySelector('.clients-layout');
+    if (layout) layout.classList.remove('detail-open');
+  }
+
+  // ── The `...` row menu ──────────────────────────────────────────────
+  // .menu is a fixed-position popover (dashboard.css); the row renders it
+  // hidden next to itself and this pair shows/hides it under the trigger.
+  function _toggleClientMenu(anchorEl, menuId) {
+    const menu = document.getElementById(menuId);
+    if (!menu) return;
+    const wasOpen = !menu.hidden;
+    _closeClientMenus();
+    if (wasOpen) return;
+    menu.hidden = false;
+    _positionClientMenu(menu, anchorEl);
+    setTimeout(() => document.addEventListener('click', _closeClientMenus, { capture: true }), 0);
+  }
+
+  function _closeClientMenus() {
+    document.querySelectorAll('#page-clients .menu').forEach(m => { m.hidden = true; });
+    document.removeEventListener('click', _closeClientMenus, { capture: true });
+  }
+
+  function _positionClientMenu(menu, anchorEl) {
+    if (!anchorEl) return;
+    const rect = anchorEl.getBoundingClientRect();
+    const mh = menu.offsetHeight || 220;
+    const mw = menu.offsetWidth || 200;
+    const margin = 8;
+    let top = rect.bottom + 4;
+    if (top + mh > window.innerHeight - margin) top = Math.max(margin, rect.top - mh - 4);
+    let left = rect.left;
+    if (left + mw > window.innerWidth - margin) left = Math.max(margin, window.innerWidth - mw - margin);
+    menu.style.top = top + 'px';
+    menu.style.left = left + 'px';
   }
 
   // The grant rows are the raw `audit` store rows, which are snake_case

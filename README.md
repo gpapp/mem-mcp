@@ -69,7 +69,7 @@ mem-mcp/
 ├── search_diagnostics.py  # CLI: trace one query through Neo4j, Qdrant and the merge, to a jsonl log
 ├── search_batch_test.py   # CLI: run a fixed query suite and print a pass/fail summary table
 ├── search_report.py       # CLI: render that jsonl log as a markdown report
-├── test_*.py              # 37 dependency-light regression suites (see Testing)
+├── test_*.py              # 39 dependency-light regression suites (see Testing)
 ├── skills/                # Markdown skill workflows, loaded at request time
 ├── templates/             # Landing page, the split dashboard (entry template, css, partials/, js/), chat and live frontends, prompt files
 ├── requirements.txt
@@ -90,7 +90,7 @@ mem-mcp/
 - **Model Benchmark** — `model_bench.py` runs every installed chat model against every app role's *real* prompt shape — read from the same shipped prompt files the app loads, and lifted out of the source with `ast` only for the one sentence that stays a literal in `matching_utils`, so a moved prompt fails loudly instead of silently measuring a stale copy — and reports what a human needs to compare them. It scores only what is objective (JSON validity, name recall, retention, filter echo, degenerate decode) and prints the raw answers for the judgement a regex cannot make. Each model is sent the sampling its own model card specifies, because a harness that pins temperature 0 measures itself rather than a model tuned for 0.7. This is the repeatable version of the hand-measured comparisons behind the four-roles-across-two-models split.
 - **LLM-Assisted Resolution** — LLMs review bounded People and duplicate candidates with diary, scope, metadata, and record context; returned IDs are validated before use.
 - **Recoverable Merges** — Neo4j/Qdrant merge cleanup records pending Qdrant deletions and retries them through startup orphan reconciliation when a store is temporarily unavailable.
-- **Dashboard Deduplication** — The Service → Data sub-tab scans scope-compatible clusters, lets you select the records to merge, generates an editable consolidated draft with the LLM, and requires confirmation before merging.
+- **Dashboard Deduplication** — The Service → Maintenance sub-tab scans scope-compatible clusters, lets you select the records to merge, generates an editable consolidated draft with the LLM, and requires confirmation before merging.
 - **Split Chat Model Roles** — High-volume extraction — diary keywords, people names, search-query rewriting — runs on `MEM_EXTRACT_MODEL`; the judgement calls, scope classification and merge drafts, run on `MEM_SCOPE_MODEL` and `MEM_MERGE_MODEL`. See [Chat models](#chat-models) for why the split is not a preference.
 - **Skills System** — Pluggable skill workflows loaded from Markdown files, no restart needed. `find_skills` returns each skill's **name, description and path** (from its front matter, falling back to the first heading), so an agent can tell what a skill does before loading it; every skill is also addressable as a `skill://` resource, derived from the directory rather than hand-registered. The shipped set splits into write workflows (`process-transcription`, `process-directory`, `memory-deduplication`, `meeting-prep`) and read workflows (`search-and-recall`, `vault-orientation` for a first session in an unfamiliar vault, `client-context-hygiene` for auditing which records are filed where and what must not be "fixed" from an agent session, and `weekly-review` for the cross-client page that answers "where are we across everything?"). The Setup page's **Available Skills & Workflows** card lists the same catalogue through `GET /api/skills`, so the workflows an MCP client is offered are visible to a human before anything is loaded.
 - **Unified Web UI** — A modern, proxy-aware dashboard to manage memories, view diary history, and explore insights.
@@ -115,13 +115,15 @@ mem-mcp/
 - **Deliverables Register** — A consultant is paid for artifacts, and until this existed the only trace of one was `original_file` in a diary entry's metadata: a filename that cannot say what the artifact was, whether it was sent, or which engagement it belonged to. A `## Deliverables` section is now parsed into `:Deliverable` nodes on every diary save and edit, each with a name, a kind (`assessment` / `roadmap` / `deck` / `report` / `other`, inferred from the name), a status (`draft` / `in-review` / `sent` / `approved`) and the entry it came from. Three rules make the register trustworthy: the status is **read** from a marker somebody wrote, never inferred, because "was this sent" is a fact about the world; a re-save never resets a status a human set; and **silence never un-ships an artifact** — unlike a commitment, a deck that was delivered was delivered, so extraction only adds and updates. Each client and project panel lists its own artifacts newest first, and the diary entry carries a badge back to what it produced.
 - **Stakeholder Roster** — People are `:Fact` rows in category `People`, and the people extractor already links them from diary entries, so "last seen" is a read of edges that already exist — no roster table, no migration. Both scope halves are read (a person scoped directly, or reachable only through a meeting that mentioned them), because a roster that reads one half is short *and* looks complete. A role is read from the fact body, never inferred; a person nobody has written about has no date at all rather than an invented one, and sorts first.
 - **Setup Tab** — MCP connection details and **Access Keys** (revocable `Bearer mvk_…` credentials for MCP clients), plus your live browser sessions.
-- **Admin-Only Service Tab** — Operations that act on the whole vault or the whole server rather than on one account live here, behind `MEM_ADMIN_USER`, in three sub-tabs:
+- **Admin-Only Service Tab** — Operations that act on the whole vault or the whole server rather than on one account live here, behind `MEM_ADMIN_USER`, in five sub-tabs:
   - **Users** — every account from all three credential stores (registered signups, Google-linked vaults, and the operator's `htpasswd` file) with enable/disable and an irreversible delete. Also shows whether signup is currently on, read-only.
   - **Models** — what Ollama holds in memory, and the controls to unload it. On a shared GPU card two resident chat models evict each other, so unloading the one you are not using is the cheapest way to stop paying the cold-load cost.
-  - **Data** — backups and restores, scope reclassification, deduplication, and a consistency check plus a repair pass over the graph and the vector index.
+  - **Backup** — savepoints: what the scheduler keeps, a back-up-now button and restore.
+  - **Maintenance** — scope reclassification, deduplication, and a consistency check plus a repair pass over the graph and the vector index.
+  - **Audit** — the audit log of shared targets: every grant decision on this vault's clients and projects, newest readable first.
 - **Consistency Management** — The graph and the vector index are two stores holding the same records. A read-only check reports every place they disagree, and a repair fixes what has an automatic fix: filling in missing diary titles and timestamps, deleting vector points with no record behind them, re-embedding records with no vector, and pruning links that cross between vaults. Both used to run only at boot and only to the log.
 - **Persistent Sessions** — Login survives a server restart and a container rebuild; sessions live in SQLite on a bind-mounted volume rather than in the cookie, and the plaintext password is no longer stored.
-- **Daily Backups & Restore** — An in-process scheduler writes a vault-wide savepoint (graph + both vector collections) each night, keeps the last `MEM_BACKUP_KEEP`, and Service → Data → Backup & Restore can take one immediately or restore any of them.
+- **Daily Backups & Restore** — An in-process scheduler writes a vault-wide savepoint (graph + both vector collections) each night, keeps the last `MEM_BACKUP_KEEP`, and Service → Backup can take one immediately or restore any of them.
 - **Long-Record Chunking** — A fact or diary entry that runs past the embedding budget is indexed as several vectors, so a query about a detail in the middle of a 40k-char transcription can still find the record. Search collapses a chunk family back to one result and returns the full text.
 - **Lazy-Loaded Lists** — Memories and diary sidebar render in batches of 50 with infinite scroll; calendar has a 📅 jump-to-today button.
 
@@ -444,8 +446,8 @@ are the ones with no database in them.
 ## Backups
 
 The vault writes a **savepoint** every day and keeps the most recent
-`MEM_BACKUP_KEEP` of them. Manage them from **Service → Data → Backup & Restore**,
-which requires the admin account.
+`MEM_BACKUP_KEEP` of them. Manage them from **Service → Backup**, which requires
+the admin account.
 
 - A savepoint holds the whole vault: the graph plus both vector collections. It
   lives in `mem-mcp-data/backup/` on the host (bind-mounted to `/app/backup`).
@@ -549,10 +551,14 @@ which would otherwise be an operation that reports success and changes nothing.
 Every signed-in user can already see the resident models in the sidebar status
 widget; this panel is the admin-only detail and the controls.
 
-### Service → Data
+### Service → Backup
 
-Backups and restores (see above), scope reclassification, deduplication, and the
-consistency tools.
+Backups and restores (see above): the scheduler's savepoints, a back-up-now
+button and restore.
+
+### Service → Maintenance
+
+Scope reclassification, deduplication, and the consistency tools.
 
 The consistency check is **read-only** and reports every place the graph and the
 vector index disagree. Expect the count mismatches to be non-empty and expect
@@ -563,6 +569,12 @@ timestamps, deletes vector points with no record behind them, re-embeds records
 with no vector, and prunes links that cross between vaults. It takes the
 maintenance lock, and it re-embeds records — so run the check first, and read it
 before you press the button.
+
+### Service → Audit
+
+The sharing audit feed: who did what to which shared target, newest first. An
+owner sees only the rows about their own shared targets; the admin reads
+everything, because the Service tab owns the server rather than one vault.
 
 ## Embedding Reliability
 

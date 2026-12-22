@@ -10,7 +10,7 @@ Python suites:
   * the three page layouts are fixed-width columns, and a 360px viewport
     cannot fit them;
   * the iOS zoom guard is a bare font-size that is easy to drop;
-  * the per-pane `100vh` containers trap the page scroll on touch.
+  * the per-pane viewport-height containers trap the page scroll on touch.
 """
 
 import os
@@ -22,6 +22,9 @@ import source_lookup
 # The stylesheet moved out of dashboard.html into its own template, served
 # through the dashboard asset route, so the CSS assertions read it from there.
 STYLESHEET = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "templates", "dashboard.css")
+# Chat ships its own sheet (loaded at runtime through /api/chat/app.css) and
+# repeats the reading-screen height math, so it is read here too.
+CHAT_STYLESHEET = os.path.join(os.path.dirname(STYLESHEET), "chat.css")
 
 # The page is an entry template with partial pages now, so the markup and JS
 # assertions read the whole front end through source_lookup.dashboard_source()
@@ -40,20 +43,25 @@ def _strip_comments(css):
     return re.sub(r"/\*.*?\*/", "", css, flags=re.S)
 
 
-def _media_block(width):
-    """The body of one `@media (max-width: Npx)` block."""
-    m = re.search(r"@media \(max-width: %dpx\) \{" % width, CSS)
+def _media_block(width, css=None):
+    """The body of one `@media (max-width: Npx)` block.
+
+    `css` defaults to the dashboard sheet; the chat sheet has its own copy
+    of the mobile rules and is read through the same parser.
+    """
+    css = CSS if css is None else css
+    m = re.search(r"@media \(max-width: %dpx\) \{" % width, css)
     assert m, f"no @media (max-width: {width}px) block"
     start = m.end()
     depth = 1
     i = start
     while depth:
-        if CSS[i] == "{":
+        if css[i] == "{":
             depth += 1
-        elif CSS[i] == "}":
+        elif css[i] == "}":
             depth -= 1
         i += 1
-    return CSS[start:i - 1]
+    return css[start:i - 1]
 
 
 def _base_css():
@@ -254,14 +262,18 @@ class StackedPaneVisibilityTests(unittest.TestCase):
 
 
 class StatusWidgetLayoutTests(unittest.TestCase):
-    """The status widget sits on the bottom edge of the left rail of four pages.
+    """The status widget mounts once, in the sidebar footer host.
 
-    There is no browser here, so what is pinned is the set of ways it can go
-    wrong silently: pinned to nothing (a rail that is not a flex column, or a
-    widget with no `margin-top: auto`), pinned to a rail that is not the left
-    one, or — the one that costs the whole tab — a strip added *below* the
-    layout, which pushes the page past `height: calc(100vh - 140px)` and makes
-    a three-pane reading screen scroll.
+    The shell has a single status surface now, so the ways it can go wrong
+    silently moved one level up: a host pinned to nothing (no
+    `margin-top: auto`), a host that grows and steals the nav's height, a
+    widget re-added to a page rail (the status renders twice and the rail's
+    own scroller loses height), or the widget becoming a second scroll
+    container.
+
+    The rails themselves are still bounded flex columns for their chip and
+    list scrollers, so those invariants stay pinned here instead of being
+    deleted together with the per-rail widget.
 
     The mobile half is the same zero-basis trap as every other pane, so it is
     checked through the same derived rule rather than by listing the widget.
@@ -275,26 +287,63 @@ class StatusWidgetLayoutTests(unittest.TestCase):
         ".memories-sidebar", ".diary-sidebar", ".graph-sidebar", ".live-sidebar",
         ".clients-sidebar", ".actions-sidebar",
     )
+    _HOST = "#status-widget-host"
     # Markup and stylesheet spell this differently; both are pinned.
-    _WIDGET = ".srv-status"
-    _WIDGET_CLASS = 'class="srv-status"'
+    _WIDGET = ".status-widget"
+    _WIDGET_CLASS = 'class="status-widget'
 
     def setUp(self):
         self.base = _declarations(CSS)
         self.tablet = _declarations(_media_block(900))
 
-    def test_the_widget_is_a_child_of_each_left_rail(self):
-        """Not a sibling strip, and not a child of the scroller.
+    def test_the_source_has_exactly_one_widget(self):
+        """A second copy is the regression this task exists to prevent: the
+        same status renders in two places and one of them can never be seen."""
+        found = SOURCE.count(self._WIDGET_CLASS)
+        self.assertEqual(
+            found, 1,
+            msg=f"expected exactly one .status-widget in the source; found {found}",
+        )
 
-        A widget inside the scrolled element scrolls out of sight on a long
-        list, which for the memories rail is the moment it is least wanted.
-        """
+    def test_the_widget_is_inside_the_sidebar_footer_host(self):
+        foot = self._element_markup("div", "sidebar-foot")
+        self.assertTrue(foot, msg=".sidebar-foot not found in the template")
+        self.assertIn('id="status-widget-host"', foot,
+                      msg="the status host is not in the sidebar footer")
+        host = re.search(r'<div id="status-widget-host">(.*?)</div>', foot, re.S)
+        self.assertTrue(host, msg="#status-widget-host is not a div")
+        self.assertIn(self._WIDGET_CLASS, host.group(1),
+                      msg="the status widget is not inside #status-widget-host")
+        # The footer must be *in* the sidebar: a footer rendered beside it
+        # would not ride in the mobile drawer.
+        sidebar_at = SOURCE.index('<aside id="sidebar"')
+        host_at = SOURCE.index('id="status-widget-host"')
+        self.assertLess(sidebar_at, host_at)
+        self.assertLess(host_at, SOURCE.index('</aside>', sidebar_at),
+                        msg="the status host is outside the sidebar")
+
+    def _element_markup(self, tag, cls):
+        # Bound to the opening line's indentation and tag name, like
+        # _rail_markup: a fixed indent or an assumed <div> would silently
+        # return "" and read as "missing" on a template that has it.
+        m = re.search(
+            r'^( *)<%s class="%s"[^>]*>(.*?)\n\1</%s>' % (tag, re.escape(cls), tag),
+            SOURCE, re.S | re.M,
+        )
+        return m.group(0) if m else ""
+
+    def test_no_widget_lives_in_any_left_rail(self):
+        """The widget moved to the shell; a copy left in a rail renders the
+        status twice and takes height from the rail's own scroller."""
         for rail in self._RAILS:
             with self.subTest(rail=rail):
                 body = self._rail_markup(rail)
                 self.assertTrue(body, msg=f"{rail} not found in the template")
-                self.assertIn(self._WIDGET_CLASS, body,
-                              msg=f"the status widget is not inside {rail}")
+                self.assertNotIn("status-widget", body,
+                                 msg=f"the status widget is back inside {rail}")
+                self.assertNotIn("srv-status", body,
+                                 msg=f"the old per-rail status slot is still "
+                                     f"inside {rail}")
 
     def _rail_markup(self, rail):
         cls = rail[1:]
@@ -312,10 +361,12 @@ class StatusWidgetLayoutTests(unittest.TestCase):
         )
         return m.group(3) if m else ""
 
-    def test_each_rail_is_a_flex_column_so_the_widget_can_pin(self):
-        """Without `display: flex; flex-direction: column` there is no free
-        space for `margin-top: auto` to push against, and the widget renders
-        directly under the content instead of on the bottom edge."""
+    def test_each_rail_is_a_bounded_flex_column(self):
+        """The rail is still a column with `overflow: hidden` for its own
+        scroller, even though the widget no longer pins to it: the chip/list
+        scroller is a child, and a rail that scrolled itself would take that
+        child out of sight. Without a column there is no bounded cross axis
+        for the scroller either."""
         for rail in self._RAILS:
             with self.subTest(rail=rail):
                 decls = _decls(self.base, rail)
@@ -326,16 +377,20 @@ class StatusWidgetLayoutTests(unittest.TestCase):
                               msg=f"{rail} is not hidden, so a pinned widget "
                                   f"cannot be relied on and the rail may grow")
 
-    def test_the_widget_takes_no_flex_space_of_its_own(self):
-        decls = _decls(self.base, self._WIDGET)
-        self.assertTrue(decls.strip(), msg="the widget has no desktop rule")
+    def test_the_host_takes_no_flex_space_of_its_own(self):
+        decls = _decls(self.base, self._HOST)
+        self.assertTrue(decls.strip(), msg="the status host has no desktop rule")
         self.assertIn("flex: 0 0 auto", decls,
-                      msg="a growing widget steals the rail from the list above it")
+                      msg="a growing host steals the nav's height")
+
+    def test_the_host_is_pinned_to_the_sidebar_bottom(self):
+        decls = _decls(self.base, self._HOST)
+        self.assertTrue(decls.strip(), msg="the status host has no desktop rule")
         self.assertIn("margin-top: auto", decls,
-                      msg="without this the widget is not on the bottom edge")
+                      msg="without this the widget is not at the sidebar's bottom edge")
 
     def test_no_strip_is_added_below_any_layout(self):
-        """`calc(100vh - 140px)` leaves no room for a footer under the panes."""
+        """A fixed page budget leaves no room for a footer under the panes."""
         for layout in (".memories-layout", ".diary-layout", ".live-layout"):
             with self.subTest(layout=layout):
                 # Bound to the opening line's own indent, so each layout's own
@@ -359,21 +414,22 @@ class StatusWidgetLayoutTests(unittest.TestCase):
     def test_the_widget_is_not_a_zero_basis_scroll_container(self):
         """The same trap as the panes, in miniature: it must not scroll."""
         decls = _decls(self.base, self._WIDGET)
+        self.assertTrue(decls.strip(), msg="the widget has no desktop rule")
         for basis in ("flex: 1;", "flex: 1 1 0;", "flex: 1 1 0%"):
             self.assertNotIn(basis, decls)
         self.assertNotIn("overflow-y: auto", decls,
-                         msg="the widget scrolls instead of the rail it is pinned to")
+                         msg="the widget scrolls instead of the sidebar")
 
     def test_the_memories_rail_scrolls_on_its_list_not_itself(self):
-        """The rail became `overflow: hidden` so the widget can pin.
+        """The rail is `overflow: hidden` so only the chip list scrolls.
 
-        The scroller moved to `#categories-sidebar`, and it has to move with a
+        The scroller is `#categories-sidebar`, and it has to keep a
         non-zero basis: a zero basis inside the stacked auto-height column
         resolves against nothing, which is the empty-tab bug in miniature.
         """
         rail = _decls(self.base, ".memories-sidebar")
         self.assertNotIn("overflow-y: auto", rail,
-                         msg="the rail is the scroller again, so the widget scrolls away")
+                         msg="the rail is the scroller again, so the chips scroll away")
         chips = _decls(self.base, "#categories-sidebar")
         self.assertTrue(chips.strip(), msg="#categories-sidebar has no rule at all")
         self.assertIn("overflow-y: auto", chips)
@@ -386,15 +442,14 @@ class StatusWidgetLayoutTests(unittest.TestCase):
         """The graph rail took the same shape as the memories rail.
 
         Its chips column is the scroller, on a non-zero basis, and the rail
-        itself is `overflow: hidden` — otherwise the newly pinned widget
-        scrolls away with the chips on a vault with many categories, and on a
-        phone a zero-basis scroller inside the stacked column resolves against
-        nothing at all.
+        itself is `overflow: hidden` — otherwise the chips scroll the rail
+        itself on a vault with many categories, and on a phone a zero-basis
+        scroller inside the stacked column resolves against nothing at all.
         """
         rail = _decls(_declarations(_base_css()), ".graph-sidebar")
         self.assertNotIn("overflow-y: auto", rail,
                          msg="the graph rail is the scroller again, so the "
-                             "status widget scrolls away with the chips")
+                             "chips do not scroll independently")
         chips = _decls(self.base, "#graph-categories-sidebar")
         self.assertTrue(chips.strip(), msg="#graph-categories-sidebar has no rule at all")
         self.assertIn("overflow-y: auto", chips)
@@ -406,9 +461,9 @@ class StatusWidgetLayoutTests(unittest.TestCase):
     def test_the_category_chips_do_not_stretch_to_fill_the_rail(self):
         """The one assertion missing when this broke, and the reason it passed.
 
-        The rail became a flex column so the status widget could pin to its
-        bottom edge, and the chip list was made the scroller with
-        `flex: 1 1 auto`. A *growing* chip list is handed the leftover column
+        The rail is a flex column for its chip list, and the chip list was
+        made the scroller with `flex: 1 1 auto`. A *growing* chip list is
+        handed the leftover column
         height — and `.chips-container` is a wrapping **row** flex container
         whose default `align-items: stretch` matches every chip to its line's
         cross size, so the chips themselves became full-height blocks filling
@@ -426,8 +481,7 @@ class StatusWidgetLayoutTests(unittest.TestCase):
         self.assertEqual(
             grow.group(1), "0",
             msg="the chip list may shrink and scroll but must not claim the "
-                "rail's free space -- the widget's margin-top:auto is the only "
-                f"thing that wants it; got flex: {grow.group(0)}",
+                f"rail's free space; got flex: {grow.group(0)}",
         )
         # Belt and braces: if the list is ever shorter than the space it was
         # given, the lines must pack at the top rather than stretch to fill.
@@ -439,12 +493,12 @@ class StatusWidgetLayoutTests(unittest.TestCase):
         self.assertNotIn("align-items: stretch", chips)
 
     def test_stacked_the_widget_still_renders(self):
-        """Below the breakpoint the rail is a bounded scroller, so the widget
-        is at the end of its content rather than pinned. That is acceptable;
-        being *inside* a `height: 0` box is not, and `flex: 0 0 auto` is what
-        rules that out in a column."""
+        """Below the breakpoint the sidebar is the More drawer, so the widget
+        rides in it. It must not be hidden at the breakpoint, and `flex: 0 0
+        auto` keeps it from being squeezed to zero in the drawer's column."""
+        self.assertNotIn("display: none", _decls(self.tablet, self._HOST))
         self.assertNotIn("display: none", _decls(self.tablet, self._WIDGET))
-        self.assertIn("flex: 0 0 auto", _decls(self.base, self._WIDGET))
+        self.assertIn("flex: 0 0 auto", _decls(self.base, self._HOST))
 
 
 class ClientsActionsFullBleedTests(unittest.TestCase):
@@ -452,9 +506,9 @@ class ClientsActionsFullBleedTests(unittest.TestCase):
 
     Both were still capped `.page` cards at 1100px with no status widget;
     they now follow the same design language as Memories and Diary - a left
-    rail with the server status pinned to its bottom edge (checked by
-    ServerStatusWidgetTests, which walks the rails) and a scrolling main
-    pane that takes the rest of the width.
+    rail (a bounded flex column checked by StatusWidgetLayoutTests) and a
+    scrolling main pane that takes the rest of the width. The server status
+    itself lives once, in the sidebar footer.
     """
 
     _PAGES = ("clients", "actions")
@@ -484,7 +538,7 @@ class ClientsActionsFullBleedTests(unittest.TestCase):
             with self.subTest(layout=layout):
                 decls = _decls(self.base, layout)
                 self.assertIn("display: flex", decls)
-                self.assertIn("height: calc(100vh - 140px)", decls)
+                self.assertIn("height: calc(100dvh", decls)
             with self.subTest(rail=rail):
                 decls = _decls(self.base, rail)
                 self.assertIn("flex-direction: column", decls)
@@ -795,8 +849,8 @@ class MobileBreakpointTests(unittest.TestCase):
                 )
 
     def test_the_per_pane_viewport_height_is_released(self):
-        # calc(100vh - Npx) + overflow-y:auto on every pane means the page
-        # itself cannot scroll on touch.
+        # A dvh-based page budget + overflow-y:auto on every pane means the
+        # page itself cannot scroll on touch.
         for selector in (".memories-layout", ".diary-layout", ".graph-layout"):
             with self.subTest(selector=selector):
                 _assert_declares(
@@ -825,11 +879,15 @@ class MobileBreakpointTests(unittest.TestCase):
         self.assertTrue("overflow-x: clip" in merged, merged)
         self.assertFalse("overflow-x: hidden" in merged, merged)
 
-    def test_tabs_scroll_sideways_instead_of_wrapping(self):
-        _assert_declares(self, self.tablet, ".tabs", "overflow-x: auto",
-                         "five tab buttons do not fit a phone")
-        _assert_declares(self, self.tablet, ".tab-btn", "white-space: nowrap",
-                         "a wrapped tab is a two-line target")
+    def test_the_bottom_bar_shares_its_width_instead_of_wrapping(self):
+        # The tab rail is gone: the phone's navigation is the bottom bar, and
+        # its items share the width in one row rather than scrolling or
+        # wrapping into a wall of buttons.
+        _assert_declares(self, self.tablet, ".bottombar", "display: flex",
+                         "the bottom bar is the phone's primary navigation")
+        _assert_declares(self, self.tablet, ".bottombar .nav-item",
+                         "white-space: nowrap",
+                         "a wrapped item is a two-line target")
 
     def test_chip_rails_go_horizontal(self):
         # The graph sidebar sets flex-direction: column inline, so this needs
@@ -857,6 +915,74 @@ class MobileBreakpointTests(unittest.TestCase):
                          "28px is below the reliable thumb size")
         _assert_declares(self, self.phone, ".item-menu-btn", "min-height: 36px",
                          "the per-card menu button is tiny on touch")
+
+
+class DynamicViewportHeightTests(unittest.TestCase):
+    """Page heights are measured against the shell in dvh, not the old header.
+
+    `calc(100vh - 140px)` was derived from the header the shell replaced: nav,
+    tab rail and page padding that no longer sit above a page. The unit is the
+    second half of the bug: on a phone `vh` is the *largest* viewport --
+    measured with the URL bar hidden -- so while the browser chrome is showing,
+    the bottom of a fixed-height pane sits under it. `dvh` tracks the visible
+    viewport as the chrome comes and goes.
+
+    The shell is the one place that states the viewport height itself, and it
+    states it in dvh too. Every reading screen then derives its height from
+    the same budget. The mobile block releases each layout to `height: auto`
+    (the stacked-pane rules), so this is the desktop rule; on a phone the
+    document scrolls and the fixed bottombar is reserved by #main's
+    padding-bottom instead.
+    """
+
+    LAYOUTS = (".memories-layout", ".diary-layout", ".live-layout",
+               ".clients-layout", ".actions-layout")
+    BUDGET = re.compile(r"height:\s*calc\(100dvh\s*-\s*(\d+)px\)")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.base = _declarations(_base_css())
+        cls.chat = open(CHAT_STYLESHEET, "rb").read().decode("utf-8").replace("\r\n", "\n")
+
+    def test_no_height_is_measured_in_vh(self):
+        # The shell may state the viewport height, but in dvh: a pane sized
+        # from 100vh hides its bottom edge under the browser chrome on a
+        # phone. Comments are stripped -- prose may name the retired unit.
+        for name, css in (("dashboard.css", CSS), ("chat.css", self.chat)):
+            with self.subTest(stylesheet=name):
+                self.assertNotIn("100vh", _strip_comments(css),
+                                 f"{name} still measures a height in vh")
+
+    def test_the_shell_states_the_viewport_in_dvh(self):
+        self.assertIn("min-height: 100dvh", _decls(self.base, ".shell"),
+                      "the shell must track the visible viewport, not the largest one")
+        self.assertIn("height: 100dvh", _decls(self.base, "#sidebar"),
+                      "the desktop rail is viewport-tall; vh overruns it on a phone")
+
+    def test_each_reading_screen_derives_its_height_from_dvh(self):
+        for selector in self.LAYOUTS:
+            with self.subTest(selector=selector):
+                merged = _decls(self.base, selector)
+                self.assertRegex(
+                    merged, self.BUDGET,
+                    f"{selector} is not sized against the shell; got: {merged.strip()!r}")
+        # Chat repeats the math in its own sheet, so it has to move with it.
+        self.assertRegex(
+            self.chat, r"\.chat-layout\s*\{[^}]*" + self.BUDGET.pattern,
+            "chat.css repeats the reading-screen height math")
+
+    def test_every_reading_screen_subtracts_the_same_chrome(self):
+        def budget(selector):
+            found = self.BUDGET.search(_decls(self.base, selector))
+            self.assertIsNotNone(found, f"{selector} has no dvh page budget")
+            return found.group(1)
+
+        budgets = {selector: budget(selector) for selector in self.LAYOUTS}
+        self.assertEqual(
+            len(set(budgets.values())), 1,
+            f"the reading screens sit under the same shell chrome but subtract "
+            f"different budgets: {budgets}",
+        )
 
 
 class GraphTouchTests(unittest.TestCase):
@@ -963,19 +1089,15 @@ class GraphSizeOnMobileTests(unittest.TestCase):
                 )
 
 class ClientFilterOnMobileTests(unittest.TestCase):
-    """The client filter is a child of the tab bar, not of the nav or a sidebar.
+    """The client filter is a content-level row above the pages.
 
-    It is invisible on a phone for a reason no amount of restyling the
-    control itself would fix: `.tabs` becomes a horizontal scroller below
-    900px, and the filter is the *last* flex child of that rail, sitting
-    after every tab button off the right edge of the screen. The
-    scrollbar is hidden, so nothing advertises that it is there -- the
-    markup is present and the control works, it is simply unreachable.
-
-    The fix is to stop the bar being a scroller, wrap it, and give the
-    filter a full-width row of its own. Both halves matter, and the second
-    is the one that is easy to miss: `.cf-panel` is `position: absolute`,
-    so inside a scroller it is clipped to the rail and opens as a sliver.
+    It used to be the last child of the tab rail, which on a phone was a
+    horizontal scroller: the filter sat off the right edge with no
+    scrollbar to advertise it, and its absolutely positioned panel was
+    clipped to the rail. The shell replaced the rail with a sidebar, so the
+    filter now lives in `.page-filter` inside `<main>` -- never inside the
+    navigation -- and these pin the mobile rules that keep it reachable:
+    a full-width row and a panel that is in flow rather than clipped.
     """
 
     @classmethod
@@ -983,38 +1105,31 @@ class ClientFilterOnMobileTests(unittest.TestCase):
         cls.tablet = _declarations(_media_block(900))
         cls.base = _declarations(CSS)
 
-    def test_the_filter_is_a_child_of_the_tab_bar_in_the_markup(self):
-        """Pin the structure the bug depends on.
+    def test_the_filter_is_a_content_row_in_the_markup(self):
+        """Pin the structure the mobile rules depend on.
 
-        If the filter is ever moved out of `.tabs`, the wrapping rules
-        below become inert rather than broken, and the panel rule
-        (position: static) is no longer needed. This test is what makes
-        that change visible instead of silent.
+        If the filter is ever moved back into a navigation surface, the
+        full-width row and the in-flow panel rules become inert rather
+        than broken. This test is what makes that change visible instead
+        of silent.
         """
-        tabs = SOURCE.split('<div class="tabs">')[1].split("</div>\n")[0]
-        self.assertIn('id="cf-wrap"', tabs,
-                      "the client filter should still live inside the tab bar")
-        self.assertIn("cf-bar", tabs,
+        main = SOURCE[SOURCE.index('<main id="main">'):]
+        row = main.split('<div class="page-filter">')[1].split("</div>")[0]
+        self.assertIn('id="cf-wrap"', row,
+                      "the client filter should live in the page filter row")
+        self.assertIn("cf-bar", row,
                       "its wrapper needs the .cf-bar class for the mobile row")
-
-    def test_the_tab_bar_stops_being_a_horizontal_scroller(self):
-        _assert_declares(
-            self, self.tablet, ".tabs", "flex-wrap: wrap",
-            "otherwise the filter is the last thing in a scroller off-screen")
-        _assert_declares(
-            self, self.tablet, ".tabs", "overflow-x: visible",
-            "an absolutely positioned panel is clipped by a scroller")
+        sidebar = SOURCE.split('<aside id="sidebar"')[1].split("</aside>")[0]
+        self.assertNotIn('id="cf-bar"', sidebar,
+                         "the filter is a content control, not navigation")
 
     def test_the_filter_gets_a_full_width_row_of_its_own(self):
-        _assert_declares(
-            self, self.tablet, ".cf-bar", "order: 99",
-            "puts the filter after the tabs on its own wrapped line")
         _assert_declares(
             self, self.tablet, ".cf-bar", "width: 100%",
             "a full-width row rather than a sliver beside the last tab")
         _assert_declares(
             self, self.tablet, ".cf-bar", "margin-left: 0",
-            "the desktop auto margin would fight the wrap")
+            "the desktop auto margin would fight the row")
 
     def test_the_panel_is_in_flow_so_it_is_not_clipped(self):
         _assert_declares(
@@ -1227,7 +1342,7 @@ class DiaryFillsThePageTests(unittest.TestCase):
     always overridden it and `#page-diary` did not. That leaves a gutter on
     both sides.
 
-    The second is the `calc(100vh - Npx)` on the pane. N is the chrome above
+    The second is the `calc(100dvh - Npx)` on the pane. N is the chrome above
     the pane, and the chrome includes this page's own padding — so the two
     defects compound: widen the page but leave N alone and the row is now
     *shorter* than the space it has, showing a dead band at the bottom. There
@@ -1261,8 +1376,8 @@ class DiaryFillsThePageTests(unittest.TestCase):
         """
         def budget(selector):
             merged = _decls(self.base, selector)
-            found = re.search(r"height:\s*calc\(100vh\s*-\s*(\d+)px\)", merged)
-            self.assertIsNotNone(found, f"{selector} has no 100vh budget: {merged!r}")
+            found = re.search(r"height:\s*calc\(100dvh\s*-\s*(\d+)px\)", merged)
+            self.assertIsNotNone(found, f"{selector} has no dvh budget: {merged!r}")
             return int(found.group(1))
 
         self.assertEqual(
@@ -1311,8 +1426,8 @@ class LiveNotesLayoutTests(unittest.TestCase):
     def test_the_live_pane_budget_matches_the_other_reading_screens(self):
         def budget(selector):
             merged = _decls(self.base, selector)
-            found = re.search(r"height:\s*calc\(100vh\s*-\s*(\d+)px\)", merged)
-            self.assertIsNotNone(found, f"{selector} has no 100vh budget: {merged!r}")
+            found = re.search(r"height:\s*calc\(100dvh\s*-\s*(\d+)px\)", merged)
+            self.assertIsNotNone(found, f"{selector} has no dvh budget: {merged!r}")
             return int(found.group(1))
         self.assertEqual(budget(".live-layout"), budget(".memories-layout"),
                          "live notes sits under the same chrome as memories, so a "
@@ -1323,6 +1438,33 @@ class LiveNotesLayoutTests(unittest.TestCase):
                          "an inline display on .live-layout outranks the mobile block")
         self.assertNotIn('<div id="live-pane-transcription" class="live-panel active" style=',
                          SOURCE)
+
+    def test_the_recording_controls_are_inside_the_main_column(self):
+        """The controls must live in .live-main, above the panes it scrolls.
+
+        .live-main owns the fixed-height column: its panes are the scrollers.
+        A control strip moved outside it -- a footer under the layout, say --
+        is clipped by the page budget on desktop and pushed off screen on a
+        phone, so the record buttons silently disappear. Pin the containment
+        and the order (controls before the panes) rather than the styling.
+        """
+        m = re.search(
+            r'^( *)<section class="live-main">(.*?)\n\1</section>', SOURCE, re.S | re.M)
+        self.assertTrue(m, "the .live-main section is missing from the live page")
+        main = m.group(2)
+        self.assertIn('class="live-toolbar"', main,
+                      "the toolbar is outside the main column")
+        self.assertIn('class="live-controls"', main,
+                      "the recording controls are outside the main column")
+        for control in ("live-start-btn", "live-pause-btn", "live-resume-btn",
+                        "live-stop-btn"):
+            with self.subTest(control=control):
+                self.assertIn(f'id="{control}"', main,
+                              f"#{control} is not inside the main column")
+        self.assertLess(main.index('class="live-controls"'),
+                        main.index('id="live-pane-transcription"'),
+                        "the controls must come before the panes, or a long "
+                        "transcript scrolls them away")
 
     def test_the_live_columns_stack_and_release_their_zero_bases(self):
         self.assertIn("flex-direction: column", _decls(self.mobile, ".live-layout"))
@@ -1958,6 +2100,90 @@ class LiveLevelMeterTests(unittest.TestCase):
                           "handler, so one clear covers all three")
         handlers = self._segment("const handlers = {", "await LiveCapture.start(")
         self.assertIn("level: (v) => setLiveVu(v)", handlers)
+
+
+class MobilePolishTests(unittest.TestCase):
+    """The phone chrome: thumb targets, safe areas and the fixed bottom bar.
+
+    None of this is visible without a device: a 40px button still works with
+    a mouse, an env() inset is zero on a desktop, and the bottom bar only
+    covers content once the page scrolls under it.
+    """
+
+    def setUp(self):
+        self.tablet = _declarations(_media_block(900))
+        self.phone = _declarations(_media_block(640))
+
+    def test_nav_and_buttons_meet_the_thumb_floor(self):
+        for selector in (".nav-item", ".btn"):
+            with self.subTest(selector=selector):
+                merged = _decls(self.phone, selector)
+                found = re.search(r"min-height:\s*(\d+)px", merged)
+                self.assertIsNotNone(
+                    found, f"{selector} has no min-height on a phone: {merged!r}")
+                self.assertGreaterEqual(
+                    int(found.group(1)), 44,
+                    f"{selector} is below the 44px thumb floor")
+
+    def test_the_chrome_pads_around_the_safe_area(self):
+        # The topbar sits under the status bar/notch and the bottombar over
+        # the home indicator; without the inset the controls end up half
+        # under the system gesture area. The env() is 0 on a desktop, so the
+        # rule is inert there.
+        for selector, inset in ((".topbar", "safe-area-inset-top"),
+                                (".bottombar", "safe-area-inset-bottom")):
+            with self.subTest(selector=selector):
+                merged = _decls(self.tablet, selector)
+                self.assertIn(f"env({inset})", merged,
+                              f"{selector} ignores {inset}: {merged!r}")
+
+    def test_the_page_content_reserves_the_bottom_bar(self):
+        # The bar is fixed, so it covers the end of the document unless the
+        # page reserves its height. The reservation is on #main, which every
+        # page lives in, and it must grow with the home-indicator inset or
+        # the last rows hide behind the taller bar.
+        merged = _decls(self.tablet, "#main")
+        found = re.search(
+            r"padding-bottom:\s*calc\((\d+)px\s*\+\s*env\(safe-area-inset-bottom\)\)",
+            merged)
+        self.assertIsNotNone(
+            found, f"#main does not reserve the bar plus its safe area: {merged!r}")
+        self.assertGreaterEqual(int(found.group(1)), 44,
+                                "less than one thumb target of clearance")
+
+    def test_the_chat_composer_clears_the_bottom_bar(self):
+        # The composer is sticky at z-index 2 and the bottombar is fixed at
+        # 150: at bottom: 0 the bar paints over the input whenever the
+        # composer reaches the viewport edge. Its offset must match the strip
+        # #main reserves, so the two numbers cannot drift apart.
+        chat = open(CHAT_STYLESHEET, "rb").read().decode("utf-8").replace("\r\n", "\n")
+        composer = _decls(_declarations(_media_block(900, chat)), ".chat-composer")
+        found = re.search(r"bottom:\s*([^;]+);", composer)
+        self.assertIsNotNone(
+            found, f"the mobile composer has no bottom offset: {composer!r}")
+        reserve = re.search(r"padding-bottom:\s*([^;]+);", _decls(self.tablet, "#main"))
+        self.assertIsNotNone(reserve, "the shell no longer reserves the bottom bar")
+        self.assertEqual(
+            found.group(1).strip(), reserve.group(1).strip(),
+            "the composer sits at the bar's edge instead of clearing the strip "
+            "the shell reserves for it")
+        self.assertIn("env(safe-area-inset-bottom)", found.group(1),
+                      "on a home-indicator phone the bar is taller than the plain reservation")
+
+    def test_the_diary_editor_gets_the_width_on_a_phone(self):
+        # 1.5rem of card padding on a 360px phone leaves the editor narrower
+        # than the list it was opened from, and the 250px inline textarea is
+        # a keyhole once the keyboard is up.
+        _assert_declares(self, self.phone, ".diary-editor-card", "padding: .75rem",
+                         "the desktop card padding still eats the editor's width on a phone")
+        merged = _decls(self.phone, "#diary-content")
+        found = re.search(r"min-height:\s*max\((\d+)dvh,\s*(\d+)px\)", merged)
+        self.assertIsNotNone(
+            found, f"the diary textarea keeps its 250px inline height on a phone: {merged!r}")
+        self.assertGreaterEqual(int(found.group(1)), 40,
+                                "the editor is still a keyhole above the keyboard")
+        self.assertGreaterEqual(int(found.group(2)), 250,
+                                "a short landscape phone undercuts the textarea's inline floor")
 
 
 if __name__ == "__main__":

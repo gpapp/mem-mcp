@@ -1,36 +1,184 @@
     :root {
-      --primary: #4f46e5; --primary-light: #eef2ff; --primary-dark: #3730a3;
-      --danger: #ef4444; --danger-light: #fef2f2;
+      color-scheme: light;
+
+      /* Semantic color tokens, light values. Component rules below read
+         colors from these names only; the dark block redefines the same
+         set, so a token added to one block must be added to both. */
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-2: #f1f5f9;
+      --border: #e5e7eb;
+      --border-strong: #cbd5e1;
+      --text: #111827;
+      --muted: #6b7280;
+      --primary: #4f46e5;
+      --primary-soft: #eef2ff;
+      --on-primary: #ffffff;
+      --on-primary-soft: rgba(255,255,255,.15);
+      --accent: #6366f1;
+      --accent-soft: rgba(99,102,241,.12);
+      --danger: #ef4444;
+      --danger-soft: #fef2f2;
       --success: #10b981;
-      --bg: #f8fafc; --surface: #ffffff;
-      --border: #e5e7eb; --text: #111827; --muted: #6b7280;
-      --radius: 10px; --shadow: 0 1px 3px rgba(0,0,0,.08);
+      --warning: #d97706;
+      /* Text-safe variants of the two status colors: the paint colors above
+         are meant for dots, borders and bars, and as ink on --surface-2 they
+         sit at ~2.3:1/~2.9:1. These clear 4.5:1. */
+      --success-ink: #047857;
+      --warning-ink: #92400e;
+      --focus-ring: rgba(79,70,229,.4);
+      --overlay: rgba(0,0,0,.45);
+      --inverse-bg: #1f2937;
+      --inverse-text: #f3f4f6;
+      /* Graph is drawn on a canvas and cannot resolve vars() itself, so
+         graph.js reads these back through getComputedStyle. Edges read
+         --muted and labels --text (both readable on --surface in either
+         theme); diary nodes need their own pair. */
+      --graph-diary-bg: #fbbf24;
+      --graph-diary-border: #b45309;
+
+      /* Shape and motion. */
+      --radius-sm: 6px;
+      --radius-md: 8px;
+      --radius-lg: 12px;
+      --shadow-1: 0 1px 3px rgba(0,0,0,.08);
+      --shadow-2: 0 4px 12px rgba(0,0,0,.15);
+      --ease: ease;
+      --dur: .12s;
+
+      /* Aliases kept for styles that predate the token set (chat.css
+         reuses these names); new rules use the tokens above. */
+      --primary-light: var(--primary-soft);
+      --primary-dark: #3730a3;
+      --danger-light: var(--danger-soft);
+      --radius: var(--radius-md);
+    }
+
+    [data-theme="dark"] {
+      color-scheme: dark;
+
+      --bg: #141418;
+      --surface: #1d1d24;
+      --surface-2: #26262f;
+      --border: #34343f;
+      --border-strong: #4b4b58;
+      --text: #ece9e2;
+      --muted: #a1a1aa;
+      --primary: #818cf8;
+      --primary-soft: #2a2a45;
+      --on-primary: #14142b;
+      --on-primary-soft: rgba(255,255,255,.15);
+      --accent: #a5b4fc;
+      --accent-soft: rgba(165,180,252,.16);
+      --danger: #f87171;
+      --danger-soft: #3a2020;
+      --success: #34d399;
+      --warning: #fbbf24;
+      --success-ink: #34d399;
+      --warning-ink: #fbbf24;
+      --focus-ring: rgba(129,140,248,.55);
+      --overlay: rgba(0,0,0,.62);
+      /* The toast is the page inverted, and in dark that means a surface
+         *lifted* off the charcoal page, not a darker one: #0b0b10 sat below
+         --bg and the toast sank into the background. */
+      --inverse-bg: #3f3f4a;
+      --inverse-text: #e5e7eb;
+      --graph-diary-bg: #fbbf24;
+      --graph-diary-border: #f59e0b;
+
+      --radius-sm: 6px;
+      --radius-md: 8px;
+      --radius-lg: 12px;
+      --shadow-1: 0 1px 3px rgba(0,0,0,.4);
+      --shadow-2: 0 4px 14px rgba(0,0,0,.5);
+      --ease: ease;
+      --dur: .12s;
+
+      --primary-light: var(--primary-soft);
+      --primary-dark: #6366f1;
+      --danger-light: var(--danger-soft);
+      --radius: var(--radius-md);
     }
     *, *::before, *::after { box-sizing: border-box; }
     body { margin: 0; font-family: 'Inter', sans-serif; background: var(--bg); color: var(--text); }
 
-    /* ── Nav ── */
-    nav {
-      background: var(--primary); color: #fff;
-      padding: .9rem 1.5rem; display: flex; align-items: center;
-      justify-content: space-between; position: sticky; top: 0; z-index: 100;
-      box-shadow: 0 2px 8px rgba(79,70,229,.35);
+    /* ── Shell ──
+       One navigation DOM for two layouts: the sidebar is the desktop rail
+       and the mobile drawer; the topbar and bottombar are mobile chrome.
+       These are the desktop rules, and the 900px block inverts them.
+       Heights here are literal pixels rather than new tokens: the token
+       blocks are theme values and the two themes must keep identical sets.
+       `dvh`, not `vh`: on a phone vh is the largest viewport (URL bar
+       hidden), so the shell would run under the browser chrome while it is
+       shown; dvh tracks what is actually visible. */
+    .shell { display: flex; min-height: 100dvh; }
+    #main { flex: 1; min-width: 0; }
+    #sidebar {
+      position: sticky; top: 0; z-index: 200;
+      width: 220px; flex: 0 0 220px; height: 100dvh;
+      display: flex; flex-direction: column;
+      background: var(--surface); border-right: 1px solid var(--border);
+      overflow: hidden;
     }
-    nav h1 { margin: 0; font-size: 1.15rem; font-weight: 700; letter-spacing: -.3px; }
-    nav h1 a { color: inherit; text-decoration: none; }
-    nav h1 a:hover { text-decoration: underline; }
-    #user-badge { font-size: .82rem; opacity: .9; background: rgba(255,255,255,.15);
-                  padding: .2rem .7rem; border-radius: 99px; }
+    .sidebar-head { display: flex; align-items: center; gap: .5rem;
+                    padding: .9rem 1rem; border-bottom: 1px solid var(--border); }
+    .brand { flex: 1; min-width: 0; font-size: 1.05rem; font-weight: 700;
+             letter-spacing: -.3px; color: var(--text); text-decoration: none;
+             white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .brand:hover { color: var(--primary); }
+    .icon-btn { display: inline-flex; align-items: center; justify-content: center;
+                min-width: 2rem; min-height: 2rem;
+                border: none; background: none; color: var(--muted); cursor: pointer;
+                border-radius: var(--radius-sm); padding: .3rem .4rem;
+                font-size: .95rem; line-height: 1;
+                transition: background var(--dur) var(--ease), color var(--dur) var(--ease); }
+    .icon-btn:hover { background: var(--surface-2); color: var(--text); }
+    .icon-btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+    #sidebar-close { display: none; flex: 0 0 auto; }
+    .nav-groups { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: .75rem .6rem; }
+    .nav-group + .nav-group { margin-top: 1rem; }
+    .nav-label { font-size: .68rem; font-weight: 700; text-transform: uppercase;
+                 letter-spacing: .08em; color: var(--muted); padding: .25rem .6rem .4rem; }
+    .nav-item { display: flex; align-items: center; gap: .55rem; width: 100%;
+                padding: .5rem .6rem; margin: 0 0 .15rem;
+                border: none; border-radius: var(--radius-sm); background: none;
+                color: var(--text); font: 500 .88rem 'Inter', sans-serif;
+                text-align: left; cursor: pointer; white-space: nowrap;
+                transition: background var(--dur) var(--ease); }
+    .nav-item:hover { background: var(--surface-2); }
+    .nav-item.active { background: var(--primary-soft); color: var(--primary); font-weight: 600; }
+    .sidebar-foot { border-top: 1px solid var(--border); padding: .6rem;
+                    display: flex; flex-direction: column; gap: .45rem; }
+    /* The single status widget mounts here. The host takes no flex space of
+       its own and is pushed to the bottom edge of the sidebar footer. */
+    #status-widget-host { flex: 0 0 auto; margin-top: auto; }
+    .sidebar-foot-row { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
+    #user-badge { font-size: .78rem; color: var(--muted); background: var(--surface-2);
+                  padding: .15rem .55rem; border-radius: 99px; }
+    .topbar, .bottombar { display: none; }
+    #sidebar-backdrop { display: none; }
 
-    /* ── Tabs ── */
-    .tabs { display: flex; gap: .25rem; padding: 1rem 1.5rem .25rem;
-            border-bottom: 2px solid var(--border); background: var(--surface); }
-    .tab-btn { padding: .5rem 1.1rem; border: none; background: none; cursor: pointer;
-               font: 500 .9rem 'Inter', sans-serif; color: var(--muted); border-radius: 6px 6px 0 0;
-               transition: all .15s; }
-    .tab-btn.active { color: var(--primary); background: var(--primary-light);
-                      border-bottom: 2px solid var(--primary); margin-bottom: -2px; }
-    .tab-btn:hover:not(.active) { background: var(--bg); }
+    /* Theme toggle. Both buttons share this styling and differ only in
+       content: the compact one (icon only) belongs to the mobile topbar, the
+       labeled one to the desktop sidebar footer, so each surface shows one.
+       The 900px media block swaps which. */
+    .theme-toggle {
+      display: inline-flex; align-items: center; gap: .4rem;
+      border: 1px solid var(--border); background: var(--surface-2);
+      color: var(--text); border-radius: 99px; cursor: pointer;
+      font: 500 .8rem 'Inter', sans-serif; padding: .35rem .75rem;
+      transition: background var(--dur) var(--ease);
+    }
+    .theme-toggle:hover { background: var(--border); }
+    .theme-toggle:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+    .theme-toggle-icon { font-size: .95rem; line-height: 1; }
+    .theme-toggle-compact { display: none; padding: .35rem .5rem; }
+    .theme-toggle-labeled { align-self: flex-start; }
+
+    /* ── Client filter row ──
+       The filter is a content-level control above the pages, not part of the
+       navigation: it filters what the pages list. */
+    .page-filter { display: flex; align-items: center; padding: .6rem 1rem 0; }
 
     /* ── Layout ── */
     .page { display: none; padding: 1.5rem; max-width: 1100px; margin: 0 auto; }
@@ -57,7 +205,17 @@
        server status pinned to it and a main pane that takes the rest of the
        width, instead of a centred card column. */
     #page-clients, #page-actions { max-width: none; padding: .75rem 1rem; }
-    .live-layout { display: flex; gap: 1rem; height: calc(100vh - 140px); min-height: 500px; }
+    /* The page budget, shared by every reading screen below: the dynamic
+       viewport minus the chrome that actually sits above a layout. On
+       desktop the shell has no topbar or bottombar (the sidebar is beside
+       the content, not above it), so the chrome is the client-filter row
+       (~40px: .6rem top padding + the .cf-btn row + .25rem bar padding)
+       plus a full-bleed page's own vertical padding (2 x .75rem = 24px).
+       That measures ~64.5px, rounded up to 65 so a sub-pixel can never
+       raise a scrollbar. Below 900px each layout is released to
+       `height: auto`: the document scrolls, the topbar is in flow, and the
+       fixed bottombar is reserved by #main's padding-bottom instead. */
+    .live-layout { display: flex; gap: 1rem; height: calc(100dvh - 65px); min-height: 500px; }
     .live-sidebar { width: 250px; flex-shrink: 0; background: var(--surface);
                     border: 1px solid var(--border); border-radius: var(--radius);
                     display: flex; flex-direction: column; overflow: hidden; }
@@ -85,13 +243,13 @@
        already selected (the live toolbar, or a client card's edit row) rather
        than in a settings page that would need its own client picker and could
        drift from the one the recording uses. */
-    .lc-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.45);
+    .lc-overlay { position: fixed; inset: 0; background: var(--overlay);
       display: none; align-items: center; justify-content: center;
       z-index: 60; padding: 1rem; }
     .lc-overlay.open { display: flex; }
-    .lc-panel { background: #fff; border-radius: 10px; width: 100%; max-width: 640px;
+    .lc-panel { background: var(--surface); border-radius: 10px; width: 100%; max-width: 640px;
       max-height: 85vh; overflow-y: auto; padding: 1rem 1.1rem;
-      box-shadow: 0 12px 40px rgba(0,0,0,.3); }
+      box-shadow: var(--shadow-2); }
     .lc-head { display: flex; align-items: center; gap: .5rem; margin-bottom: .5rem; }
     .lc-head h3 { margin: 0; font-size: 1rem; flex: 1; }
     .lc-add { display: flex; gap: .4rem; flex-wrap: wrap; margin: .6rem 0; }
@@ -99,12 +257,12 @@
     .lc-list { border-top: 1px solid var(--border); }
     .lc-row { display: flex; align-items: center; gap: .4rem; padding: .35rem 0;
       border-bottom: 1px solid var(--border); font-size: .9rem; }
-    .lc-wrong { font-family: ui-monospace, SFMono-Regular, monospace; color: #b4453f; }
+    .lc-wrong { font-family: ui-monospace, SFMono-Regular, monospace; color: var(--danger); }
     .lc-right { font-family: ui-monospace, SFMono-Regular, monospace; font-weight: 600; }
     .lc-arrow { opacity: .5; }
     .lc-spacer { flex: 1; }
     .lc-note { font-size: .82rem; color: var(--muted); margin: .3rem 0 .5rem; }
-    .lc-preview { font-size: .85rem; background: rgba(0,0,0,.04);
+    .lc-preview { font-size: .85rem; background: var(--surface-2);
       border-radius: 6px; padding: .5rem .6rem; margin-top: .6rem; white-space: pre-wrap; }
     .lc-actions { display: flex; gap: .4rem; flex-wrap: wrap; margin-top: .8rem; }
     .live-state { font-size: .8rem; color: var(--muted); flex-basis: 100%; }
@@ -130,7 +288,7 @@
     .live-reconstructed-transcript { flex: 1; overflow-y: auto; padding: .75rem;
                                       min-height: 0; white-space: pre-wrap;
                                       overflow-wrap: anywhere; font-size: .9rem; }
-    .live-pending-raw { color: #9ca3af; }
+    .live-pending-raw { color: var(--muted); }
     .live-transcript-state { padding: .35rem .75rem; font-size: .78rem;
                              color: var(--muted); }
     .live-transcript-state:empty { display: none; }
@@ -157,7 +315,7 @@
                        font-size: .82rem; margin-bottom: .6rem; white-space: pre-line; }
     .live-job-banner.show { display: block; }
     .live-job-banner.warn { background: var(--primary-light); color: var(--text); }
-    .live-job-banner.error { background: #fee; color: var(--danger); }
+    .live-job-banner.error { background: var(--danger-soft); color: var(--danger); }
     .live-note-empty { color: var(--muted); font-size: .9rem; }
 
     /* ── Service sub-tabs ──
@@ -168,6 +326,10 @@
        panels would stop responding to the class the moment one was set. */
     .service-panel { display: none; }
     .service-panel.active { display: block; }
+    /* Five sub-tabs do not fit one phone row. The toggle hides its overflow,
+       so wrapping is what keeps Backup, Maintenance and Audit reachable
+       instead of clipped off the right edge. */
+    .service-tabs { flex-wrap: wrap; }
 
     /* ── Deduplication Page ── */
     .dedup-toolbar { display: flex; gap: .75rem; align-items: flex-end; flex-wrap: wrap; }
@@ -190,7 +352,7 @@
        three-pane layout scroll (the same rule the status strip follows). */
     .fact-dedup-overlay { position: fixed; inset: 0; z-index: 1200; display: flex;
                           align-items: flex-start; justify-content: center;
-                          background: rgba(15,23,42,.55); padding: 2rem 1rem;
+                          background: var(--overlay); padding: 2rem 1rem;
                           overflow-y: auto; }
     .fact-dedup-box { background: var(--surface); border: 1px solid var(--border);
                       border-radius: var(--radius); width: 100%; max-width: 860px;
@@ -201,11 +363,11 @@
     /* ---- share modal ---------------------------------------------------- */
     .share-overlay { position: fixed; inset: 0; z-index: 9999; display: flex;
                      align-items: center; justify-content: center;
-                     background: rgba(0,0,0,.45); padding: 1rem; }
+                     background: var(--overlay); padding: 1rem; }
     .share-overlay[hidden] { display: none; }
     .share-modal { background: var(--surface); color: var(--text);
                    border: 1px solid var(--border); border-radius: 12px;
-                   box-shadow: 0 12px 40px rgba(0,0,0,.3);
+                   box-shadow: var(--shadow-2);
                    width: min(620px, 100%); max-height: min(86vh, 760px);
                    display: flex; flex-direction: column; }
     .share-modal-head { display: flex; align-items: center; gap: .5rem;
@@ -227,8 +389,8 @@
                         flex: 0 0 auto; }
     .share-status { flex: 1 1 auto; font-size: .8rem; color: var(--muted);
                     overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .share-status.err { color: #b91c1c; white-space: normal; }
-    .share-status.ok  { color: #15803d; }
+    .share-status.err { color: var(--danger); white-space: normal; }
+    .share-status.ok  { color: var(--success); }
     .share-section { border-top: 1px solid var(--border); padding: .9rem 0 .3rem; }
     .share-section:first-child { border-top: none; }
     .share-section h4 { margin: 0 0 .55rem; font-size: .85rem;
@@ -259,17 +421,23 @@
 
     /* ── Cards & forms ── */
     .card { background: var(--surface); border: 1px solid var(--border);
-            border-radius: var(--radius); padding: 1.25rem; box-shadow: var(--shadow); }
+            border-radius: var(--radius-md); padding: 1.25rem; }
     .card + .card { margin-top: 1rem; }
-    input, textarea, select {
+    input, textarea, select, .input {
       width: 100%; padding: .55rem .8rem; border: 1px solid var(--border);
-      border-radius: 7px; font: .9rem 'Inter', sans-serif; color: var(--text);
-      background: var(--bg); transition: border .15s;
+      border-radius: var(--radius-md); font: .9rem 'Inter', sans-serif; color: var(--text);
+      background: var(--bg);
+      transition: border-color var(--dur) var(--ease), background var(--dur) var(--ease);
     }
-    input:focus, textarea:focus, select:focus {
-      outline: none; border-color: var(--primary); background: #fff;
+    input:focus, textarea:focus, select:focus, .input:focus {
+      outline: none; border-color: var(--primary); background: var(--surface);
+      box-shadow: 0 0 0 3px var(--focus-ring);
     }
     textarea { resize: vertical; min-height: 100px; }
+    /* A label + control stack. The class is the shared shape; the control
+       inside may be an input, a select or a textarea. */
+    .field { display: flex; flex-direction: column; gap: .3rem; margin-bottom: .75rem; }
+    .field > label { margin-bottom: 0; }
 
     /* Markdown editor: a toolbar + Write/Preview pair around a plain
        textarea. The textarea stays the source of truth — every save path
@@ -294,16 +462,93 @@
     label { display: block; font-size: .8rem; font-weight: 600; color: var(--muted);
             margin-bottom: .3rem; text-transform: uppercase; letter-spacing: .5px; }
 
-    /* ── Buttons ── */
-    .btn { padding: .5rem 1rem; border: none; border-radius: 7px; cursor: pointer;
-           font: 600 .85rem 'Inter', sans-serif; transition: all .15s; white-space: nowrap; }
-    .btn-primary { background: var(--primary); color: #fff; }
-    .btn-primary:hover { background: var(--primary-dark); }
-    .btn-ghost { background: var(--bg); color: var(--muted); border: 1px solid var(--border); }
-    .btn-ghost:hover { background: var(--border); }
-    .btn-danger { background: var(--danger-light); color: var(--danger); }
-    .btn-danger:hover { background: #fca5a5; }
-    .btn-sm { padding: .3rem .65rem; font-size: .78rem; }
+    /* ── Buttons ──
+       One base shape, four intents, one size modifier. Every value comes
+       from the token blocks so both themes restyle together. */
+    .btn { display: inline-flex; align-items: center; justify-content: center; gap: .35rem;
+           padding: .5rem .9rem; border: 1px solid var(--border);
+           border-radius: var(--radius-md); background: var(--surface-2);
+           color: var(--text); cursor: pointer;
+           font: 600 .85rem 'Inter', sans-serif; white-space: nowrap;
+           transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease),
+                       color var(--dur) var(--ease); }
+    .btn:hover { background: var(--border); }
+    .btn:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+    .btn:disabled, .btn[disabled] { opacity: .55; cursor: not-allowed; }
+    .btn-primary { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+    .btn-primary:hover { background: var(--primary-dark); border-color: var(--primary-dark); }
+    .btn-ghost { background: transparent; color: var(--muted); border-color: var(--border); }
+    .btn-ghost:hover { background: var(--surface-2); color: var(--text); }
+    .btn-danger { background: var(--danger-soft); color: var(--danger); border-color: var(--danger); }
+    .btn-danger:hover { background: var(--danger); color: var(--on-primary); }
+    .btn-sm { padding: .3rem .65rem; font-size: .78rem; border-radius: var(--radius-sm); }
+
+    /* ── Shared component vocabulary ──
+       The classes every page builds its UI from. Later redesign tasks consume
+       these names, so they are the stable API of this stylesheet. */
+
+    /* Badges: a compact state word beside a name. */
+    .badge { display: inline-flex; align-items: center; gap: .25rem;
+             padding: .1rem .45rem; border: 1px solid var(--border);
+             border-radius: var(--radius-sm); background: var(--surface-2);
+             color: var(--muted); font-size: .7rem; font-weight: 600;
+             line-height: 1.4; white-space: nowrap; }
+    .badge-accent { background: var(--primary-soft); color: var(--primary); border-color: var(--primary); }
+    .badge-success { background: var(--surface-2); color: var(--success-ink); border-color: var(--success); }
+    .badge-warning { background: var(--surface-2); color: var(--warning-ink); border-color: var(--warning); }
+    .badge-danger { background: var(--danger-soft); color: var(--danger); border-color: var(--danger); }
+
+    /* Tables: the plain data grid used by the sharing and register panels. */
+    .table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+    .table th, .table td { padding: .45rem .6rem; text-align: left; vertical-align: top;
+                          border-bottom: 1px solid var(--border); }
+    .table th { color: var(--muted); font-size: .7rem; font-weight: 700;
+                text-transform: uppercase; letter-spacing: .05em; }
+    .table tbody tr:hover td { background: var(--surface-2); }
+
+    /* Overlay + modal: a dialog is a centred .modal inside a full-screen
+       .overlay. [hidden] is explicit because `hidden` loses to `display:flex`
+       on a styled element otherwise. */
+    .overlay { position: fixed; inset: 0; z-index: 1000; display: flex;
+               align-items: center; justify-content: center; padding: 1rem;
+               background: var(--overlay); }
+    .overlay[hidden] { display: none; }
+    .modal { display: flex; flex-direction: column; width: min(620px, 100%);
+             max-height: min(86dvh, 760px); background: var(--surface); color: var(--text);
+             border: 1px solid var(--border); border-radius: var(--radius-lg);
+             box-shadow: var(--shadow-2); overflow: hidden; }
+    .modal-head { display: flex; align-items: center; gap: .5rem; padding: .9rem 1rem;
+                  border-bottom: 1px solid var(--border); }
+    .modal-body { padding: 1rem; overflow-y: auto; min-height: 0; }
+    .modal-foot { display: flex; align-items: center; justify-content: flex-end; gap: .75rem;
+                  padding: .75rem 1rem; border-top: 1px solid var(--border); background: var(--bg); }
+
+    /* Menu popover - the `...` row action (Clients opens one per row).
+       API: .menu is the floating panel (positioned by JS and shown/hidden
+       with the [hidden] attribute); .menu-btn is the trigger;
+       .menu-item is one action row (.danger for destructive ones);
+       .menu-sep is a divider; .menu-label is a small caption. */
+    .menu { position: fixed; z-index: 1200; min-width: 180px; padding: .25rem;
+            background: var(--surface); border: 1px solid var(--border);
+            border-radius: var(--radius-md); box-shadow: var(--shadow-2); }
+    .menu[hidden] { display: none; }
+    .menu-label { padding: .3rem .6rem; color: var(--muted); font-size: .68rem;
+                  font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
+    .menu-item { display: flex; align-items: center; gap: .5rem; width: 100%;
+                 padding: .5rem .6rem; border: none; border-radius: var(--radius-sm);
+                 background: none; color: var(--text); cursor: pointer;
+                 font: 500 .85rem 'Inter', sans-serif; text-align: left;
+                 transition: background var(--dur) var(--ease), color var(--dur) var(--ease); }
+    .menu-item:hover { background: var(--surface-2); }
+    .menu-item.danger { color: var(--danger); }
+    .menu-item.danger:hover { background: var(--danger-soft); }
+    .menu-sep { height: 1px; margin: .25rem 0; background: var(--border); }
+    .menu-btn { display: inline-flex; align-items: center; justify-content: center;
+                min-width: 2rem; min-height: 2rem; padding: .2rem .45rem;
+                border: 1px solid transparent; border-radius: var(--radius-sm);
+                background: none; color: var(--muted); cursor: pointer;
+                transition: background var(--dur) var(--ease), color var(--dur) var(--ease); }
+    .menu-btn:hover { background: var(--surface-2); color: var(--text); }
 
     /* ── Memory list ── */
     .category-header {
@@ -359,13 +604,13 @@
     .add-fact-form { display: flex; flex-direction: column; gap: .65rem; }
     .tag-badge { display: inline-block; background: var(--primary-light); color: var(--primary); font-size: .7rem; font-weight: 600;
                 padding: .1rem .4rem; border-radius: 4px; margin-right: .3rem; margin-top: .4rem; }
-.link-badge { display: inline-flex; align-items: center; gap: 2px; background: #fffbeb; color: #b45309; border: 1px solid #fde68a; font-size: .7rem; font-weight: 600;
+.link-badge { display: inline-flex; align-items: center; gap: 2px; background: var(--surface-2); color: var(--warning); border: 1px solid var(--warning); font-size: .7rem; font-weight: 600;
                   padding: .1rem .3rem; border-radius: 4px; margin-right: .3rem; margin-top: .4rem; }
     .link-badge .link-content { margin-right: 2px; }
     .link-action-btn { background: none; border: none; cursor: pointer; padding: 0; font-size: .7rem; opacity: 0.6; }
     .link-action-btn:hover { opacity: 1; }
-    .link-edit-form { display: inline-flex; align-items: center; gap: 4px; background: #fffbeb; border: 1px solid #fde68a; padding: .2rem .4rem; border-radius: 4px; margin-right: .3rem; margin-top: .4rem; }
-    .link-edit-form input { padding: .15rem .3rem; border: 1px solid #fde68a; border-radius: 3px; font-size: .7rem; width: 100px; }
+    .link-edit-form { display: inline-flex; align-items: center; gap: 4px; background: var(--surface-2); border: 1px solid var(--warning); padding: .2rem .4rem; border-radius: 4px; margin-right: .3rem; margin-top: .4rem; }
+    .link-edit-form input { padding: .15rem .3rem; border: 1px solid var(--warning); border-radius: 3px; font-size: .7rem; width: 100px; }
     .link-edit-form button { background: none; border: none; cursor: pointer; padding: 0; font-size: .7rem; }
 
     /* ── Diary scope chips (inline click-to-edit) ── */
@@ -377,10 +622,10 @@
     .scope-chip--client:hover { color: var(--primary); }
     .scope-chip--project { color: var(--muted); }
     .scope-chip--project:hover { color: var(--primary); }
-    .scope-chip--relevant { background: #fffbeb; border-color: #fde68a; color: #b45309; padding-right: .25rem; cursor: default; }
-    .scope-chip--relevant:hover { background: #fffbeb; border-color: #fcd34d; color: #b45309; }
+    .scope-chip--relevant { background: var(--surface-2); border-color: var(--warning); color: var(--warning); padding-right: .25rem; cursor: default; }
+    .scope-chip--relevant:hover { background: var(--surface-2); border-color: var(--warning); color: var(--warning); }
     .scope-chip-remove { background: none; border: none; cursor: pointer; font-size: .85rem; padding: 0 0 0 .2rem;
-      color: #b45309; opacity: .65; line-height: 1; }
+      color: var(--warning); opacity: .65; line-height: 1; }
     .scope-chip-remove:hover { opacity: 1; }
     .scope-chip--add { border-style: dashed; color: var(--muted); font-size: .82rem; padding: .15rem .4rem; }
     .scope-chip--add:hover { border-color: var(--primary); color: var(--primary); background: var(--primary-light); }
@@ -394,10 +639,22 @@
     .markdown-body ul li:has(> input[type="checkbox"]) { list-style: none; margin-left: -1.4rem; display: flex; align-items: flex-start; gap: 0.6rem; margin-bottom: 0.4rem; width: 100%; }
     .markdown-body ul li > input[type="checkbox"] { margin-top: 0.3rem; flex-shrink: 0; accent-color: var(--primary); width: 1.1rem; height: 1.1rem; cursor: pointer; }
     .markdown-body ul li > span, .markdown-body ul li > div { flex-grow: 1; word-break: break-word; line-height: 1.5; }
-    .empty { color: var(--muted); font-size: .9rem; padding: 2rem 0; text-align: center; }
+    .empty { color: var(--muted); font-size: .9rem; line-height: 1.5; padding: 2rem 0; text-align: center; }
+
+    /* Inline svg icons (partials/icons.html for the templates, core.js icon()
+       for the renderers): the svg carries its own 20px size, the ink is
+       currentColor, so a theme only has to set the text color. */
+    .icon { flex: none; vertical-align: -0.125em; }
+
+    /* Shared empty state: muted ink, an optional decorative icon and an
+       optional hint, instead of each list inventing its own muted paragraph. */
+    .empty-state { display: flex; flex-direction: column; align-items: center; gap: .4rem; padding: 2rem 1rem; color: var(--muted); text-align: center; }
+    .empty-state .icon { opacity: .65; }
+    .empty-state p { margin: 0; font-size: .9rem; line-height: 1.5; }
+    .empty-state .empty-state-hint { font-size: .8rem; opacity: .85; }
 
     /* ── Memories Page Layout ── */
-    .memories-layout { display: flex; gap: 1rem; height: calc(100vh - 140px); min-height: 500px; }
+    .memories-layout { display: flex; gap: 1rem; height: calc(100dvh - 65px); min-height: 500px; }
     .memories-sidebar { width: 180px; flex-shrink: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; display: flex; flex-direction: column; }
     /* The categories list is what scrolls, so the status widget can sit on the
        bottom edge instead of scrolling away with the chips. `0 1 auto` and not
@@ -419,7 +676,7 @@
        Diary. The left rail holds the page label, its note and the server
        status widget pinned to the bottom edge; the main pane scrolls on its
        own so the rail never moves with the list. */
-    .clients-layout, .actions-layout { display: flex; gap: 1rem; height: calc(100vh - 140px); min-height: 500px; }
+    .clients-layout, .actions-layout { display: flex; gap: 1rem; height: calc(100dvh - 65px); min-height: 500px; }
     .clients-sidebar, .actions-sidebar { width: 200px; flex-shrink: 0; background: var(--surface);
       border: 1px solid var(--border); border-radius: var(--radius);
       overflow: hidden; display: flex; flex-direction: column; }
@@ -433,13 +690,119 @@
        own margin on top of it. */
     .clients-main > .card + .card, .actions-main > .card + .card { margin-top: 0; }
 
+    /* Actions: one card holds the composer row and the commitment register.
+       Every piece is a class because an inline style would outrank these
+       themed rules at any specificity. */
+    .actions-card { display: flex; flex-direction: column; gap: .9rem; }
+    .actions-card-head { display: flex; flex-direction: column; gap: .15rem; }
+    .actions-card-title { margin: 0; font-size: 1rem; font-weight: 700; }
+    .actions-card-note { margin: 0; color: var(--muted); font-size: .82rem; line-height: 1.4; }
+    .actions-composer { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+    /* The base input rule is width: 100%; a composer control sizes to content. */
+    .actions-composer input { width: auto; }
+    .actions-composer-text { flex: 1 1 220px; max-width: 320px; }
+    .actions-composer-owner { flex: 0 1 140px; max-width: 140px; }
+    .actions-composer-due { flex: 0 0 auto; max-width: 150px; }
+    /* The register table (Actions tab) and the compact register rows (client
+       panel) are rendered by briefing_actions.js; these classes are the
+       renderer's whole visual contract, so no inline style is needed there. */
+    .actions-list { min-width: 0; }
+    .actions-register { width: 100%; border-collapse: collapse; font-size: .85rem; }
+    .actions-register th, .actions-register td { padding: .4rem .5rem; }
+    .actions-register th { color: var(--muted); font-size: .7rem; font-weight: 700;
+      text-transform: uppercase; letter-spacing: .05em; }
+    .actions-register thead tr { text-align: left;
+      border-bottom: 1px solid var(--border); }
+    .actions-register-row { border-bottom: 1px solid var(--border); }
+    .actions-register-row:hover td { background: var(--surface-2); }
+    .actions-register-nowrap { white-space: nowrap; }
+    .actions-register-end { text-align: right; }
+    .action-due { white-space: nowrap; }
+    .action-due.is-overdue { color: var(--danger); font-weight: 600; }
+    .action-btn { padding: .1rem .4rem; font-size: .7rem; }
+
+    /* Clients master-detail: the sidebar is the searchable master list, the
+       main pane is the selected client's detail. */
+    .clients-sidebar { width: 250px; }
+    .clients-sidebar-tools { display: flex; flex-direction: column; gap: .4rem;
+      padding: .6rem .75rem; border-bottom: 1px solid var(--border); }
+    .clients-sidebar-tools input { font-size: .82rem; }
+    .client-create { display: flex; gap: .4rem; }
+    .client-create input { flex: 1; min-width: 0; }
+    #client-list { flex: 1 1 auto; min-height: 0; overflow-y: auto;
+      padding: .4rem; display: flex; flex-direction: column; gap: .1rem; }
+    .client-row-group[hidden] { display: none; }
+    .client-row { display: flex; align-items: center; gap: .45rem;
+      padding: .45rem .5rem; border: 1px solid transparent;
+      border-radius: var(--radius-sm); cursor: pointer;
+      transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease); }
+    .client-row:hover { background: var(--surface-2); }
+    .client-row.selected { background: var(--primary-soft); border-color: var(--primary); }
+    .client-dot { width: .55rem; height: .55rem; border-radius: 50%; flex-shrink: 0;
+      background: var(--muted); }
+    .client-dot.on { background: var(--success); }
+    .client-row-name { flex: 1; min-width: 0; font-size: .85rem; font-weight: 500;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .client-row-badges { display: flex; gap: .2rem; flex-shrink: 0; }
+    .client-row-badges .badge { font-size: .62rem; padding: .05rem .25rem; }
+    .clients-shared { border-top: 1px solid var(--border); max-height: 32%; overflow-y: auto; }
+    .clients-shared-head { display: flex; align-items: center; gap: .3rem;
+      padding: .5rem .75rem .15rem; font-weight: 700; font-size: .7rem;
+      text-transform: uppercase; color: var(--muted); }
+    #shared-with-me { padding: .15rem .5rem .5rem; }
+    #client-back { display: none; }
+    #client-detail { display: flex; flex-direction: column; gap: 1rem; }
+    .client-detail-head { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem;
+      padding: .9rem 1rem; background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); }
+    .client-detail-title { display: flex; align-items: center; gap: .5rem; min-width: 0; }
+    .client-detail-title h2 { margin: 0; font-size: 1.05rem; overflow: hidden;
+      text-overflow: ellipsis; white-space: nowrap; }
+    .client-detail-chips { display: flex; flex-wrap: wrap; gap: .3rem; }
+    .client-detail-actions { margin-left: auto; }
+    .client-section { background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: .9rem 1rem; }
+    .client-section h3 { margin: 0 0 .6rem; font-size: .72rem; text-transform: uppercase;
+      letter-spacing: .05em; color: var(--muted); }
+    .client-section-tools { display: flex; flex-wrap: wrap; gap: .4rem; margin-bottom: .5rem; }
+    .client-muted { color: var(--muted); font-size: .82rem; margin: .25rem 0; }
+    .client-ctx { border-bottom: 1px solid var(--border); }
+    .client-ctx:last-of-type { border-bottom: none; }
+    .client-ctx-row { display: flex; align-items: center; gap: .45rem; padding: .35rem .1rem; }
+    .client-ctx-name { flex: 1; min-width: 0; font-size: .86rem; cursor: pointer;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .client-ctx-name:hover { color: var(--primary); }
+    .client-add-project { display: flex; gap: .4rem; padding-top: .5rem; }
+    .client-add-project input { flex: 1; min-width: 0; }
+    .client-danger { border-color: var(--danger); }
+    .client-danger h3 { color: var(--danger); }
+    .client-danger-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+
+    /* The sharing table in the client detail: one row per grant on the client
+       or one of its projects. A revoked grant stays listed (dimmed) for the
+       same reason the overlay keeps it - a recipient that vanishes reads as
+       one that was never added - and the permission cell only carries controls
+       when the client is the viewer's own. */
+    .grant-table-wrap { overflow-x: auto; }
+    .grant-table { width: 100%; border-collapse: collapse; font-size: .82rem; }
+    .grant-table th { text-align: left; color: var(--muted); font-weight: 600;
+      font-size: .68rem; text-transform: uppercase; letter-spacing: .04em;
+      padding: .3rem .4rem; border-bottom: 1px solid var(--border); }
+    .grant-table td { padding: .35rem .4rem; border-bottom: 1px solid var(--border);
+      vertical-align: middle; }
+    .grant-table tr:last-child td { border-bottom: none; }
+    .grant-table tr.revoked { opacity: .55; }
+    .grant-table select { font-size: .78rem; padding: .15rem .25rem; }
+    .grant-table .btn { margin-left: .3rem; }
+    #client-corrections-body .lc-list { margin-top: .4rem; }
+
     .sidebar-item {
       padding: .6rem .8rem; cursor: pointer; border-radius: 6px;
       font-size: .88rem; color: var(--muted); transition: all .15s;
       display: flex; justify-content: space-between; align-items: center;
     }
     .sidebar-item:hover { background: var(--primary-light); color: var(--primary); }
-    .sidebar-item.active { background: var(--primary); color: #fff; font-weight: 600; }
+    .sidebar-item.active { background: var(--primary); color: var(--on-primary); font-weight: 600; }
     .sidebar-item .count { font-size: .7rem; opacity: .7; }
 
     /* Chip styles for category filter */
@@ -476,10 +839,13 @@
     .scope-item-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .chip {
       padding: .4rem .8rem; border: 1px solid var(--border);
-      border-radius: 12px; background: var(--bg); color: var(--muted);
-      cursor: pointer; font-size: .85rem; transition: background .15s, color .15s;
+      border-radius: var(--radius-lg); background: var(--bg); color: var(--muted);
+      cursor: pointer; font-size: .85rem;
+      transition: background var(--dur) var(--ease), color var(--dur) var(--ease),
+                  border-color var(--dur) var(--ease);
     }
-    .chip.active { background: var(--primary-light); color: var(--primary); }
+    .chip:hover { color: var(--text); border-color: var(--border-strong); }
+    .chip.active { background: var(--primary-soft); color: var(--primary); border-color: var(--primary); }
 
     .search-row { display: flex; gap: .75rem; margin-bottom: 1rem; align-items: center; }
     .search-input-wrapper { position: relative; flex: 1; }
@@ -496,20 +862,52 @@
       transition: all .15s;
     }
     .alpha-btn:hover { background: var(--primary-light); color: var(--primary); }
-    .alpha-btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+    .alpha-btn.active { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
     .alpha-btn.disabled { opacity: 0.3; cursor: default; }
     .alpha-btn.disabled:hover { background: var(--bg); color: var(--muted); }
 
     .sort-select { width: auto; font-size: .85rem; padding: .4rem .6rem; }
 
-    /* ── Toast ── */
-    #toast {
-      position: fixed; bottom: 1.5rem; right: 1.5rem;
-      background: #1f2937; color: #fff; padding: .65rem 1.1rem;
-      border-radius: 8px; font-size: .85rem; box-shadow: 0 4px 12px rgba(0,0,0,.2);
-      opacity: 0; transform: translateY(8px); transition: all .25s; pointer-events: none; z-index: 999;
+    /* ── Setup page: grouped sections behind a sticky index ──
+       One scroll for the whole page, with the index following so a long
+       troubleshooting block never strands the reader away from the keys.
+       The index is anchor links only: choosing a section is a jump, not a
+       second tab runtime that would have to agree with switchTab. */
+    .setup-layout { display: flex; align-items: flex-start; gap: 1.25rem; }
+    .setup-index {
+      position: sticky; top: 1rem;
+      flex: 0 0 160px; width: 160px;
+      display: flex; flex-direction: column; gap: .15rem;
+      padding: .4rem;
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: var(--radius);
     }
-    #toast.show { opacity: 1; transform: translateY(0); }
+    .setup-index-link {
+      display: block; padding: .45rem .6rem;
+      border-radius: var(--radius-sm);
+      color: var(--muted); font-size: .88rem; font-weight: 600;
+      text-decoration: none;
+    }
+    .setup-index-link:hover { background: var(--surface-2); color: var(--text); }
+    .setup-index-link:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+    .setup-sections { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1rem; }
+    /* An anchor jump lands on the section heading, not under fixed chrome. */
+    .setup-section { scroll-margin-top: 1rem; }
+
+    /* ── Toast ──
+       A transient status message: the page inverted, so it reads as an
+       overlay in both themes. The element carries aria-live, so the content
+       change announces itself. */
+    .toast {
+      position: fixed; bottom: 1.5rem; right: 1.5rem;
+      background: var(--inverse-bg); color: var(--inverse-text); padding: .65rem 1.1rem;
+      border: 1px solid var(--border-strong);
+      border-radius: var(--radius-md); font-size: .85rem; box-shadow: var(--shadow-2);
+      opacity: 0; transform: translateY(8px);
+      transition: opacity var(--dur) var(--ease), transform var(--dur) var(--ease);
+      pointer-events: none; z-index: 999;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
 
     .diary-search-box { padding: .5rem .75rem; border-bottom: 1px solid var(--border); }
     .diary-search-box input { width: 100%; padding: .4rem .6rem; border: 1px solid var(--border); border-radius: 6px;
@@ -520,7 +918,7 @@
     .diary-month-pager .btn-month:hover { background: var(--bg); }
     .diary-month-label { font-weight: 700; font-size: .78rem; color: var(--text); white-space: nowrap; cursor: pointer; padding: .15rem .3rem; border-radius: 6px; border: 1px solid transparent; flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; text-align: center; }
     .diary-month-label:hover { background: var(--bg); border-color: var(--border); }
-    .diary-month-label.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+    .diary-month-label.active { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
     .diary-month-dates { padding: .35rem .75rem; border-bottom: 1px solid var(--border); display: grid; grid-template-columns: repeat(7, 1fr); gap: .15rem; }
 
     .diary-month-dates .dow-row { display: contents; }
@@ -535,7 +933,7 @@
 
     .diary-month-dates .date-btn:hover { background: var(--primary-light); border-color: var(--primary); }
 
-    .diary-month-dates .date-btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+    .diary-month-dates .date-btn.active { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
 
     .diary-month-dates .date-disabled { border: 1px solid transparent; color: var(--muted); opacity: .45; }
     .diary-date-group { padding: .5rem .75rem; background: var(--bg); border-bottom: 1px solid var(--border); }
@@ -577,7 +975,7 @@
        old `.page` padding of 1.5rem (48px) and left ~50px of dead band at the
        bottom once the page went full-bleed. It now matches
        `.memories-layout`, which is the same chrome with the same padding. */
-    .diary-layout { display: flex; gap: 1rem; height: calc(100vh - 140px); min-height: 500px; }
+    .diary-layout { display: flex; gap: 1rem; height: calc(100dvh - 65px); min-height: 500px; }
     .diary-list-col { width: 340px; flex-shrink: 0; min-width: 0; background: var(--surface);
                       border: 1px solid var(--border); border-radius: var(--radius);
                       overflow: hidden; display: flex; flex-direction: column; }
@@ -603,37 +1001,31 @@
     #diary-dates-list { flex: 1 1 0; overflow-y: auto; min-height: 0; }
     .diary-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1rem; overflow-y: auto; text-align: left; }
     .diary-view-card, .diary-editor-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius);
-                                           padding: 1.5rem; box-shadow: var(--shadow); }
+                                           padding: 1.5rem; box-shadow: var(--shadow-1); }
     /* The detail pane takes the leftover width, so let the prose use it
        instead of hugging the left edge of a very wide card. */
     .diary-view-content { }
 
-    /* ── Server status: bottom-left of Memories, Diary, Graph, Live, Clients and Actions ── */
-    /* Pinned to the bottom of the *left* rail of each page -- the Memories
-       categories column, the Diary calendar rail, the Graph categories
-       rail, the Live sessions rail and the Clients and Actions rails. All
-       rails are flex columns with `overflow: hidden`, so a
-       `flex: 0 0 auto` child with
-       `margin-top: auto` lands on the bottom edge without introducing a
-       second scroll region inside a rail that already has one. Sizing the
-       widget any other way (a full-width strip under the layout) would push
-       the page past `height: calc(100vh - 140px)` and make the whole tab
-       scroll, which is the one thing the three-pane layout avoids. */
-    .srv-status {
+    /* ── Server status: one widget, in the sidebar footer ── */
+    /* Mounted once in `#status-widget-host` so every page shares one status
+       surface instead of rendering a copy per left rail. `flex: 0 0 auto`
+       keeps it from stealing the nav's height and it never becomes a second
+       scroll region. */
+    .status-widget {
       flex: 0 0 auto; margin-top: auto; padding: .5rem .6rem;
       border-top: 1px solid var(--border); font-size: .7rem;
       color: var(--muted); line-height: 1.35; overflow-wrap: anywhere;
     }
     .srv-head { display: flex; align-items: center; gap: .35rem; font-weight: 600; color: var(--text); }
     .srv-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); flex: 0 0 auto; }
-    .srv-dot.ok { background: #16a34a; }
-    .srv-dot.warn { background: #d97706; }
-    .srv-dot.down { background: #dc2626; }
+    .srv-dot.ok { background: var(--success); }
+    .srv-dot.warn { background: var(--warning); }
+    .srv-dot.down { background: var(--danger); }
     .srv-model { display: flex; gap: .35rem; align-items: baseline; margin-top: .3rem; }
     .srv-model .name { font-weight: 600; color: var(--text); }
     .srv-model .proc { margin-left: auto; font-size: .62rem; white-space: nowrap; }
-    .srv-gpu { color: #16a34a; }
-    .srv-cpu { color: #d97706; }
+    .srv-gpu { color: var(--success); }
+    .srv-cpu { color: var(--warning); }
     .srv-sub { font-size: .62rem; }
     .srv-empty { margin-top: .3rem; font-style: italic; }
     .srv-maint { margin-top: .4rem; padding-top: .35rem; border-top: 1px dashed var(--border); }
@@ -641,7 +1033,7 @@
        timestamp, not part of the pushed state: the server deliberately keeps
        it out of the change fingerprint so a quiet vault pushes nothing. */
     .srv-eta { font-variant-numeric: tabular-nums; }
-    .srv-warn { color: #d97706; }
+    .srv-warn { color: var(--warning); }
 
     /* Setup page: one row per model, resident first (the server sorts it that
        way, so the order is not restated here and cannot drift). */
@@ -654,7 +1046,7 @@
     .model-row.resident { border-color: var(--primary); }
     .model-row .btn { min-height: 0; }
 
-    pre { background: #1f2937; color: #f3f4f6; padding: 1rem; border-radius: 8px; overflow-x: auto; font-size: .85rem; }
+    pre { background: var(--inverse-bg); color: var(--inverse-text); padding: 1rem; border-radius: 8px; overflow-x: auto; font-size: .85rem; }
 
     /* ── Build Graph Mode ── */
     .graph-controls {
@@ -669,7 +1061,7 @@
       font-size: .8rem; font-weight: 500; color: var(--muted); transition: all .15s;
     }
     .mode-toggle button.active {
-      background: var(--primary); color: #fff;
+      background: var(--primary); color: var(--on-primary);
     }
     .mode-toggle button:not(.active):hover {
       background: var(--border);
@@ -685,7 +1077,7 @@
     .context-menu {
       position: fixed; z-index: 9999; background: var(--surface);
       border: 1px solid var(--border); border-radius: 8px;
-      box-shadow: 0 4px 12px rgba(0,0,0,.15); padding: 4px 0; min-width: 180px;
+      box-shadow: var(--shadow-2); padding: 4px 0; min-width: 180px;
     }
     .context-menu-item {
       padding: 8px 14px; cursor: pointer; font-size: .85rem;
@@ -712,7 +1104,7 @@
     .submenu-items {
       display: none; position: absolute; left: 100%; top: 0;
       background: var(--surface); border: 1px solid var(--border);
-      border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,.15);
+      border-radius: 8px; box-shadow: var(--shadow-2);
       padding: 4px 0; min-width: 140px;
     }
     .submenu:hover .submenu-items { display: block; }
@@ -735,7 +1127,7 @@
     .cf-btn::after { content: '▾'; font-size: .7rem; flex-shrink: 0; }
     .cf-panel { display: none; position: absolute; top: calc(100% + 4px); right: 0; z-index: 500;
       background: var(--surface); border: 1px solid var(--border); border-radius: 8px;
-      box-shadow: 0 4px 14px rgba(0,0,0,.13); min-width: 220px; max-height: 340px;
+      box-shadow: var(--shadow-2); min-width: 220px; max-height: 340px;
       overflow-y: auto; padding: 4px 0; }
     .cf-panel.open { display: block; }
     .cf-item { padding: 7px 12px; cursor: pointer; font-size: .84rem; display: flex; align-items: center;
@@ -751,7 +1143,7 @@
     /* An active scope is stated on the bar itself, not only on the button
        label: the label carries the client name, so the state has to be
        readable without comparing it against "All clients". */
-    .cf-bar.is-active .cf-btn { border-color: var(--accent); background: rgba(99,102,241,.12); font-weight: 600; }
+    .cf-bar.is-active .cf-btn { border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
     .cf-clear {
       display: inline-flex; align-items: center; justify-content: center;
       width: 1.5rem; height: 1.5rem; margin-left: .35rem; padding: 0;
@@ -781,14 +1173,14 @@
     .scope-tab:hover { color: var(--text); border-color: var(--accent); }
     .scope-tab.active {
       background: var(--accent); border-color: var(--accent);
-      color: #fff; font-weight: 600;
+      color: var(--on-primary); font-weight: 600;
     }
     .scope-empty {
       padding: .5rem .4rem; margin: 0; font-size: .78rem; color: var(--muted);
     }
     .scope-empty code {
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-      font-size: .74rem; background: rgba(127,127,127,.12);
+      font-size: .74rem; background: var(--surface-2);
       padding: .05rem .25rem; border-radius: 3px;
     }
     .cf-ctx { padding: 5px 12px 5px 26px; font-size: .8rem; color: var(--muted); }
@@ -823,7 +1215,7 @@
     .graph-detail-pane { flex: 0 0 auto; width: 300px; align-self: flex-start;
       max-height: 70vh; overflow-y: auto;
       border: 1px solid var(--border); border-radius: 8px; padding: 1rem;
-      background: var(--bg, #fff); font-size: .88rem; }
+      background: var(--bg); font-size: .88rem; }
     .graph-detail-pane[hidden] { display: none; }
     .graph-detail-pane h4 { margin: 0 0 .4rem 0; font-size: .95rem; line-height: 1.3; }
     .graph-detail-pane .gdp-meta { color: var(--muted); font-size: .78rem; margin-bottom: .5rem; }
@@ -836,7 +1228,7 @@
        back into that height every pass, which grows the page without bound
        on a HiDPI display. `overflow: hidden` is the belt to that braces. */
     #graph-container { flex: 0 0 auto; height: 70vh; min-height: 500px;
-      overflow: hidden; border: 1px solid var(--border); border-radius: 8px; background: #fff; }
+      overflow: hidden; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 
     /* ── Mobile ──────────────────────────────────────────────────────────
        Three page layouts are built as fixed-width columns: memories is
@@ -845,7 +1237,7 @@
        None of that fits a phone -- the two diary rails alone are 590px, over
        a small screen before the content column gets a pixel.
 
-       Each pane also sits inside `height: calc(100vh - Npx)` with its own
+       Each pane also sits inside a `dvh`-derived page budget with its own
        `overflow-y: auto`, so on touch the page itself cannot scroll: you
        drag inside a pane that may be one line tall. Below 900px the
        columns stack and the page becomes a single document again. */
@@ -859,26 +1251,81 @@
          which unsticks the nav. clip does not. */
       body { overflow-x: clip; }
 
-      nav { padding: .6rem .75rem; }
-      nav h1 { font-size: 1rem; }
-
-      /* Tabs scroll sideways instead of wrapping into a wall of buttons. */
-      .tabs { padding: .6rem .5rem .2rem; overflow-x: auto; scrollbar-width: none; }
-      .tabs::-webkit-scrollbar { display: none; }
-      .tab-btn { flex: 0 0 auto; white-space: nowrap; min-height: 40px; }
-      /* The per-fact dedup modal keeps a smaller gutter on a phone. It lives
-         here rather than in its own media block because test_mobile_layout
-         resolves the 900px rules by the FIRST such block in the stylesheet. */
+      /* The shell inverts: the sidebar becomes the off-canvas drawer and the
+         topbar/bottombar the visible chrome. core.js (initSidebar) adds
+         `.open` to slide it in and unhides the backdrop; on desktop neither
+         class has a rule, so the same markup stays a plain rail. */
+      .shell { display: block; }
+      #sidebar {
+        position: fixed; top: 0; left: 0; bottom: 0; z-index: 300;
+        width: min(280px, 84vw); height: 100%;
+        transform: translateX(-100%);
+        transition: transform var(--dur) var(--ease);
+      }
+      #sidebar.open { transform: translateX(0); }
+      #sidebar-close { display: inline-flex; }
+      #sidebar-backdrop { position: fixed; inset: 0; z-index: 250;
+                          display: block;
+                          background: var(--overlay); }
+      #sidebar-backdrop[hidden] { display: none; }
+      /* The drawer's scroll lock. Only this block styles it, so the class is
+         inert on desktop even if a resize leaves it behind; core.js still
+         removes it on close and when the viewport grows. */
+      body.sidebar-open { overflow: hidden; }
+      .topbar {
+        display: flex; align-items: center; gap: .5rem;
+        position: sticky; top: 0; z-index: 150;
+        padding: .55rem .75rem;
+        /* The topbar is the first thing under the system chrome. On a
+           notched phone the status bar and (in landscape) the notch overlap
+           it, so each edge pads past its inset. env() is 0 on a desktop. */
+        padding-top: calc(.55rem + env(safe-area-inset-top));
+        padding-left: calc(.75rem + env(safe-area-inset-left));
+        padding-right: calc(.75rem + env(safe-area-inset-right));
+        background: var(--surface); border-bottom: 1px solid var(--border);
+      }
+      .topbar .brand { flex: 1; }
+      /* The topbar has no room for a label: swap the labeled toggle for the
+         icon-only one. Both stay in the DOM; the runtime updates both. */
+      .theme-toggle-compact { display: inline-flex; }
+      .theme-toggle-labeled { display: none; }
+      /* Thumb targets: the drawer close and the topbar theme toggle are the
+         two controls a phone reaches for first, and the design floor for an
+         interactive target is 44px. */
+      #sidebar-close, .theme-toggle-compact { min-width: 44px; min-height: 44px; justify-content: center; }
+      .menu-btn { min-width: 44px; min-height: 44px; }
+      .menu { max-width: calc(100vw - 16px); }
+      .bottombar {
+        display: flex; position: fixed; left: 0; right: 0; bottom: 0;
+        z-index: 150; background: var(--surface);
+        border-top: 1px solid var(--border);
+        padding: .25rem .35rem;
+        /* The home indicator (and a landscape notch) sits on top of the
+           bar; the extra padding keeps the tab targets out of the system
+           gesture area. env() is 0 on a desktop. */
+        padding-bottom: calc(.25rem + env(safe-area-inset-bottom));
+        padding-left: calc(.35rem + env(safe-area-inset-left));
+        padding-right: calc(.35rem + env(safe-area-inset-right));
+      }
+      /* Four tabs plus More share the width: each is an equal column with a
+         stacked label, never a wrapping two-line target. */
+      .bottombar .nav-item {
+        flex: 1 1 0; flex-direction: column; gap: .1rem;
+        justify-content: center; text-align: center;
+        font-size: .68rem; min-height: 44px; margin: 0; padding: .3rem .15rem;
+        white-space: nowrap;
+      }
+      /* Reserve the fixed bar's height so the last page content is reachable.
+         The bar grows by the home-indicator inset, so the reservation does
+         too; chat.css pins its sticky composer above this same strip. */
+      #main { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
+      .page-filter { padding: .5rem .5rem 0; }
       .fact-dedup-overlay { padding: 1rem .5rem; }
 
-      /* The client filter is a child of the tab bar, after all seven tabs.
-         Left as it is on a phone it is the last thing in a horizontal
-         scroller -- present in the DOM, off the right edge of the screen,
-         with no scrollbar to advertise that it is there. So the bar wraps
-         and the filter takes a full-width row of its own below the tabs.         `order` does the work: it is the last flex child, and the tab
-         buttons are all order 0 by default. */
-      .tabs { flex-wrap: wrap; overflow-x: visible; row-gap: .3rem; }
-      .cf-bar { order: 99; width: 100%; margin-left: 0; padding-bottom: .1rem; }
+      /* The filter row spans the width above the pages. On desktop the panel
+         is absolutely positioned under the button; the rules below keep the
+         row and its panel in flow on a phone so nothing is clipped. */
+      .cf-bar { width: 100%; margin-left: 0; padding-bottom: .1rem; }
       .cf-clear { width: 2rem; height: 2rem; margin-left: .4rem; }
       /* The panel is absolutely positioned. Inside a scroller it would be
          clipped to the rail and open as a sliver; with the rail no longer a
@@ -889,6 +1336,17 @@
 
       .page { padding: .75rem; }
       #page-memories { padding: .5rem; }
+      /* Setup: the topbar owns the top edge on a phone, so the index stops
+         being a sticky column and becomes a swipeable row of links above the
+         sections. It stays reachable at the top of the page without fighting
+         the topbar for the same sticky offset. */
+      .setup-layout { flex-direction: column; gap: .75rem; }
+      .setup-index {
+        position: static; width: 100%; flex: 0 0 auto;
+        flex-direction: row; overflow-x: auto;
+      }
+      .setup-index-link { flex-shrink: 0; white-space: nowrap; }
+      .setup-section { scroll-margin-top: 4.5rem; }
 
       .memories-layout, .diary-layout, .graph-layout,
       .clients-layout, .actions-layout {
@@ -900,6 +1358,15 @@
       }
       #page-clients, #page-actions { padding: .5rem; }
       .clients-main, .actions-main { flex: 0 0 auto; overflow-y: visible; min-height: auto; }
+      /* Clients master-detail on a phone is one pane at a time: the list is
+         the default view, selecting a row adds .detail-open, and #client-back
+         returns to the list. */
+      .clients-layout .clients-main { display: none; }
+      .clients-layout.detail-open .clients-sidebar { display: none; }
+      .clients-layout.detail-open .clients-main { display: flex; }
+      .clients-layout.detail-open #client-back { display: inline-flex; }
+      #client-list { max-height: 45vh; }
+      .clients-shared { max-height: 30vh; }
       /* Undo the per-pane scroll trap. The two that stay scrollable are
          bounded on purpose -- they are lists, like a dropdown, and a list
          tall enough to scroll the whole page would bury the detail pane
@@ -994,6 +1461,8 @@
 
     @media (max-width: 640px) {
       .page { padding: .5rem; }
+      /* A phone toast is a bottom banner, clear of the home indicator. */
+      .toast { left: .75rem; right: .75rem; bottom: calc(.75rem + env(safe-area-inset-bottom)); }
       /* The share dialog is a bottom sheet on a phone: full width,
          and the label of every row gets its own line. */
       .share-overlay { padding: 0; align-items: flex-end; }
@@ -1011,4 +1480,17 @@
          the viewport gives each input about 40px, so the table itself
          becomes the scroll container and the inputs keep their width. */
       #meta-editor-table, #de-meta-editor-table { display: block; overflow-x: auto; }
+
+      /* A phone's controls are thumb targets: the design floor is 44px and
+         the desktop density sits below it. */
+      .nav-item, .btn { min-height: 44px; }
+
+      /* Editing on a phone: the desktop card padding eats the width the
+         inputs need, and the 250px inline textarea is a keyhole once the
+         keyboard is up. The inline style outranks a plain rule, hence
+         !important (same reason as .chips-container above). */
+      .diary-view-card, .diary-editor-card { padding: .75rem; }
+      /* max(), not 45dvh alone: a short landscape phone would undercut the
+         250px inline floor the desktop textarea already has. */
+      #diary-content { min-height: max(45dvh, 250px) !important; }
     }

@@ -1,18 +1,26 @@
 <div id="page-setup" class="page">
-  <div class="card">
-    <h2 style="margin-top:0;">🔌 MCP Setup</h2>
-    <p>Connect your AI assistant to this Vault. Authentication is an <strong>access key</strong>
-       sent as a Bearer header on <strong>every</strong> request — there is no OAuth login to
-       click through, and nothing to log into in the client.</p>
+  <div class="setup-layout">
+    <nav id="setup-index" class="setup-index" aria-label="Setup sections">
+      <a class="setup-index-link" href="#setup-connect">Connect</a>
+      <a class="setup-index-link" href="#setup-access">Access</a>
+      <a class="setup-index-link" href="#setup-skills">Skills</a>
+    </nav>
 
-    <div class="setup-grid">
-        <div style="flex:1;">
-            <label>Claude Code / Claude Desktop (command line):</label>
-            <pre><code id="mcp-connect-cmd">claude mcp add --transport http memory-vault {{MCP_URL}} --header "Authorization: Bearer {{PSK_PREFIX}}&lt;your-access-key&gt;"</code></pre>
-        </div>
-        <div style="flex:1;">
-            <label>Any other MCP client (config file):</label>
-            <pre><code id="mcp-connect-json">{
+    <div class="setup-sections">
+      <section id="setup-connect" class="setup-section card">
+        <h2 style="margin-top:0;">🔌 MCP Setup</h2>
+        <p>Connect your AI assistant to this Vault. Authentication is an <strong>access key</strong>
+           sent as a Bearer header on <strong>every</strong> request — there is no OAuth login to
+           click through, and nothing to log into in the client.</p>
+
+        <div class="setup-grid">
+            <div style="flex:1;">
+                <label>Claude Code / Claude Desktop (command line):</label>
+                <pre><code id="mcp-connect-cmd">claude mcp add --transport http memory-vault {{MCP_URL}} --header "Authorization: Bearer {{PSK_PREFIX}}&lt;your-access-key&gt;"</code></pre>
+            </div>
+            <div style="flex:1;">
+                <label>Any other MCP client (config file):</label>
+                <pre><code id="mcp-connect-json">{
   "mcpServers": {
     "memory-vault": {
       "type": "http",
@@ -23,169 +31,173 @@
     }
   }
 }</code></pre>
+            </div>
         </div>
-    </div>
-    <p style="font-size: 0.85rem; color: var(--muted); margin-top: 0.75rem;">
-       Both snippets fill themselves in the moment you create a key below, so copy them from
-       here rather than typing the placeholder by hand.
-    </p>
+        <p style="font-size: 0.85rem; color: var(--muted); margin-top: 0.75rem;">
+           Both snippets fill themselves in the moment you create a key below, so copy them from
+           here rather than typing the placeholder by hand.
+        </p>
 
-    <div style="margin-top: 1.5rem;">
-      <label style="display:block; margin-bottom:0.4rem;">Which credential goes where</label>
-      <div style="font-size: 0.85rem; border: 1px solid var(--border); border-radius: 8px; overflow:hidden;">
-        <div style="display:flex; gap:0.75rem; padding:0.55rem 0.75rem; border-bottom: 1px solid var(--border);">
-          <code style="flex:0 0 130px;">/mcp</code>
-          <span style="flex:1;">An access key, <code>Authorization: Bearer {{PSK_PREFIX}}…</code>, on every call.
-            A session cookie, a username/password (Basic) header and a Google sign-in are all
-            <strong>refused here</strong> with a 401 — a browser sign-in ends in a cookie, and a
-            cookie is not something you can hand to a client. This is what an MCP client uses.</span>
-        </div>
-        <div style="display:flex; gap:0.75rem; padding:0.55rem 0.75rem; border-bottom: 1px solid var(--border);">
-          <code style="flex:0 0 130px;">/gui, /api/*</code>
-          <span style="flex:1;">Your dashboard login — a username and password from the front door,
-            a Google sign-in, or a <code>Basic</code> header — as a session cookie. Or an access key.
-            This is the browser and the setup scripts, <strong>not</strong> the MCP endpoint.</span>
-        </div>
-        <div style="display:flex; gap:0.75rem; padding:0.55rem 0.75rem;">
-          <code style="flex:0 0 130px;">any other path</code>
-          <span style="flex:1;">Unreachable without a credential. A reverse proxy in front of
-            this app must not add its own HTTP Basic challenge on <code>/mcp</code> — nginx
-            answers such a challenge itself and never forwards the Bearer key, so the client
-            sees a login prompt where there is none.</span>
-        </div>
-      </div>
-    </div>
-
-    <div style="margin-top: 2.5rem; padding-top: 1.5rem; border-top: 1px solid var(--border);">
-      <h3 style="margin-top:0;">🔑 Access Keys</h3>
-      <p style="font-size: 0.9rem; color: var(--muted); margin-bottom: 1rem;">
-        An access key is the <strong>only</strong> credential the <code>/mcp</code> endpoint accepts —
-        <code>Authorization: Bearer {{PSK_PREFIX}}…</code>, on every call. A session cookie and a
-        username/password (Basic) header are both refused there with a 401. Your dashboard login still
-        works everywhere else; it just does not authenticate an MCP client. Signed in as
-        <code>{{AUTH_USER}}</code>.
-        <strong>A key is shown once, when it is created</strong> — only a hash is stored, so it cannot be
-        displayed again. Create one per device, so a lost laptop is one revoked key rather than a lost vault.
-      </p>
-      <div style="display:flex; gap:.5rem; flex-wrap:wrap; align-items:center;">
-        <input id="psk-label" type="text" placeholder="Label (e.g. laptop, CI)" style="flex:1; min-width:180px;">
-        <select id="psk-expiry">
-          <option value="">Never expires</option>
-          <option value="30">30 days</option>
-          <option value="90">90 days</option>
-          <option value="365">1 year</option>
-        </select>
-        <button id="psk-create-btn" class="btn btn-primary btn-sm" onclick="createPSK()">＋ Create key</button>
-      </div>
-      <div id="psk-status" style="margin-top:.75rem; font-size:.9rem; color:var(--muted);"></div>
-      <div id="psk-new" style="display:none; margin-top:1rem; background: var(--bg); padding: 1rem; border-radius: 8px; border: 1px solid var(--primary);">
-        <div style="font-size:.85rem; color:var(--muted); margin-bottom:.4rem;">
-          Copy this now — it is not shown again. If you lose it, revoke the key and create another.
-        </div>
-        <div style="display:flex; gap:.5rem; align-items:center;">
-          <code id="psk-new-value" style="flex:1; word-break:break-all; user-select:all;"></code>
-          <button class="btn btn-sm" onclick="copyNewPSK()">📋 Copy</button>
-        </div>
-      </div>
-      <div id="psk-list" style="margin-top:1rem; max-height:260px; overflow-y:auto;">
-        <div style="font-size:.9rem; color:var(--muted);">Loading access keys…</div>
-      </div>
-      <div id="session-list" style="margin-top:1rem; font-size:.85rem; color:var(--muted);"></div>
-    </div>
-
-    <div style="margin-top: 2.5rem; padding-top: 1.5rem; border-top: 1px solid var(--border);">
-      <h3 style="margin-top:0;">🩺 When a client refuses to connect</h3>
-      <p style="font-size: 0.9rem; color: var(--muted); margin-bottom: 1rem;">
-        Every message below means the client reached the server and was turned away. None of
-        them is fixed by the dashboard login — <code>/mcp</code> only ever answers to an access key.
-      </p>
-
-      <div style="font-size: 0.85rem;">
-        <div style="padding:0.6rem 0; border-bottom: 1px solid var(--border);">
-          <div style="font-weight:600; margin-bottom:0.2rem;">"Incompatible auth server: does not support dynamic client registration"</div>
-          The client was answered with <code>401</code>, decided on its own that this server must
-          speak OAuth, and failed to find it. It is a <em>missing header</em>, not a broken
-          OAuth implementation: set <code>Authorization: Bearer</code> with a key in the client
-          config and it will never be challenged. If you have just done that and still see it,
-          a proxy in front of this app is still challenging with its own HTTP Basic — see the
-          last row of the table above.
+        <div style="margin-top: 1.5rem;">
+          <label style="display:block; margin-bottom:0.4rem;">Which credential goes where</label>
+          <div style="font-size: 0.85rem; border: 1px solid var(--border); border-radius: 8px; overflow:hidden;">
+            <div style="display:flex; gap:0.75rem; padding:0.55rem 0.75rem; border-bottom: 1px solid var(--border);">
+              <code style="flex:0 0 130px;">/mcp</code>
+              <span style="flex:1;">An access key, <code>Authorization: Bearer {{PSK_PREFIX}}…</code>, on every call.
+                A session cookie, a username/password (Basic) header and a Google sign-in are all
+                <strong>refused here</strong> with a 401 — a browser sign-in ends in a cookie, and a
+                cookie is not something you can hand to a client. This is what an MCP client uses.</span>
+            </div>
+            <div style="display:flex; gap:0.75rem; padding:0.55rem 0.75rem; border-bottom: 1px solid var(--border);">
+              <code style="flex:0 0 130px;">/gui, /api/*</code>
+              <span style="flex:1;">Your dashboard login — a username and password from the front door,
+                a Google sign-in, or a <code>Basic</code> header — as a session cookie. Or an access key.
+                This is the browser and the setup scripts, <strong>not</strong> the MCP endpoint.</span>
+            </div>
+            <div style="display:flex; gap:0.75rem; padding:0.55rem 0.75rem;">
+              <code style="flex:0 0 130px;">any other path</code>
+              <span style="flex:1;">Unreachable without a credential. A reverse proxy in front of
+                this app must not add its own HTTP Basic challenge on <code>/mcp</code> — nginx
+                answers such a challenge itself and never forwards the Bearer key, so the client
+                sees a login prompt where there is none.</span>
+            </div>
+          </div>
         </div>
 
-        <div style="padding:0.6rem 0; border-bottom: 1px solid var(--border);">
-          <div style="font-weight:600; margin-bottom:0.2rem;">"401 Unauthorized", or a browser window asking for a username</div>
-          Either the header is not reaching this app, or the key is wrong, expired, or revoked.
-          A browser <em>login prompt</em> rather than a JSON error means something other than
-          this app answered — this server never asks for a username on <code>/mcp</code>.
-        </div>
+        <div style="margin-top: 2.5rem; padding-top: 1.5rem; border-top: 1px solid var(--border);">
+          <h3 style="margin-top:0;">🩺 When a client refuses to connect</h3>
+          <p style="font-size: 0.9rem; color: var(--muted); margin-bottom: 1rem;">
+            Every message below means the client reached the server and was turned away. None of
+            them is fixed by the dashboard login — <code>/mcp</code> only ever answers to an access key.
+          </p>
 
-        <div style="padding:0.6rem 0; border-bottom: 1px solid var(--border);">
-          <div style="font-weight:600; margin-bottom:0.2rem;">Connected, but every tool call fails</div>
-          The key resolved and then lost access — usually revoked in the list above, or
-          belonging to a different user than the vault it is pointed at.
-        </div>
+          <div style="font-size: 0.85rem;">
+            <div style="padding:0.6rem 0; border-bottom: 1px solid var(--border);">
+              <div style="font-weight:600; margin-bottom:0.2rem;">"Incompatible auth server: does not support dynamic client registration"</div>
+              The client was answered with <code>401</code>, decided on its own that this server must
+              speak OAuth, and failed to find it. It is a <em>missing header</em>, not a broken
+              OAuth implementation: set <code>Authorization: Bearer</code> with a key in the client
+              config and it will never be challenged. If you have just done that and still see it,
+              a proxy in front of this app is still challenging with its own HTTP Basic — see the
+              last row of the table above.
+            </div>
 
-        <div style="padding:0.6rem 0;">
-          <div style="font-weight:600; margin-bottom:0.2rem;">Check it by hand</div>
-          <p style="margin:0 0 0.4rem;">This is what a correct key looks like, and it is the fastest way to tell a bad key from a blocked request — a working server answers <code>200</code>, a blocked one answers <code>401</code>:</p>
-          <pre><code style="display:block;">curl -i -X POST {{MCP_URL}} \
+            <div style="padding:0.6rem 0; border-bottom: 1px solid var(--border);">
+              <div style="font-weight:600; margin-bottom:0.2rem;">"401 Unauthorized", or a browser window asking for a username</div>
+              Either the header is not reaching this app, or the key is wrong, expired, or revoked.
+              A browser <em>login prompt</em> rather than a JSON error means something other than
+              this app answered — this server never asks for a username on <code>/mcp</code>.
+            </div>
+
+            <div style="padding:0.6rem 0; border-bottom: 1px solid var(--border);">
+              <div style="font-weight:600; margin-bottom:0.2rem;">Connected, but every tool call fails</div>
+              The key resolved and then lost access — usually revoked in the list below, or
+              belonging to a different user than the vault it is pointed at.
+            </div>
+
+            <div style="padding:0.6rem 0;">
+              <div style="font-weight:600; margin-bottom:0.2rem;">Check it by hand</div>
+              <p style="margin:0 0 0.4rem;">This is what a correct key looks like, and it is the fastest way to tell a bad key from a blocked request — a working server answers <code>200</code>, a blocked one answers <code>401</code>:</p>
+              <pre><code style="display:block;">curl -i -X POST {{MCP_URL}} \
   -H "Authorization: Bearer {{PSK_PREFIX}}&lt;your-access-key&gt;" \
   -H "Content-Type: application/json" \
   -H "Accept: application/json, text/event-stream" \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize"}'</code></pre>
-          <p style="margin:0.4rem 0 0;">Read the <code>WWW-Authenticate</code> line in the
-            response. It must say <code>Bearer</code>. If it says <code>Basic</code>, the answer
-            came from nginx, not from this app — the MCP location in the proxy config must not
-            carry <code>auth_basic</code>, because nginx answers that challenge itself and
-            never forwards the key.</p>
+              <p style="margin:0.4rem 0 0;">Read the <code>WWW-Authenticate</code> line in the
+                response. It must say <code>Bearer</code>. If it says <code>Basic</code>, the answer
+                came from nginx, not from this app — the MCP location in the proxy config must not
+                carry <code>auth_basic</code>, because nginx answers that challenge itself and
+                never forwards the key.</p>
+            </div>
+          </div>
         </div>
-      </div>
-    </div>
+      </section>
 
-    <div style="margin-top: 2.5rem; padding-top: 1.5rem; border-top: 1px solid var(--border);">
-      <h3 style="margin-top:0;">🎙️ Live transcription key</h3>
-      <p style="font-size: 0.9rem; color: var(--muted); margin-bottom: 1rem;">
-        Live notes record through your own <strong>asr-mcp</strong> server. Paste the API key
-        that server accepts — it is sent as an <code>X-API-Key</code> header on the
-        transcription connection and is <strong>never shown again</strong> after you save it.
-        It is stored per account, so a different login needs its own key.
-      </p>
-      <div id="asr-token-state" style="font-size:.9rem; color:var(--muted); margin-bottom:.75rem;">
-        Loading…
-      </div>
-      <!-- A real <form>, not a div: a password field outside one is a Chrome
-           console warning and a password manager that offers to save the key. The
-           submit handler is the Save button, so Enter in the field works too. -->
-      <form id="asr-token-form" onsubmit="saveAsrToken(); return false;">
-        <div style="display:flex; gap:.5rem; flex-wrap:wrap; align-items:center;">
-          <input id="asr-token-input" type="password" autocomplete="new-password"
-                 placeholder="asr-mcp API key" style="flex:1; min-width:200px;">
-          <button id="asr-token-save" type="submit" class="btn btn-primary btn-sm">Save key</button>
-          <button id="asr-token-test" type="button" class="btn btn-sm" onclick="testAsrToken()">Test saved key</button>
-          <button id="asr-token-clear" type="button" class="btn btn-sm" onclick="clearAsrToken()">Clear</button>
+      <section id="setup-access" class="setup-section card">
+        <div>
+          <h3 style="margin-top:0;">🔑 Access Keys</h3>
+          <p style="font-size: 0.9rem; color: var(--muted); margin-bottom: 1rem;">
+            An access key is the <strong>only</strong> credential the <code>/mcp</code> endpoint accepts —
+            <code>Authorization: Bearer {{PSK_PREFIX}}…</code>, on every call. A session cookie and a
+            username/password (Basic) header are both refused there with a 401. Your dashboard login still
+            works everywhere else; it just does not authenticate an MCP client. Signed in as
+            <code>{{AUTH_USER}}</code>.
+            <strong>A key is shown once, when it is created</strong> — only a hash is stored, so it cannot be
+            displayed again. Create one per device, so a lost laptop is one revoked key rather than a lost vault.
+          </p>
+          <div style="display:flex; gap:.5rem; flex-wrap:wrap; align-items:center;">
+            <input id="psk-label" type="text" placeholder="Label (e.g. laptop, CI)" style="flex:1; min-width:180px;">
+            <select id="psk-expiry">
+              <option value="">Never expires</option>
+              <option value="30">30 days</option>
+              <option value="90">90 days</option>
+              <option value="365">1 year</option>
+            </select>
+            <button id="psk-create-btn" class="btn btn-primary btn-sm" onclick="createPSK()">{{ icon_plus }} Create key</button>
+          </div>
+          <div id="psk-status" style="margin-top:.75rem; font-size:.9rem; color:var(--muted);"></div>
+          <div id="psk-new" style="display:none; margin-top:1rem; background: var(--bg); padding: 1rem; border-radius: 8px; border: 1px solid var(--primary);">
+            <div style="font-size:.85rem; color:var(--muted); margin-bottom:.4rem;">
+              Copy this now — it is not shown again. If you lose it, revoke the key and create another.
+            </div>
+            <div style="display:flex; gap:.5rem; align-items:center;">
+              <code id="psk-new-value" style="flex:1; word-break:break-all; user-select:all;"></code>
+              <button class="btn btn-sm" onclick="copyNewPSK()">📋 Copy</button>
+            </div>
+          </div>
+          <div id="psk-list" style="margin-top:1rem; max-height:260px; overflow-y:auto;">
+            <div style="font-size:.9rem; color:var(--muted);">Loading access keys…</div>
+          </div>
+          <div id="session-list" style="margin-top:1rem; font-size:.85rem; color:var(--muted);"></div>
         </div>
-        <p style="font-size:0.8rem; color:var(--muted); margin:.5rem 0 0;">
-          “Test saved key” opens a short throwaway connection, so it can tell a rejected key
-          from an unreachable server. Recording stays disabled until a key is saved and accepted.
+
+        <div style="margin-top: 2.5rem; padding-top: 1.5rem; border-top: 1px solid var(--border);">
+          <h3 style="margin-top:0;">{{ icon_live }} Live transcription key</h3>
+          <p style="font-size: 0.9rem; color: var(--muted); margin-bottom: 1rem;">
+            Live notes record through your own <strong>asr-mcp</strong> server. Paste the API key
+            that server accepts — it is sent as an <code>X-API-Key</code> header on the
+            transcription connection and is <strong>never shown again</strong> after you save it.
+            It is stored per account, so a different login needs its own key.
+          </p>
+          <div id="asr-token-state" style="font-size:.9rem; color:var(--muted); margin-bottom:.75rem;">
+            Loading…
+          </div>
+          <!-- A real <form>, not a div: a password field outside one is a Chrome
+               console warning and a password manager that offers to save the key. The
+               submit handler is the Save button, so Enter in the field works too. -->
+          <form id="asr-token-form" onsubmit="saveAsrToken(); return false;">
+            <div style="display:flex; gap:.5rem; flex-wrap:wrap; align-items:center;">
+              <input id="asr-token-input" type="password" autocomplete="new-password"
+                     placeholder="asr-mcp API key" style="flex:1; min-width:200px;">
+              <button id="asr-token-save" type="submit" class="btn btn-primary btn-sm">Save key</button>
+              <button id="asr-token-test" type="button" class="btn btn-sm" onclick="testAsrToken()">Test saved key</button>
+              <button id="asr-token-clear" type="button" class="btn btn-sm" onclick="clearAsrToken()">Clear</button>
+            </div>
+            <p style="font-size:0.8rem; color:var(--muted); margin:.5rem 0 0;">
+              “Test saved key” opens a short throwaway connection, so it can tell a rejected key
+              from an unreachable server. Recording stays disabled until a key is saved and accepted.
+            </p>
+          </form>
+          <div id="asr-token-hint" style="display:none; margin-top:1rem; padding:.75rem 1rem;
+               border:1px solid var(--border); border-radius:8px; font-size:.85rem; color:var(--muted);">
+            Open <strong>Setup → Access → Live transcription key</strong> and save your asr-mcp API key
+            first. The <strong>Live notes</strong> tab explains where to find it if you have not
+            configured that server yet.
+          </div>
+        </div>
+      </section>
+
+      <section id="setup-skills" class="setup-section card">
+        <h3 style="margin:0 0 .25rem;">Available Skills &amp; Workflows</h3>
+        <p style="font-size:.82rem;color:var(--muted);margin:.25rem 0 1rem;">
+          Skills are the workflows an MCP client loads by name
+          (<code>get_skill_workflow</code>) or by URI (<code>skill://&lt;name&gt;</code>).
+          They are discovered from the <code>skills/</code> directory, so dropping a
+          Markdown file there is all a new skill needs — there is no registration step
+          and no hand-written resource route to forget.
         </p>
-      </form>
-      <div id="asr-token-hint" style="display:none; margin-top:1rem; padding:.75rem 1rem;
-           border:1px solid var(--border); border-radius:8px; font-size:.85rem; color:var(--muted);">
-        Open <strong>Setup → Live transcription key</strong> and save your asr-mcp API key
-        first. The <strong>Live notes</strong> tab explains where to find it if you have not
-        configured that server yet.
-      </div>
+        <div id="skills-list"><p style="font-size:.82rem;color:var(--muted);">Loading…</p></div>
+      </section>
     </div>
-
-  </div>
-  <div class="card">
-    <h3 style="margin:0 0 .25rem;">Available Skills &amp; Workflows</h3>
-    <p style="font-size:.82rem;color:var(--muted);margin:.25rem 0 1rem;">
-      Skills are the workflows an MCP client loads by name
-      (<code>get_skill_workflow</code>) or by URI (<code>skill://&lt;name&gt;</code>).
-      They are discovered from the <code>skills/</code> directory, so dropping a
-      Markdown file there is all a new skill needs — there is no registration step
-      and no hand-written resource route to forget.
-    </p>
-    <div id="skills-list"><p style="font-size:.82rem;color:var(--muted);">Loading…</p></div>
   </div>
 </div>
