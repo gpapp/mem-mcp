@@ -8,8 +8,6 @@ import sharing
 import audit
 import skill_catalogue
 from mcp_logging import monitor_mcp_tool
-from matching_utils import execute_merge
-from prompts import load_prompt
 from call_context import MCP_CALL_USER
 
 logger = logging.getLogger("memory-vault")
@@ -273,6 +271,52 @@ async def get_fact_neighborhood(factId: str, depth: int = 1, relationshipTypes: 
         return "_No connected facts found._"
     return _format_facts_md(neighbors)
 
+
+def _window_content(content: str, from_char: Optional[int], to_char: Optional[int], limit: int = 4000):
+    """Return (slice, total, next_from_or_None) for a character window."""
+    text = content or ""
+    total = len(text)
+    start = max(0, int(from_char or 0))
+    if start > total:
+        start = total
+    end = total if to_char is None else max(start, min(int(to_char), total))
+    if to_char is None:
+        end = min(total, start + limit)
+    chunk = text[start:end]
+    next_from = end if end < total else None
+    return chunk, total, next_from
+
+
+@mcp.tool()
+@monitor_mcp_tool("get_fact", context_provider=_current_user)
+async def get_fact(factId: str, from_char: Optional[int] = None, to_char: Optional[int] = None):
+    """Read one fact by id, including its full text.
+
+    Use this when you already know the fact id (from search_facts or a link) and
+    need the actual content. Metadata is returned in full; the text is windowed.
+
+    Args:
+        factId: fact id.
+        from_char: start character offset in the text (default 0).
+        to_char: end character offset in the text (default from_char+4000).
+
+    Returns: fact fields plus a windowed `text` slice and `next_from` when more remains."""
+    fact = mem.db_get_fact_by_id(factId, _current_user())
+    if not fact:
+        return f"Fact {factId} not found."
+    body, total, next_from = _window_content(fact.get("text") or "", from_char, to_char)
+    out = {
+        "id": fact.get("id"), "name": fact.get("name"), "category": fact.get("category"),
+        "text": body, "text_total_chars": total, "from_char": max(0, int(from_char or 0)),
+        "to_char": max(0, int(from_char or 0)) + len(body),
+    }
+    for k in ("metadata", "clientName", "clientId", "contextName", "contextId", "updatedAt"):
+        if fact.get(k) not in (None, "", {}, []):
+            out[k] = fact.get(k)
+    if next_from is not None:
+        out["next_from"] = next_from
+    return out
+
 @mcp.tool()
 @monitor_mcp_tool("update_fact", context_provider=_current_user)
 async def update_fact(memoryId: str, name: Optional[str] = None, text: Optional[str] = None, category: Optional[str] = None):
@@ -302,21 +346,6 @@ async def delete_fact(factId: str):
     except PermissionError as e:
         return f"Error: {e} (write access required)."
     return f"Fact {factId} deleted"
-
-@mcp.tool()
-@monitor_mcp_tool("find_patterns", context_provider=_current_user)
-async def find_patterns():
-    """
-    Discover recurring themes across the knowledge graph.
-    Returns a Markdown-formatted list of patterns.
-    """
-    patterns = mem.db_find_patterns(_current_user())
-    if not patterns:
-        return "_No patterns found yet._"
-    lines = ["## Recurring Themes\n"]
-    for p in patterns:
-        lines.append(f"- **{p['pattern']}** — strength: `{p['strength']}`")
-    return "\n".join(lines)
 
 @mcp.tool()
 @monitor_mcp_tool("diary_save_entry", context_provider=_current_user)
@@ -448,6 +477,38 @@ async def diary_search_entries(query: str, limit: int = 3, top_p: float = 0.4, c
     Returns: entries with id, timestamp, date, name, content (a preview - the body is capped, never returned whole), score, mentions, keywords, clientName, clientId, contextName, contextId, metadata, scopeStrength, scope. Use `id` with diary_delete_entry or diary_save_entry."""
     return await mem.db_search_diary(query, _current_user(), limit, top_p, client, context, after=after, before=before, person=person)
 
+
+@mcp.tool()
+@monitor_mcp_tool("get_diary_entry", context_provider=_current_user)
+async def get_diary_entry(entryId: str, from_char: Optional[int] = None, to_char: Optional[int] = None):
+    """Read one diary entry by id, including its full content.
+
+    Use this when you already know the entry id (from diary_search_entries or
+    list_diary_entries) and need the actual body. Metadata is returned in full;
+    the content is windowed.
+
+    Args:
+        entryId: diary entry id.
+        from_char: start character offset in the content (default 0).
+        to_char: end character offset in the content (default from_char+4000).
+
+    Returns: entry fields plus a windowed `content` slice and `next_from` when more remains."""
+    entry = mem.db_read_diary_entry(entryId, _current_user())
+    if not entry:
+        return f"Diary entry {entryId} not found."
+    body, total, next_from = _window_content(entry.get("content") or "", from_char, to_char)
+    out = {
+        "id": entry.get("id"), "name": entry.get("name"), "timestamp": entry.get("timestamp"),
+        "content": body, "content_total_chars": total, "from_char": max(0, int(from_char or 0)),
+        "to_char": max(0, int(from_char or 0)) + len(body),
+    }
+    for k in ("metadata", "client", "context", "ownerUserId"):
+        if entry.get(k) not in (None, "", {}, []):
+            out[k] = entry.get(k)
+    if next_from is not None:
+        out["next_from"] = next_from
+    return out
+
 @mcp.tool()
 @monitor_mcp_tool("list_diary_entries", context_provider=_current_user)
 async def list_diary_entries(fromTs: Optional[str] = None, toTs: Optional[str] = None):
@@ -477,175 +538,6 @@ async def diary_delete_entry(entryId: str):
     return f"Deleted diary entry {entryId}"
     
 @mcp.tool()
-@monitor_mcp_tool("find_duplicates", context_provider=_current_user)
-async def find_duplicates(category: str = "People", limit: int = 50, threshold: float = 0.75, max_cluster: int = 4):
-    """Find likely-duplicate record clusters for review. NOT a plain cosine scan.
-
-    Candidates are filtered to **compatible client and project scope** first, then scored by blended evidence (vector + name/alias/email). Clusters require a threshold-qualified core member to avoid weak chains.
-
-    Before merging: check scope tiers - the same person or project name can legitimately exist under different clients. Use `suggest_merge` to compare, then `merge_facts` to execute.
-
-    Args:
-        category: category to search (default 'People').
-        limit: max items to fetch (default 50).
-        threshold: starting similarity threshold (default 0.75); raised iteratively if clusters exceed max_cluster.
-        max_cluster: max items per cluster (default 4).
-
-    Returns: clusters with avg_similarity, record scope, and basic recommendation (never a finished merge)."""
-    try:
-        return await mem.db_find_duplicates(_current_user(), category, limit, threshold, max_cluster)
-    except Exception as e:
-        logger.exception(f"Error in find_duplicates: {e}")
-        return f"Error: {str(e)}"
-
-@mcp.tool()
-@monitor_mcp_tool("merge_facts", context_provider=_current_user)
-async def merge_facts(masterId: str, duplicateIds: List[str], mergedName: str, mergedText: str):
-    """Execute a reviewed merge. **Irreversible.**
-
-    Before calling: run `find_duplicates` then `suggest_merge` first, confirm same scope tiers, and get confirmation. Caller must provide consolidated mergedName/mergedText preserving every detail.
-
-    Behavior: updates master with mergedName/mergedText; moves all graph relationships from duplicates to master; deletes duplicate nodes; records pending Qdrant deletions for reconcile. Requires Neo4j APOC.
-
-    Args:
-        masterId: surviving record id.
-        duplicateIds: record ids to merge into master.
-        mergedName: consolidated name.
-        mergedText: consolidated Markdown text (bold labels/bullets; People facts keep Role/Company/Domain/Notes).
-
-    Returns: success/error message."""
-    user = _current_user()
-    try:
-        master_id, duplicate_ids = await execute_merge(
-            masterId,
-            duplicateIds,
-            mergedName,
-            mergedText,
-            user,
-            mem.db_get_fact_by_id,
-            mem.db_update_memory,
-            mem.db_merge_memories,
-        )
-    except ValueError as exc:
-        return f"Error: {exc}"
-    return f"Successfully merged {len(duplicate_ids)} facts into {master_id}"
-
-# The review prompt for a duplicate cluster; the records are rendered into the
-# user turn, so only the reviewer's instruction lives here.
-REVIEW_SYSTEM = load_prompt("merge/review-system")
-
-@mcp.tool()
-@monitor_mcp_tool("suggest_merge", context_provider=_current_user)
-async def suggest_merge(cluster_json: str):
-    """Compare a duplicate cluster; it does **not** choose the master and does not merge.
-
-    Args:
-        cluster_json: JSON array of full record dicts (from find_duplicates) or string IDs (fetched automatically).
-
-    Returns: records sorted by completeness with `suggested_master_id` and graph relationships.
-
-    Before deciding: review all text/fields, check scope tiers (same name in different clients may not be duplicates), then call `merge_facts` with consolidated mergedName/mergedText preserving every unique fact."""
-    import json
-
-    try:
-        records = json.loads(cluster_json)
-    except Exception as e:
-        return f"Error parsing cluster JSON: {e}"
-
-    if not isinstance(records, list) or not records:
-        return "Empty or invalid cluster data."
-
-    # Ensure we have full records. If items are plain strings or dicts missing 'text', fetch them.
-    if records:
-        user = _current_user()
-        fetched = []
-        for r in records:
-            if isinstance(r, str):
-                rid = r
-            elif isinstance(r, dict) and "id" in r and "text" not in r:
-                rid = r["id"]
-            elif isinstance(r, dict) and "text" in r:
-                fetched.append(r)
-                continue
-            else:
-                logger.warning(f"suggest_merge: skipping invalid record format: {r!r}")
-                continue
-
-            result = mem.db_get_fact_by_id(rid, user)
-            if result:
-                fetched.append(result)
-            else:
-                # Fallback to search if not found by direct ID (might be in Qdrant but not Neo4j)
-                search_res = await mem.db_search_memories(rid, user, limit=1, top_p=0.0)
-                if search_res and isinstance(search_res, list):
-                    fetched.append(search_res[0])
-        records = fetched
-
-    analyzed = []
-    for r in records:
-        if not isinstance(r, dict):
-            logger.warning(f"suggest_merge: skipping non-dict record: {r!r}")
-            continue
-        text = r.get("text") or ""
-        non_empty = sum(1 for v in r.values() if v not in (None, "", []))
-        analyzed.append({
-            "id": r.get("id"),
-            "name": r.get("name", ""),
-            "text": text,
-            "date": r.get("date") or r.get("updatedAt") or "",
-            "extra_fields": {k: v for k, v in r.items() if k not in ("id", "name", "text", "date", "updatedAt", "similarity")},
-            "_completeness": {"text_length": len(text), "non_empty_fields": non_empty},
-        })
-
-    analyzed.sort(key=lambda x: (x["_completeness"]["non_empty_fields"], x["_completeness"]["text_length"]), reverse=True)
-    top = analyzed[0]
-
-    llm_review = None
-    review_records = []
-    for record in analyzed:
-        review_record = dict(record)
-        review_record["text"] = (review_record.get("text") or "")[:2000]
-        review_record["extra_fields"] = str(review_record.get("extra_fields") or "")[:2000]
-        review_records.append(review_record)
-    review_payload = json.dumps(review_records, ensure_ascii=True)
-    review_prompt = (
-        "Analyze this candidate cluster. Do not execute any merge. "
-        "Use decision=review when evidence is incomplete or ambiguous.\n\n"
-        f"RECORDS:\n{review_payload}"
-    )
-    try:
-        raw_review = await mem.get_llm_response(
-            review_prompt,
-            system=REVIEW_SYSTEM,
-            model=mem.LARGE_MODEL, base_url=mem.LARGE_LLM_URL,
-            num_predict=500,
-        )
-        match = re.search(r"\{.*\}", raw_review, re.DOTALL)
-        if match:
-            parsed = json.loads(match.group())
-            valid_ids = {record["id"] for record in analyzed}
-            if (
-                parsed.get("decision") in {"merge", "review", "separate"}
-                and parsed.get("recommended_master_id") in valid_ids | {None}
-                and isinstance(parsed.get("confidence"), (int, float))
-            ):
-                llm_review = parsed
-    except Exception as exc:
-        logger.warning(f"suggest_merge: LLM review failed: {type(exc).__name__}: {exc}")
-
-    return {
-        "record_count": len(analyzed),
-        "records_by_completeness": analyzed,
-        "suggested_master_id": top["id"],
-        "suggested_master_name": top["name"],
-        "llm_review": llm_review,
-        "note": (
-            "The completeness ranking is only a fallback. Treat the LLM review as advisory, "
-            "verify all records and scope, then call merge_facts only after confirmation."
-        ),
-    }
-
-@mcp.tool()
 @monitor_mcp_tool("list_clients", context_provider=_current_user)
 async def list_clients():
     """List all clients (organisations) and their project contexts for this vault.
@@ -660,20 +552,6 @@ async def list_clients():
     """
     return mem.db_list_clients(_current_user())
 
-@mcp.tool()
-@monitor_mcp_tool("create_client", context_provider=_current_user)
-async def create_client(name: str):
-    """
-    Create a new client explicitly.
-    'name' is the client organization name (e.g. "Deutsche Bank").
-    Returns the client ID. Idempotent — returns existing client if name matches.
-    """
-    user = _current_user()
-    existing = mem.db_resolve_client(name, user)
-    if existing:
-        return {"id": existing["id"], "name": existing["name"], "created": False}
-    client_id = await mem.db_create_client(name, user)
-    return {"id": client_id, "name": name.strip(), "created": True}
 @mcp.tool()
 @monitor_mcp_tool("find_skills", context_provider=_current_user)
 async def find_skills():

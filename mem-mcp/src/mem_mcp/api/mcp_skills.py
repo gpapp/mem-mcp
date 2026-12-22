@@ -69,22 +69,6 @@ Please process the meeting transcription according to the 'process-transcription
 TRANSCRIPTION CONTENT (prefer reading the file over passing content here):
 """ + (body if body else "(none passed — read the transcript file locally)")
 
-    @mcp.prompt("memory-deduplication")
-    def prompt_memory_deduplication(category: str = "People") -> str:
-        """Instructions for performing deduplication on a specific category."""
-        return f"""
-Please help me deduplicate entries in the '{category}' category.
-
-FOLLOW THIS WORKFLOW:
-1. Run 'find_duplicates' with category='{category}'.
-2. For each cluster found, use 'suggest_merge' to analyze the members and identify the 'Master' record.
-3. Review the suggestion and use the 'merge_facts' tool to perform the consolidation on the server.
-4. PERFORMANCE: Using these specialized tools is much more efficient than manual logic.
-5. Execute the merge only after I confirm.
-
-Be careful not to lose important context or relationships.
-"""
-
     @mcp.prompt("process-directory")
     def prompt_process_directory(directory_path: str = "") -> str:
         """Instructions for processing a directory of transcripts in one pass."""

@@ -85,12 +85,13 @@ wrong client's queries forever, and the reader has no way to tell.
 
 Each of these looks like a fix and makes the vault worse.
 
-- **Do not create a client on a near miss.** `create_client("EPAM Systems")`
-  when `EPAM` already exists mints a second node. Both match a client filter,
-  the counts disagree, and neither is the node other queries resolve to. The
-  duplicate is permanent, because the classifier only ever chooses from existing
-  names — so the near-miss copy is never linked and never gets a second look.
-  If a name is wrong, say so and let a human rename the existing client.
+- **Do not create a client on a near miss.** Creating a near-miss name (e.g.
+  `"EPAM Systems"` when `EPAM` already exists) mints a second node. Both match a
+  client filter, the counts disagree, and neither is the node other queries
+  resolve to. The duplicate is permanent, because the classifier only ever
+  chooses from existing names — so the near-miss copy is never linked and never
+  gets a second look. If a name is wrong, say so and let a human rename the
+  existing client.
 
 - **Do not repoint a record with `update_fact`.** That tool takes a name, text
   and category, and deliberately cannot change scope. It says so in its own

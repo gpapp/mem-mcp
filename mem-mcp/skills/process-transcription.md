@@ -218,7 +218,7 @@ multiple: false
 Rules:
 - **Confident single match** (participant company = known client): Y/N confirmation is enough.
 - **Internal meeting** (no external participants): confirm "no client" — facts and diary will be stored without client scope.
-- **New client company**: propose creating it — `create_client` runs in Phase 3 after confirmation.
+- **New client company**: propose creating it — confirm the name, then use it as `client` on the writes in Phase 3 (a fact write creates a new client record; `diary_save_entry` requires an existing client, so create the client via the dashboard or a scoped fact first).
 - After the human responds, record: `Confirmed client: [name | none] · Confirmed context: [name | none]` — pass both through Phase 3.
 
 ---
@@ -383,7 +383,7 @@ Use `add_fact` for storing facts and `update_fact` for extending existing ones. 
 **Client scoping (applies to every write in this phase):**
 - Pass the confirmed `client` (and `context` when set) to **every** `add_fact` call — client-specific people, projects, decisions, and actions all get scoped.
 - Shared/generic facts (public technologies, general principles with no client relevance) → omit `client` so they stay global.
-- If the confirmed client is new → call `create_client("<name>")` first, then use the name in all subsequent writes (auto-create handles the rest, but explicit creation confirms intent).
+- If the confirmed client is new → make sure the client record exists before `diary_save_entry` (a scoped `add_fact` creates it; or create it in the dashboard), then use that exact name in all subsequent writes.
 - When searching for existing records in this phase, pass `client` to `search_facts` so matches prefer the meeting's client scope. It **prioritises, never filters** — records filed elsewhere still come back, ranked lower. Abbreviations resolve (`"DB"` → `Deutsche Bank (DB)`); call `list_clients` if unsure of the spelling.
 
 ### 13. Link

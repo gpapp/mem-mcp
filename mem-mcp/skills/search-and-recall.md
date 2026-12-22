@@ -13,23 +13,16 @@ the vault already knows about a system. It is a **read** workflow. It exists
 because the three search tools look interchangeable and are not, and because
 every result carries fields that decide whether you may act on it.
 
-## The Three Tools, and What Each Is For
+## The Tools, and What Each Is For
 
 | you want | tool |
 |---|---|
 | a fact — a person, a technology, a tool, a client, a project | `search_facts` |
 | a meeting — what was discussed, decided, promised | `diary_search_entries` |
-| what keeps recurring across all of it | `find_patterns` |
 
-None of them is a search engine over prose. Facts are short, named statements.
-Diary entries are meeting write-ups keyed by date. Choose by *what kind of thing
-you are looking for*, not by which tool sounds more general.
-
-`find_patterns` is the one that gets misused. It answers **"what recurs across
-this vault"** — repeated themes, strengths, clusters. It does **not** answer
-"what is true of X". Asking it about a person or a project returns the ambient
-shape of the vault and invites you to present that as a finding. If you want a
-statement about a particular thing, search for that thing.
+Neither is a search engine over prose. Facts are short, named statements. Diary
+entries are meeting write-ups keyed by date. Choose by *what kind of thing you
+are looking for*, not by which tool sounds more general.
 
 ## Query the Index, Not the Conversation
 

@@ -335,7 +335,6 @@ class ModelRoleRoutingTests(unittest.TestCase):
 
     def test_merge_uses_large_and_live_uses_small_model(self):
         gui = self._call_sites("src/mem_mcp/api/routes_memories.py")
-        mcp = self._call_sites("src/mem_mcp/api/mcp_tools.py")
         self.assertTrue(any("model=mem.LARGE_MODEL" in c or "model=LARGE_MODEL" in c for c in gui),
                         msg="merge draft must use LARGE_MODEL")
         # Live calls go through _call_live_llm, which now hands the conversation
@@ -346,8 +345,6 @@ class ModelRoleRoutingTests(unittest.TestCase):
                       msg="live calls must default to SMALL_MODEL")
         self.assertIn("model=SMALL_MODEL, base_url=SMALL_LLM_URL", live_source,
                       msg="transcript reconstruction must name SMALL_MODEL explicitly")
-        self.assertTrue(any("model=mem.LARGE_MODEL" in c for c in mcp),
-                        msg="merge review must use LARGE_MODEL")
 
     def test_model_tiers_are_read_from_env(self):
         with open(os.path.join(_HERE, "src/mem_mcp/core/common.py"), encoding="utf-8") as handle:

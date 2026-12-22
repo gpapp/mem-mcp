@@ -227,11 +227,6 @@ class SearchAndRecallSkillTests(unittest.TestCase):
                   "an unconfirmed near miss is how a second record for one "
                   "person gets created and never reconciled")
 
-    def test_find_patterns_is_scoped_to_what_it_answers(self):
-        self._has("what recurs",
-                  "`find_patterns` is the tool most likely to be asked a "
-                  "question it does not answer")
-
     def test_a_hit_is_the_whole_record(self):
         self._has("always the whole record",
                   "chunked records return complete text; a reader who assumes "

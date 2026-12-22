@@ -87,10 +87,8 @@ human cannot get from the four sections, and it is the reason they asked.
   agents report "nothing open for this client" when the real answer is "nothing
   *but* other clients' items came back".
 
-- **Do not merge a duplicate to tidy up.** If the review surfaces two records
-  that look like one, `find_duplicates` and the review-first merge flow exist —
-  but a merge is irreversible and wants a human's confirmation, not a weekly
-  review's convenience.
+- **Do not merge a duplicate to tidy up.** A merge is irreversible and wants a
+  human's confirmation, not a weekly review's convenience.
 
 ## A Worked Shape
 
