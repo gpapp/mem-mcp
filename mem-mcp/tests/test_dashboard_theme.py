@@ -34,6 +34,10 @@ CSS = source_lookup.read("templates/dashboard.css")
 PAGE = source_lookup.read("templates/dashboard.html")
 CORE = source_lookup.read("templates/js/core.js")
 GRAPH = source_lookup.read("templates/js/graph.js")
+# The chat tab is injected at runtime and ships its own sheet through
+# chat_manager, so it is read directly rather than through the page source.
+CHAT_CSS = source_lookup.read("templates/chat.css")
+CHAT_TAB = source_lookup.read("templates/chat_tab.html")
 
 _INLINE_SCRIPT = re.compile(r"<script>(.*?)</script>", re.S)
 
@@ -1109,6 +1113,53 @@ class IconSetTest(unittest.TestCase):
         self.assertEqual(proc.returncode, 0,
                          "renderLinkSection failed: "
                          + proc.stderr.strip()[:400])
+
+
+class ChatThemeTest(unittest.TestCase):
+    """chat.css reads the dashboard tokens; it declares no values of its own.
+
+    The chat sheet is served by chat_manager at runtime next to the dashboard
+    sheet, so it has no token block to fall back on: a raw literal here is a
+    color (or a height) the theme switch and the shell cannot change. The
+    composer is the one mobile affordance the chat owns -- it must stay
+    reachable while the conversation scrolls.
+    """
+
+    def _stripped(self):
+        # Comments are prose, not paint.
+        return re.sub(r"/\*.*?\*/", "", CHAT_CSS, flags=re.S)
+
+    def test_chat_css_declares_no_color_literals_of_its_own(self):
+        # Same rule as the dashboard sheet: hex and rgb/rgba are the two ways
+        # a literal sneaks in.
+        self.assertEqual(
+            re.findall(r"#[0-9a-fA-F]{3,8}\b|rgba?\(", self._stripped()), [],
+            "chat.css declares a color instead of reading the dashboard tokens",
+        )
+
+    def test_chat_css_measures_height_in_dvh(self):
+        # 32vh/60vh on a phone are the *largest* viewport; the panes then sit
+        # under the browser chrome. dvh tracks the visible one (the shell's
+        # rule).
+        self.assertEqual(
+            re.findall(r"\d+vh\b", self._stripped()), [],
+            "chat.css measures a height in vh, not dvh",
+        )
+
+    def test_the_composer_element_carries_the_class_the_mobile_rule_targets(self):
+        self.assertRegex(
+            CHAT_TAB, r'id="chat-composer"[^>]*class="[^"]*\bchat-composer\b',
+            "the sticky rule targets .chat-composer, which the form no longer has",
+        )
+
+    def test_the_composer_is_sticky_on_mobile(self):
+        mobile = _media_block(CHAT_CSS, 900)
+        self.assertRegex(mobile, r"\.chat-composer\s*\{[^}]*position:\s*sticky")
+        self.assertRegex(mobile, r"\.chat-composer\s*\{[^}]*bottom:\s*0")
+        self.assertRegex(
+            mobile, r"\.chat-composer\s*\{[^}]*background:\s*var\(--surface\)",
+            "a sticky composer without a surface shows the scrolling messages through",
+        )
 
 
 class EmptyStateTest(unittest.TestCase):

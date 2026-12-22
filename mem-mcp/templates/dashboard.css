@@ -867,9 +867,8 @@
     /* Mounted once in `#status-widget-host` so every page shares one status
        surface instead of rendering a copy per left rail. `flex: 0 0 auto`
        keeps it from stealing the nav's height and it never becomes a second
-       scroll region. `.srv-status` stays for the chat tab, which is injected
-       at runtime with its own slot. */
-    .srv-status, .status-widget {
+       scroll region. */
+    .status-widget {
       flex: 0 0 auto; margin-top: auto; padding: .5rem .6rem;
       border-top: 1px solid var(--border); font-size: .7rem;
       color: var(--muted); line-height: 1.35; overflow-wrap: anywhere;

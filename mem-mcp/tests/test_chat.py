@@ -639,7 +639,10 @@ class FrontendTests(unittest.TestCase):
                            "chat-input", "chat-send", "chat-stop",
                            "chat-context-value", "chat-context-fill", "chat-context-last"):
             self.assertIn(f'id="{element_id}"', source)
-        self.assertIn('class="srv-status" data-srv', source)
+        # The shell mounts the single status widget in the sidebar footer, so
+        # the chat partial must not inject a second status surface of its own.
+        self.assertNotIn("srv-status", source)
+        self.assertNotIn("data-srv", source)
         self.assertIn("window.CHAT_CFG", source)
         self.assertIn("/api/chat/app.js", source)
         self.assertIn("/api/chat/app.css", source)

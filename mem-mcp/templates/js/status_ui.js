@@ -118,10 +118,8 @@
 
   function renderServerStatus(snap) {
     serverStatus = snap;
-    // One widget for the shell, mounted in the sidebar footer host. The chat
-    // tab is injected at runtime with a `.srv-status` slot of its own, so it
-    // is filled from the same snapshot rather than left dark.
-    document.querySelectorAll('#status-widget-host .status-widget, .srv-status')
+    // One widget for the shell, mounted in the sidebar footer host.
+    document.querySelectorAll('#status-widget-host .status-widget')
       .forEach(el => { el.innerHTML = statusWidgetHtml(snap); });
     renderModelsPanel(snap);
   }
