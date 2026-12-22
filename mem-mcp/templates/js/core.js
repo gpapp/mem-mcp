@@ -269,8 +269,10 @@
   let activeTab = 'memories';
   // Which Service sub-tab is open. Persisted alongside activeTab for the same
   // reason: an admin who is mid-repair when the browser closes should come back
-  // to the repair panel, not to Users.
-  const SERVICE_TABS = ['users', 'models', 'data'];
+  // to the repair panel, not to Users. Backup, Maintenance and Audit were one
+  // Data panel until they were split; a persisted 'data' from that build fails
+  // this list and falls back to 'users'.
+  const SERVICE_TABS = ['users', 'models', 'backup', 'maintenance', 'audit'];
   let serviceTab = 'users';
   // Live notes. `liveTab` and the selected transcription are persisted with
   // the rest of the view state for the same reason as serviceTab: a reload

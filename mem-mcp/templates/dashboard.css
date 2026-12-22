@@ -319,6 +319,10 @@
        panels would stop responding to the class the moment one was set. */
     .service-panel { display: none; }
     .service-panel.active { display: block; }
+    /* Five sub-tabs do not fit one phone row. The toggle hides its overflow,
+       so wrapping is what keeps Backup, Maintenance and Audit reachable
+       instead of clipped off the right edge. */
+    .service-tabs { flex-wrap: wrap; }
 
     /* ── Deduplication Page ── */
     .dedup-toolbar { display: flex; gap: .75rem; align-items: flex-end; flex-wrap: wrap; }

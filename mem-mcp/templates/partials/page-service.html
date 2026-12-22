@@ -5,10 +5,12 @@
        than your own records. This tab exists only for the account named in
        <code>MEM_ADMIN_USER</code>.</p>
 
-    <div class="mode-toggle" style="margin: 1.25rem 0;">
+    <div class="mode-toggle service-tabs" style="margin: 1.25rem 0;">
       <button id="svc-tab-users" class="active" onclick="switchServiceTab('users')">👥 Users</button>
       <button id="svc-tab-models" onclick="switchServiceTab('models')">🧠 Models</button>
-      <button id="svc-tab-data" onclick="switchServiceTab('data')">💾 Data</button>
+      <button id="svc-tab-backup" onclick="switchServiceTab('backup')">💾 Backup</button>
+      <button id="svc-tab-maintenance" onclick="switchServiceTab('maintenance')">🛠️ Maintenance</button>
+      <button id="svc-tab-audit" onclick="switchServiceTab('audit')">📜 Audit</button>
     </div>
 
     <div id="service-users" class="service-panel active">
@@ -25,8 +27,8 @@
       <div id="signup-state" style="font-size:.85rem; color:var(--muted); margin-bottom:1rem;"></div>
       <div id="users-table"></div>
     </div>
+
     <div id="service-models" class="service-panel">
-<div style="margin-top: 2.5rem; padding-top: 1.5rem; border-top: 1px solid var(--border);">
       <h3 style="margin-top:0;">🧠 Loaded models</h3>
       <p style="font-size: 0.9rem; color: var(--muted); margin-bottom: 1rem;">
         What Ollama currently holds in memory, updated live. On a shared GPU card
@@ -41,44 +43,9 @@
         <button id="models-unload-all-btn" class="btn btn-sm" onclick="unloadAllModels()">♻️ Unload all resident models</button>
         <span id="models-note" style="font-size:.85rem; color:var(--muted);"></span>
       </div>
-    </div>    </div>
-    <div id="service-data" class="service-panel">
-<div style="margin-top: 2.5rem; padding-top: 1.5rem; border-top: 1px solid var(--border);">
-      <h3 style="margin-top:0;">🛠️ Maintenance</h3>
-      <p style="font-size: 0.9rem; color: var(--muted); margin-bottom: 1rem;">
-        Re-run the Ollama scope classifier over <strong>all</strong> memories and diary entries, replacing existing client assignments. Each item is classified with its category, keywords and linked neighbours as context. Runs in the background — safe to navigate away.
-      </p>
-      <button id="reclassify-btn" class="btn btn-primary btn-sm" onclick="startReclassify()">🔄 Reclassify all memories</button>
-      <div id="reclassify-status" style="margin-top:.75rem; font-size:.9rem; color:var(--muted);"></div>
-      <div id="reclassify-track" style="margin-top:.4rem; height:8px; border-radius:4px; background:var(--bg); overflow:hidden; display:none; border:1px solid var(--border);">
-        <div id="reclassify-bar" style="height:100%; width:0%; background:var(--primary); transition:width .3s;"></div>
-      </div>
     </div>
-<div style="margin-top: 2rem; padding-top: 1.5rem; border-top: 1px solid var(--border);">
-      <h3 style="margin-top:0;">🧹 Deduplicate memories</h3>
-      <p style="font-size: 0.9rem; color: var(--muted); margin-bottom: 1rem;">
-        Find scope-compatible duplicate clusters, review every record, then confirm each merge manually.
-        <strong>Merge drafts keep all information from every selected record.</strong>
-      </p>
-      <div class="dedup-toolbar">
-        <div>
-          <label for="dedup-category">Category</label>
-          <input id="dedup-category" value="People" placeholder="People">
-        </div>
-        <div>
-          <label for="dedup-threshold">Similarity threshold</label>
-          <input id="dedup-threshold" type="number" min="0" max="1" step=".05" value=".75">
-        </div>
-        <div>
-          <label for="dedup-max-cluster">Max cluster size</label>
-          <input id="dedup-max-cluster" type="number" min="2" max="{{MERGE_MAX_CLUSTER}}" step="1" value="4">
-        </div>
-        <button id="dedup-scan-btn" class="btn btn-primary" onclick="scanDuplicates()">{{ icon_search }} Scan</button>
-      </div>
-      <div id="dedup-status" style="margin-top:.75rem;font-size:.85rem;color:var(--muted);"></div>
-      <div id="dedup-clusters"></div>
-    </div>
-<div style="margin-top: 2rem; padding-top: 1.5rem; border-top: 1px solid var(--border);">
+
+    <div id="service-backup" class="service-panel">
       <h3 style="margin-top:0;">💾 Backup &amp; Restore</h3>
       <p style="font-size: 0.9rem; color: var(--muted); margin-bottom: 1rem;">
         A savepoint is a copy of the <strong>whole vault</strong> — the graph plus both vector
@@ -96,26 +63,64 @@
         <div style="font-size:.9rem; color:var(--muted);">Loading savepoints…</div>
       </div>
     </div>
-    <div style="margin-top: 2rem; padding-top: 1.5rem; border-top: 1px solid var(--border);">
-      <h3 style="margin-top:0;">🩺 Consistency</h3>
+
+    <div id="service-maintenance" class="service-panel">
+      <h3 style="margin-top:0;">🛠️ Maintenance</h3>
       <p style="font-size: 0.9rem; color: var(--muted); margin-bottom: 1rem;">
-        Two stores hold the same records: the graph and the vector index.
-        <strong>Check</strong> is read-only and reports every place they
-        disagree. <strong>Repair</strong> fixes what it found — it fills in
-        missing diary titles and timestamps, deletes vector points with no
-        record behind them, re-embeds records with no vector, and prunes
-        cross-vault links. Run the check first: the repair re-embeds records,
-        which is expensive enough to be worth seeing before you start it.
+        Re-run the Ollama scope classifier over <strong>all</strong> memories and diary entries, replacing existing client assignments. Each item is classified with its category, keywords and linked neighbours as context. Runs in the background — safe to navigate away.
       </p>
-      <div style="display:flex; gap:.5rem; flex-wrap:wrap; align-items:center;">
-        <button id="consistency-btn" class="btn btn-primary btn-sm" onclick="runConsistency()">🩺 Check consistency</button>
-        <button id="repair-btn" class="btn btn-sm" onclick="runRepair()">🔧 Repair what it found</button>
-        <span id="consistency-status" style="font-size:.9rem; color:var(--muted);"></span>
+      <button id="reclassify-btn" class="btn btn-primary btn-sm" onclick="startReclassify()">🔄 Reclassify all memories</button>
+      <div id="reclassify-status" style="margin-top:.75rem; font-size:.9rem; color:var(--muted);"></div>
+      <div id="reclassify-track" style="margin-top:.4rem; height:8px; border-radius:4px; background:var(--bg); overflow:hidden; display:none; border:1px solid var(--border);">
+        <div id="reclassify-bar" style="height:100%; width:0%; background:var(--primary); transition:width .3s;"></div>
       </div>
-      <div id="consistency-issues" style="margin-top:1rem;"></div>
+
+      <div style="margin-top: 2rem; padding-top: 1.5rem; border-top: 1px solid var(--border);">
+        <h3 style="margin-top:0;">🧹 Deduplicate memories</h3>
+        <p style="font-size: 0.9rem; color: var(--muted); margin-bottom: 1rem;">
+          Find scope-compatible duplicate clusters, review every record, then confirm each merge manually.
+          <strong>Merge drafts keep all information from every selected record.</strong>
+        </p>
+        <div class="dedup-toolbar">
+          <div>
+            <label for="dedup-category">Category</label>
+            <input id="dedup-category" value="People" placeholder="People">
+          </div>
+          <div>
+            <label for="dedup-threshold">Similarity threshold</label>
+            <input id="dedup-threshold" type="number" min="0" max="1" step=".05" value=".75">
+          </div>
+          <div>
+            <label for="dedup-max-cluster">Max cluster size</label>
+            <input id="dedup-max-cluster" type="number" min="2" max="{{MERGE_MAX_CLUSTER}}" step="1" value="4">
+          </div>
+          <button id="dedup-scan-btn" class="btn btn-primary" onclick="scanDuplicates()">{{ icon_search }} Scan</button>
+        </div>
+        <div id="dedup-status" style="margin-top:.75rem;font-size:.85rem;color:var(--muted);"></div>
+        <div id="dedup-clusters"></div>
+      </div>
+
+      <div style="margin-top: 2rem; padding-top: 1.5rem; border-top: 1px solid var(--border);">
+        <h3 style="margin-top:0;">🩺 Consistency</h3>
+        <p style="font-size: 0.9rem; color: var(--muted); margin-bottom: 1rem;">
+          Two stores hold the same records: the graph and the vector index.
+          <strong>Check</strong> is read-only and reports every place they
+          disagree. <strong>Repair</strong> fixes what it found — it fills in
+          missing diary titles and timestamps, deletes vector points with no
+          record behind them, re-embeds records with no vector, and prunes
+          cross-vault links. Run the check first: the repair re-embeds records,
+          which is expensive enough to be worth seeing before you start it.
+        </p>
+        <div style="display:flex; gap:.5rem; flex-wrap:wrap; align-items:center;">
+          <button id="consistency-btn" class="btn btn-primary btn-sm" onclick="runConsistency()">🩺 Check consistency</button>
+          <button id="repair-btn" class="btn btn-sm" onclick="runRepair()">🔧 Repair what it found</button>
+          <span id="consistency-status" style="font-size:.9rem; color:var(--muted);"></span>
+        </div>
+        <div id="consistency-issues" style="margin-top:1rem;"></div>
+      </div>
     </div>
-    </div>
-    <div style="margin-top:2rem; padding-top:1.5rem; border-top:1px solid var(--border);">
+
+    <div id="service-audit" class="service-panel">
       <h3 style="margin-top:0;">📜 Audit log (shared targets)</h3>
       <button class="btn btn-sm" onclick="loadAudit()">↻ Refresh</button>
       <div id="audit-log" style="margin-top:.75rem;font-size:.85rem;max-height:300px;overflow:auto;"></div>

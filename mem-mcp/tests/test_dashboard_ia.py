@@ -467,5 +467,106 @@ class ClientDetailSectionsTests(unittest.TestCase):
                          "the shared-with-me list drifted into the detail column")
 
 
+_SERVICE_PAGE = source_lookup.read("templates/partials/page-service.html")
+_CORE_JS = source_lookup.read("templates/js/core.js")
+
+
+class ServiceSubTabsTests(unittest.TestCase):
+    """The Service page is five sub-tabs, not one stream of admin tools.
+
+    Users and Models were already panels; the old Data panel held three
+    unrelated jobs -- maintenance, backup and the audit log -- that an admin
+    opens for different reasons. The split is a pure regroup: every id a
+    form, a renderer or an onclick handler addresses has to survive exactly
+    once, and the one switcher has to know exactly the five panel names.
+    """
+
+    PANELS = ("users", "models", "backup", "maintenance", "audit")
+    # Every id a form, a renderer or an onclick handler addresses today.
+    # A pure regroup moves markup; it must not orphan or duplicate one.
+    CONTROLS = (
+        # users
+        "users-table", "signup-state",
+        # models
+        "models-meta", "models-table", "models-unload-all-btn", "models-note",
+        # backup
+        "backup-keep", "backup-schedule", "backup-now-btn",
+        "backup-refresh-btn", "backup-status", "savepoint-list",
+        # maintenance
+        "reclassify-btn", "reclassify-status", "reclassify-track", "reclassify-bar",
+        "dedup-category", "dedup-threshold", "dedup-max-cluster",
+        "dedup-scan-btn", "dedup-status", "dedup-clusters",
+        "consistency-btn", "repair-btn", "consistency-status", "consistency-issues",
+        # audit
+        "audit-log",
+    )
+
+    def _panel(self, name):
+        start = _SERVICE_PAGE.index(f'id="service-{name}"')
+        later = [s for s in self.PANELS if s != name
+                 and _SERVICE_PAGE.find(f'id="service-{s}"', start) != -1]
+        end = min((_SERVICE_PAGE.index(f'id="service-{s}"', start) for s in later),
+                  default=len(_SERVICE_PAGE))
+        return _SERVICE_PAGE[start:end]
+
+    def test_the_five_panels_exist(self):
+        for name in self.PANELS:
+            with self.subTest(panel=name):
+                self.assertEqual(_SERVICE_PAGE.count(f'id="service-{name}"'), 1,
+                                 f"service-{name} is missing or duplicated")
+
+    def test_the_switcher_knows_exactly_the_five_names(self):
+        match = re.search(r"SERVICE_TABS\s*=\s*\[([^\]]*)\]", _CORE_JS)
+        self.assertIsNotNone(match, "SERVICE_TABS is not declared in core.js")
+        names = re.findall(r"'([^']+)'", match.group(1))
+        self.assertEqual(names, list(self.PANELS),
+                         "SERVICE_TABS and the sub-tab panels have drifted apart")
+        # switchServiceTab() toggles `active` on `#page-service .mode-toggle
+        # button`, so every sub-tab button must stay inside that one toggle.
+        toggle = _region(_SERVICE_PAGE, '<div class="mode-toggle', "</div>")
+        for name in self.PANELS:
+            with self.subTest(panel=name):
+                self.assertIn(f'id="svc-tab-{name}"', toggle,
+                              f"no sub-tab button for {name}")
+                self.assertIn(f"switchServiceTab('{name}')", toggle,
+                              f"the {name} button does not switch to its panel")
+
+    def test_the_sub_tab_persists_and_a_stale_name_falls_back(self):
+        self.assertRegex(_CORE_JS, r"serviceTab:\s*serviceTab",
+                         "the open sub-tab is not saved with the session state")
+        self.assertRegex(_CORE_JS, r"SERVICE_TABS\.indexOf\(state\.serviceTab\)",
+                         "a persisted sub-tab name is trusted without validation, "
+                         "so a renamed panel would come back blank")
+
+    def test_every_moved_control_id_survives_exactly_once(self):
+        for control in self.CONTROLS:
+            with self.subTest(control=control):
+                self.assertEqual(SOURCE.count(f'id="{control}"'), 1,
+                                 f"{control} was dropped or duplicated by the regroup")
+
+    def test_each_panel_owns_its_content(self):
+        users = self._panel("users")
+        for needle in ("users-table", "signup-state"):
+            with self.subTest(panel="users", needle=needle):
+                self.assertIn(needle, users)
+        models = self._panel("models")
+        for needle in ("models-table", "models-unload-all-btn"):
+            with self.subTest(panel="models", needle=needle):
+                self.assertIn(needle, models)
+        backup = self._panel("backup")
+        for needle in ("savepoint-list", "backup-now-btn", "backup-schedule"):
+            with self.subTest(panel="backup", needle=needle):
+                self.assertIn(needle, backup)
+        maintenance = self._panel("maintenance")
+        for needle in ("reclassify-btn", "dedup-scan-btn", "consistency-btn",
+                       "repair-btn"):
+            with self.subTest(panel="maintenance", needle=needle):
+                self.assertIn(needle, maintenance)
+        self.assertNotIn("savepoint-list", maintenance,
+                         "the backup panel is duplicated into maintenance")
+        audit = self._panel("audit")
+        self.assertIn("audit-log", audit)
+
+
 if __name__ == "__main__":
     unittest.main()
