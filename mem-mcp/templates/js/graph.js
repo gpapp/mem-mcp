@@ -423,12 +423,20 @@ function graphPalette() {
   function applyGraphTheme() {
     if (!graphData.nodes || !graphData.edges) return;
     const palette = graphPalette();
-    graphData.nodes.get().forEach((n) => {
-      if (graphRawLabelById[n.id] !== 'DiaryEntry') return;
-      graphData.nodes.update({ id: n.id, color: { background: palette.diaryBg, border: palette.diaryBorder } });
-    });
+    // Font colors are baked into the datasets when they are built, so the
+    // repaint has to refresh them too -- updating only the edge/diary colors
+    // leaves the old theme's label ink on the canvas.
+    graphData.nodes.update(graphData.nodes.get().map((n) => {
+      const entry = { id: n.id, font: { ...n.font, color: palette.label } };
+      if (graphRawLabelById[n.id] === 'DiaryEntry') {
+        entry.color = { background: palette.diaryBg, border: palette.diaryBorder };
+      }
+      return entry;
+    }));
     graphData.edges.update(graphData.edges.get().map((e) => ({
-      id: e.id, color: { color: palette.edge, highlight: palette.edgeHighlight },
+      id: e.id,
+      font: { ...e.font, color: palette.label },
+      color: { color: palette.edge, highlight: palette.edgeHighlight },
     })));
     if (isBuildMode) rebuildNetwork();
   }

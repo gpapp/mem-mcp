@@ -200,6 +200,32 @@ class ThemeRuntimeTest(unittest.TestCase):
         self.assertTrue("themechange" in GRAPH,
                         "graph.js never repaints when the theme changes")
 
+    def test_the_graph_repaints_its_label_ink_on_a_theme_change(self):
+        # Font colors are baked into the datasets when they are built, so the
+        # themechange repaint must refresh them too: updating only the edge
+        # and diary colors leaves the old theme's label ink on the canvas,
+        # which is the unreadable-label bug one indirection later.
+        font_sites = [line for line in GRAPH.splitlines() if re.search(r"font:\s*\{", line)]
+        self.assertGreaterEqual(len(font_sites), 6,
+                                "expected every node/edge font site to be a literal")
+        for line in font_sites:
+            with self.subTest(site=line.strip()):
+                self.assertIn("palette.label", line,
+                              "a graph font is built without the theme's label color")
+
+        repaint = _js_function(GRAPH, "applyGraphTheme")
+        self.assertIn("const palette = graphPalette()", repaint,
+                      "the repaint must read the palette after the theme changed")
+        nodes_start = repaint.index("graphData.nodes.update")
+        edges_start = repaint.index("graphData.edges.update")
+        for surface, part in (("nodes", repaint[nodes_start:edges_start]),
+                              ("edges", repaint[edges_start:])):
+            with self.subTest(surface=surface):
+                self.assertIn("font", part,
+                              f"the {surface} repaint leaves the baked font color stale")
+                self.assertIn("palette.label", part,
+                              f"the {surface} repaint does not refresh the label color")
+
 
 class DrawerWiringTest(unittest.TestCase):
     """The mobile drawer's runtime, pinned at its call sites.
