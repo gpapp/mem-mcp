@@ -76,6 +76,39 @@ def _without_token_blocks(css):
     return re.sub(r'(:root|\[data-theme="dark"\])\s*\{[^}]*\}', "", css)
 
 
+def _js_function(source, name):
+    """The body of one ``function name(...) { ... }``, brace-matched."""
+    match = re.search(r"function\s+" + re.escape(name) + r"\s*\(", source)
+    if not match:
+        raise AssertionError(f"no function {name} in the script")
+    start = source.index("{", match.end()) + 1
+    depth = 1
+    i = start
+    while depth:
+        if source[i] == "{":
+            depth += 1
+        elif source[i] == "}":
+            depth -= 1
+        i += 1
+    return source[start:i - 1]
+
+
+def _media_block(css, width):
+    """The body of one ``@media (max-width: <width>px)`` block, brace-matched."""
+    marker = f"@media (max-width: {width}px)"
+    start = css.index(marker)
+    start = css.index("{", start) + 1
+    depth = 1
+    i = start
+    while depth:
+        if css[i] == "{":
+            depth += 1
+        elif css[i] == "}":
+            depth -= 1
+        i += 1
+    return css[start:i - 1]
+
+
 class TokenTest(unittest.TestCase):
     def test_both_themes_define_the_same_tokens(self):
         light = set(re.findall(r"(--[a-z0-9-]+)\s*:", _block(CSS, ":root")))
@@ -166,6 +199,76 @@ class ThemeRuntimeTest(unittest.TestCase):
                         "graph.js hardcodes its palette instead of reading the stylesheet")
         self.assertTrue("themechange" in GRAPH,
                         "graph.js never repaints when the theme changes")
+
+
+class DrawerWiringTest(unittest.TestCase):
+    """The mobile drawer's runtime, pinned at its call sites.
+
+    The drawer is the same sidebar DOM as the desktop rail, so the two
+    things a review cannot see by eye are pinned here: ``init`` attaches
+    the handlers, and ``switchTab`` writes the active state through the one
+    helper that visits every surface. The persisted-unknown-tab fallback is
+    re-pinned because the drawer close runs on the same path.
+    """
+
+    def test_core_declares_the_drawer_runtime(self):
+        for name in ("openSidebar", "closeSidebar", "_syncNavActive", "initSidebar"):
+            with self.subTest(name=name):
+                self.assertTrue(re.search(r"function\s+" + name + r"\s*\(", CORE),
+                                f"core.js no longer declares {name}")
+
+    def test_init_attaches_the_drawer_handlers(self):
+        self.assertIn("initSidebar()", _js_function(CORE, "init"),
+                      "init never wires the drawer")
+
+    def test_switch_tab_keeps_the_unknown_tab_fallback(self):
+        body = _js_function(CORE, "switchTab")
+        self.assertIn("Unknown tab", body)
+        self.assertIn("falling back to memories", body)
+        self.assertIn("tab = 'memories'", body)
+
+    def test_switch_tab_syncs_every_nav_surface_through_the_helper(self):
+        body = _js_function(CORE, "switchTab")
+        self.assertIn("_syncNavActive(tab)", body)
+        self.assertNotIn("querySelectorAll('.tab-btn')", body,
+                         "switchTab still mutates the buttons directly; the active "
+                         "state must go through _syncNavActive so every surface updates")
+        self.assertIn("closeSidebar", body,
+                      "a tab chosen from the mobile drawer must close it")
+
+    def test_the_drawer_handles_escape_backdrop_and_focus_return(self):
+        body = _js_function(CORE, "initSidebar")
+        for needle in ("'Escape'", "more-toggle", "sidebar-backdrop", "closeSidebar()"):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, body)
+        # Closing restores focus to the button that opened the drawer.
+        self.assertIn("more-toggle", _js_function(CORE, "closeSidebar"))
+        self.assertIn(".focus()", _js_function(CORE, "closeSidebar"))
+
+
+class DrawerStylesTest(unittest.TestCase):
+    """The off-canvas mechanics, pinned where ``hidden`` and ``display`` collide."""
+
+    def test_the_open_drawer_slides_in_on_mobile(self):
+        mobile = _media_block(CSS, 900)
+        self.assertRegex(mobile, r"#sidebar\s*\{[^}]*transform:\s*translateX\(-100%\)")
+        self.assertRegex(mobile, r"#sidebar\.open\s*\{[^}]*transform:\s*translateX\(0\)")
+
+    def test_the_backdrop_is_shown_only_when_unhidden(self):
+        mobile = _media_block(CSS, 900)
+        self.assertRegex(mobile, r"#sidebar-backdrop\s*\{[^}]*display:\s*block",
+                         "without an author display the base display:none keeps the "
+                         "backdrop invisible even when core.js unhides it")
+        self.assertRegex(mobile, r"#sidebar-backdrop\[hidden\]\s*\{[^}]*display:\s*none",
+                         "[hidden] must keep beating the drawer's display")
+
+    def test_the_scroll_lock_is_mobile_only(self):
+        mobile = _media_block(CSS, 900)
+        self.assertRegex(mobile, r"body\.sidebar-open\s*\{[^}]*overflow:\s*hidden")
+        # Desktop is the documented inert case: no rule outside the mobile
+        # block may give the drawer's state classes an effect.
+        self.assertEqual(CSS.count("body.sidebar-open"), mobile.count("body.sidebar-open"))
+        self.assertEqual(CSS.count("#sidebar.open"), mobile.count("#sidebar.open"))
 
 
 
@@ -327,6 +430,251 @@ class NodeThemeBehaviourTest(unittest.TestCase):
         self.assertEqual(self.out["osGarbage"]["theme"], "light")
         self.assertEqual(self.out["osGarbage"]["stored"], "sepia",
                          "an unknown value is left alone, not rewritten")
+
+
+# core.js again under a fake DOM, this time with the shell elements the
+# drawer touches: the sidebar, its backdrop, the More button and the close
+# button. The nav surfaces are two .tab-btn elements per tab (sidebar and
+# bottom bar) so "all surfaces at once" is observable. The load functions
+# live in other scripts in the page; here they are stubs, because this test
+# is about the drawer, not about what each page loads.
+_DRAWER_HARNESS = r"""
+const __listeners = {};
+const __mediaListeners = [];
+const __focus = [];
+let __isMobile = true;
+
+function __classList() {
+  const set = new Set();
+  return {
+    add(c) { set.add(c); },
+    remove(c) { set.delete(c); },
+    contains(c) { return set.has(c); },
+    toggle(c, force) {
+      const on = force === undefined ? !set.has(c) : !!force;
+      if (on) set.add(c); else set.delete(c);
+      return on;
+    },
+  };
+}
+
+function __element(id) {
+  return {
+    id: id, hidden: false, textContent: '', dataset: {}, style: {},
+    classList: __classList(),
+    addEventListener(type, fn) {
+      __listeners[id] = __listeners[id] || {};
+      (__listeners[id][type] = __listeners[id][type] || []).push(fn);
+    },
+    focus() { __focus.push(id); },
+    insertAdjacentHTML() {},
+    querySelector() { return null; },
+    querySelectorAll() { return []; },
+  };
+}
+
+const __els = {};
+['sidebar', 'sidebar-backdrop', 'more-toggle', 'sidebar-close'].forEach(
+  (id) => { __els[id] = __element(id); });
+__els['sidebar-backdrop'].hidden = true;
+const __pages = {};
+const __tabEls = [];
+['memories', 'diary', 'live', 'chat', 'graph', 'clients', 'actions', 'setup', 'service'].forEach(
+  (tab) => {
+    __pages['page-' + tab] = __element('page-' + tab);
+    __pages['page-' + tab].classList.add('active');
+    ['side-' + tab, 'bar-' + tab].forEach((id) => {
+      const btn = __element(id);
+      btn.dataset.tab = tab;
+      __tabEls.push(btn);
+    });
+  });
+
+global.document = {
+  documentElement: { dataset: {} },
+  body: { dataset: {}, classList: __classList() },
+  getElementById: (id) => __els[id] || __pages[id] || null,
+  querySelectorAll: (sel) => {
+    if (sel === '.tab-btn') return __tabEls;
+    if (sel === '.page') return Object.values(__pages);
+    return [];
+  },
+  addEventListener(type, fn) {
+    __listeners['document'] = __listeners['document'] || {};
+    (__listeners['document'][type] = __listeners['document'][type] || []).push(fn);
+  },
+  removeEventListener() {},
+  dispatchEvent() { return true; },
+};
+global.CustomEvent = class {
+  constructor(type, init) { this.type = type; this.detail = init && init.detail; }
+};
+global.window = global;
+global.window.location = { href: '' };
+global.window.addEventListener = () => {};
+global.window.matchMedia = (query) => ({
+  get matches() { return query === '(max-width: 900px)' ? __isMobile : false; },
+  media: query,
+  addEventListener(type, fn) {
+    if (type === 'change') __mediaListeners.push({ query: query, fn: fn });
+  },
+});
+global.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+global.marked = { use() {}, parse: (s) => s };
+global.fetch = async () => ({
+  ok: false, status: 404, statusText: 'Not Found',
+  clone() { return this; }, json: async () => ({}),
+});
+global.navigator = {};
+
+__APP_JS__
+
+function loadMemories() {}
+function loadDiary() {}
+function loadGraph() {}
+function loadClients() {}
+function loadMyActions() {}
+function switchLiveTab() {}
+function loadLiveLanguages() {}
+function loadLive() {}
+function loadPSKs() {}
+function loadAsrToken() {}
+function switchServiceTab() {}
+
+initSidebar();
+
+const out = {};
+const click = (id) => __listeners[id].click[0]();
+const escape = () => __listeners['document'].keydown.forEach((fn) => fn({ key: 'Escape' }));
+const activeTabs = () => __tabEls.filter((b) => b.classList.contains('active'))
+                                  .map((b) => b.id).sort();
+const resize = (isMobile) => {
+  __isMobile = isMobile;
+  __mediaListeners.filter((l) => l.query === '(max-width: 900px)')
+                  .forEach((l) => l.fn({ matches: isMobile }));
+};
+const state = () => ({
+  open: __els['sidebar'].classList.contains('open'),
+  backdropHidden: __els['sidebar-backdrop'].hidden,
+  bodyLocked: document.body.classList.contains('sidebar-open'),
+});
+
+// More opens the drawer and locks the page on mobile.
+click('more-toggle');
+out.opened = state();
+
+// Escape dismisses it and returns focus to the button that opened it.
+__focus.length = 0;
+escape();
+out.escaped = { state: state(), focus: __focus.slice() };
+
+// A backdrop click dismisses it too.
+click('more-toggle');
+__focus.length = 0;
+click('sidebar-backdrop');
+out.backdrop = { state: state(), focus: __focus.slice() };
+
+// So does the drawer's own close button.
+click('more-toggle');
+__focus.length = 0;
+click('sidebar-close');
+out.closed = { state: state(), focus: __focus.slice() };
+
+// One tab switch marks the tab active in every surface.
+switchTab('diary');
+out.synced = activeTabs();
+
+// A tab chosen from the open drawer closes it (focus goes back to More).
+click('more-toggle');
+__focus.length = 0;
+switchTab('graph');
+out.chosen = { state: state(), focus: __focus.slice() };
+
+// A persisted tab that no longer exists still falls back instead of throwing.
+switchTab('deduplicate');
+out.fallback = { tab: activeTab, synced: activeTabs() };
+
+// Growing past the breakpoint releases the lock.
+click('more-toggle');
+resize(false);
+out.desktopResize = state();
+
+// On desktop the drawer classes are inert: opening locks nothing.
+click('more-toggle');
+out.desktopOpen = state();
+
+process.stdout.write(JSON.stringify(out));
+"""
+
+
+class NodeDrawerBehaviourTest(unittest.TestCase):
+    """The open/close/focus paths executed, not spelled.
+
+    A source pin cannot tell an Escape handler that closes the drawer from
+    one that merely listens, or a nav sync that updates one surface. Node
+    runs core.js and the cases drive the real listeners.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        import shutil
+        node = shutil.which("node")
+        if not node:
+            raise unittest.SkipTest("node is not installed; the drawer is not executable here")
+        cls.out = cls._run(node)
+
+    @staticmethod
+    def _run(node):
+        import json
+        import os
+        import subprocess
+        import tempfile
+        harness = _DRAWER_HARNESS.replace("__APP_JS__", CORE)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "drawer.js")
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(harness)
+            proc = subprocess.run([node, path], capture_output=True, text=True, timeout=120)
+        if proc.returncode != 0:
+            raise AssertionError("core.js did not load under the drawer harness: "
+                                 + proc.stderr.strip()[:400])
+        return json.loads(proc.stdout)
+
+    def test_more_opens_the_drawer_and_locks_the_page_on_mobile(self):
+        self.assertEqual(self.out["opened"],
+                         {"open": True, "backdropHidden": False, "bodyLocked": True})
+
+    def test_escape_closes_and_returns_focus(self):
+        self.assertEqual(self.out["escaped"]["state"],
+                         {"open": False, "backdropHidden": True, "bodyLocked": False})
+        self.assertEqual(self.out["escaped"]["focus"], ["more-toggle"])
+
+    def test_backdrop_and_close_button_dismiss(self):
+        for case in ("backdrop", "closed"):
+            with self.subTest(case=case):
+                self.assertEqual(self.out[case]["state"],
+                                 {"open": False, "backdropHidden": True, "bodyLocked": False})
+                self.assertEqual(self.out[case]["focus"], ["more-toggle"])
+
+    def test_active_state_is_written_to_every_surface(self):
+        self.assertEqual(self.out["synced"], ["bar-diary", "side-diary"])
+
+    def test_a_chosen_tab_closes_the_drawer(self):
+        self.assertEqual(self.out["chosen"]["state"],
+                         {"open": False, "backdropHidden": True, "bodyLocked": False})
+        self.assertEqual(self.out["chosen"]["focus"], ["more-toggle"])
+
+    def test_unknown_persisted_tab_falls_back_to_memories(self):
+        self.assertEqual(self.out["fallback"],
+                         {"tab": "memories", "synced": ["bar-memories", "side-memories"]})
+
+    def test_resizing_to_desktop_releases_the_lock(self):
+        self.assertEqual(self.out["desktopResize"],
+                         {"open": False, "backdropHidden": True, "bodyLocked": False})
+
+    def test_desktop_ignores_the_drawer_classes(self):
+        self.assertFalse(self.out["desktopOpen"]["bodyLocked"],
+                         "the scroll lock must be mobile-only")
 
 
 if __name__ == "__main__":

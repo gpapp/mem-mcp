@@ -991,8 +991,9 @@
       body { overflow-x: clip; }
 
       /* The shell inverts: the sidebar becomes the off-canvas drawer and the
-         topbar/bottombar the visible chrome. The drawer's behavior is wired
-         later -- here it is simply translated out, with the backdrop hidden. */
+         topbar/bottombar the visible chrome. core.js (initSidebar) adds
+         `.open` to slide it in and unhides the backdrop; on desktop neither
+         class has a rule, so the same markup stays a plain rail. */
       .shell { display: block; }
       #sidebar {
         position: fixed; top: 0; left: 0; bottom: 0; z-index: 300;
@@ -1000,10 +1001,16 @@
         transform: translateX(-100%);
         transition: transform var(--dur) var(--ease);
       }
+      #sidebar.open { transform: translateX(0); }
       #sidebar-close { display: inline-flex; }
       #sidebar-backdrop { position: fixed; inset: 0; z-index: 250;
+                          display: block;
                           background: var(--overlay); }
       #sidebar-backdrop[hidden] { display: none; }
+      /* The drawer's scroll lock. Only this block styles it, so the class is
+         inert on desktop even if a resize leaves it behind; core.js still
+         removes it on close and when the viewport grows. */
+      body.sidebar-open { overflow: hidden; }
       .topbar {
         display: flex; align-items: center; gap: .5rem;
         position: sticky; top: 0; z-index: 150;

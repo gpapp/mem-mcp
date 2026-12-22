@@ -1,4 +1,4 @@
-// core.js - owns the shared scope (api helpers, session state, the theme switch applyTheme/toggleTheme, toast, markdown editor, SSE init, switchTab, the cross-tab navigation helpers showFactInMemories/startFactEditById/goToDiaryDate, LiveCapture) and EVERY load-time statement in the original script order; expects nothing from other dashboard files because it loads first; the Jinja consts PSK_PREFIX/MCP_URL/SESSION_MAX_AGE_DAYS moved here from the Setup section, before their first reader.
+// core.js - owns the shared scope (api helpers, session state, the theme switch applyTheme/toggleTheme, the mobile drawer openSidebar/closeSidebar, toast, markdown editor, SSE init, switchTab, the cross-tab navigation helpers showFactInMemories/startFactEditById/goToDiaryDate, LiveCapture) and EVERY load-time statement in the original script order; expects nothing from other dashboard files because it loads first; the Jinja consts PSK_PREFIX/MCP_URL/SESSION_MAX_AGE_DAYS moved here from the Setup section, before their first reader.
 // expects from core.js: nothing - core.js is the first script; later files expect its globals.
 // load-time rule: only this file runs executable top-level statements; later files may declare state but nothing may read it at load time, and core's load-time code references only bindings it declares itself.
 
@@ -792,6 +792,7 @@
   };
 
   function init() {
+    initSidebar();
     loadMemories();
     loadDiary();
     loadWhoami();
@@ -1059,11 +1060,11 @@
     }
     activeTab = tab;
     document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
-    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
     document.getElementById('page-' + tab).classList.add('active');
-    document.querySelectorAll('.tab-btn').forEach(b => {
-      if (b.dataset.tab === tab) b.classList.add('active');
-    });
+    _syncNavActive(tab);
+    // The drawer is the mobile nav: once a tab is chosen it has done its job
+    // (this is also the on-load call, where it is already closed).
+    if (_navIsMobile()) closeSidebar();
     if (tab === 'memories' && !memories.length) loadMemories();
     if (tab === 'diary' && !diaryEntries.length) loadDiary();
     if (tab === 'graph' && !graphLoaded) loadGraph();
@@ -1147,3 +1148,72 @@
     if (!ov.contains(e.target)) return;
     closeShareDialog();
   });
+
+  /* ── Navigation drawer ──────────────────────────────────────────────────
+     One nav DOM: #sidebar is the desktop rail and, below the breakpoint, the
+     off-canvas drawer that #more-toggle opens. `.open` on the sidebar is the
+     only state -- the desktop sheet has no rule for it, the mobile block
+     slides the drawer in and shows the backdrop. The body class is the
+     scroll lock, styled only in the mobile block, and it is torn down here
+     too so a drawer open when the viewport grows cannot leave the page
+     locked. Focus goes back to #more-toggle on dismissal: the drawer is
+     where keyboard focus came from, and it must not be left inside a
+     translated-off panel. */
+  const mobileNavQuery = window.matchMedia ? window.matchMedia('(max-width: 900px)') : null;
+
+  function _navIsMobile() {
+    return !!(mobileNavQuery && mobileNavQuery.matches);
+  }
+
+  function openSidebar() {
+    const sidebar = document.getElementById('sidebar');
+    if (!sidebar) return;
+    sidebar.classList.add('open');
+    const backdrop = document.getElementById('sidebar-backdrop');
+    if (backdrop) backdrop.hidden = false;
+    if (_navIsMobile()) document.body.classList.add('sidebar-open');
+  }
+
+  // `restoreFocus` is false only for the implicit close on resize, where the
+  // More button is no longer on screen and there is nothing to return to.
+  function closeSidebar(restoreFocus = true) {
+    const sidebar = document.getElementById('sidebar');
+    const wasOpen = !!(sidebar && sidebar.classList.contains('open'));
+    if (sidebar) sidebar.classList.remove('open');
+    const backdrop = document.getElementById('sidebar-backdrop');
+    if (backdrop) backdrop.hidden = true;
+    document.body.classList.remove('sidebar-open');
+    if (wasOpen && restoreFocus) {
+      const more = document.getElementById('more-toggle');
+      if (more) more.focus();
+    }
+  }
+
+  function _syncNavActive(tab) {
+    // One pass over every surface: the sidebar and the bottom bar share the
+    // .tab-btn/data-tab contract, so matching them together is what keeps a
+    // tab that only one surface lists from leaving the other stale.
+    document.querySelectorAll('.tab-btn').forEach(b => {
+      b.classList.toggle('active', b.dataset.tab === tab);
+    });
+  }
+
+  function initSidebar() {
+    const more = document.getElementById('more-toggle');
+    if (more) more.addEventListener('click', openSidebar);
+    const close = document.getElementById('sidebar-close');
+    if (close) close.addEventListener('click', () => closeSidebar());
+    const backdrop = document.getElementById('sidebar-backdrop');
+    if (backdrop) backdrop.addEventListener('click', () => closeSidebar());
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape') return;
+      const sidebar = document.getElementById('sidebar');
+      if (!sidebar || !sidebar.classList.contains('open')) return;
+      closeSidebar();
+    });
+    if (mobileNavQuery && mobileNavQuery.addEventListener) {
+      mobileNavQuery.addEventListener('change', (e) => {
+        if (!e.matches) closeSidebar(false);
+      });
+    }
+  }
