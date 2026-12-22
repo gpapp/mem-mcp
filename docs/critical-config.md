@@ -72,8 +72,8 @@
   `_require_admin`, which answers 403 with a reason. `GET /api/status` and `/api/status/stream`
   deliberately stay open to every signed-in user — they are read-only monitoring feeding the
   sidebar status widget — and only `POST /api/status/models/unload` needs the admin.
-- **The Service tab has three sub-tabs — Users, Models, Data — and they are a UX split only.** One
-  `{% if IS_ADMIN %}` wraps the tab button, the page and all three panels; the gate is
+- **The Service tab has five sub-tabs — Users, Models, Backup, Maintenance, Audit — and they are a UX split only.** One
+  `{% if IS_ADMIN %}` wraps the tab button, the page and all five panels; the gate is
   `_require_admin` on every handler. **Do not wrap a sub-tab in its own `{% if IS_ADMIN %}`**: it
   would read as if the panels were separately protected, and a panel that renders for a
   non-admin is a defect the endpoint guard makes obvious only after the fact.

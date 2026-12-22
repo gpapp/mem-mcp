@@ -5,6 +5,53 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Dashboard redesign: shell, dark mode and the page IA
+
+**Why.** The dashboard was still the tab-rail layout: eight tabs in one
+horizontal bar, no dark mode, a status strip copied into four page rails,
+heights derived from header chrome the shell had replaced, and
+Clients/Setup/Service pages that had grown by accretion. The direction was
+agreed 2026-12-22 in
+`docs/superpowers/specs/2026-12-22-dashboard-redesign-design.md` and built over
+sixteen plan tasks (`docs/superpowers/plans/2026-12-22-dashboard-redesign.md`)
+on the `dashboard-redesign` branch.
+
+**What shipped.** A tokenised stylesheet with a real dark theme (both blocks
+define the same token set, no raw color outside them; the graph canvas re-reads
+its palette on `themechange`). A new shell: one navigation DOM rendered as a
+desktop sidebar or a mobile topbar plus bottom bar whose More button opens the
+same sidebar as a drawer; pages sized in `dvh` against the shell, with
+safe-area padding and the fixed bottom bar reserved on `#main`. One status
+widget, mounted once in the sidebar footer instead of four rail copies. A
+restyled component base and an inline SVG icon set replacing the emoji (one
+Jinja macro for templates, one JS map for renderers). Chat moved onto the
+shared tokens. Clients became master-detail with sharing, inline corrections
+and shared-with-me in the detail pane; Setup regrouped into Connect/Access/
+Skills sections; Service split into five sub-tabs (Users, Models, Backup,
+Maintenance, Audit); Actions restyled on the component classes.
+
+The close-out retired the dashboard-split fixture contract:
+`tests/fixtures/dashboard_script_base.js` and its equality test are gone (the
+JS was intentionally edited after the 2026-12-21 split), while the load-order,
+header, asset-whitelist and Jinja guards stayed and two wiring guards were
+added - every inline template handler must name a function declared in
+`js/*.js`, and every id the JS queries must exist in the expanded markup, be
+created by a script, or come from the documented runtime injector
+(`chat_tab.html`), with parameter-only queries pinned by name. The
+mobile-layout audit found nothing to re-add: the only assertions removed along
+the way were tied to the deleted `.tabs` rail or to the reversed per-rail
+widget placement, each replaced by an equivalent (or opposite) guard. The docs
+(README, AGENTS.md, features, gotchas, focused tests, status widget,
+critical config) describe the new shell.
+
+**Verification.** Full focused suite (`MEM_REGISTRATION_ENABLED` neutralised):
+`Ran 2527 tests / OK`; `node --check` on every dashboard js file and the
+whitespace diff check clean. The last code commit is `98ef941` and this entry
+moved in the finishing commit `dashboard: retire the split fixture and document
+the redesign`.
+
+---
+
 # Monolith refactor: the dashboard.html split
 
 **Why.** `templates/dashboard.html` had grown to 10,198 lines -- one inline
