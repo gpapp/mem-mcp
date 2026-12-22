@@ -550,7 +550,7 @@ let contextMenu = null;
       if (item.separator) {
         html += `<div class="context-menu-separator"></div>`;
       } else {
-        const dangerStyle = item.danger ? 'color:var(--danger,#e53935);' : '';
+        const dangerStyle = item.danger ? 'color:var(--danger);' : '';
         html += `<div class="context-menu-item" style="${dangerStyle}" data-action="${escHtml(item.action)}">${item.icon ? item.icon + ' ' : ''}${escHtml(item.label)}</div>`;
       }
     }

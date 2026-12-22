@@ -548,7 +548,7 @@
       const meta = [];
       if (a.owner) meta.push('👤 ' + escHtml(String(a.owner)));
       if (a.dueAt) meta.push('📅 ' + escHtml(String(a.dueAt).slice(0, 10)));
-      if (a.overdue) meta.push('<span style="color:#b4453f;">overdue</span>');
+      if (a.overdue) meta.push('<span style="color:var(--danger);">overdue</span>');
       if (dropped) meta.push('<span style="color:var(--muted);">(dropped)</span>');
       const metaHtml = meta.length
         ? `<div style="font-size:.75rem;color:var(--muted);margin-top:.1rem;line-height:1.3;">${meta.join(' · ')}</div>`

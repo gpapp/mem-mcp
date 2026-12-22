@@ -183,8 +183,8 @@
         ? `<div style="padding:.3rem 0 .1rem;">` + deliverables.map(d => {
               const when = (d.deliveredAt || '').slice(0, 10);
               const status = d.statusLabel || d.status || 'draft';
-              const tone = status === 'approved' ? 'var(--ok,#2e7d32)'
-                : status === 'sent' ? 'var(--muted)' : 'var(--warn,#b26a00)';
+              const tone = status === 'approved' ? 'var(--success)'
+                : status === 'sent' ? 'var(--muted)' : 'var(--warning)';
               return `<div style="padding:.1rem 0;">&bull; ${escHtml(when || 'undated')} &mdash; `
                 + `${escHtml(d.name || '(untitled)')} `
                 + `<span style="color:var(--muted);">(${escHtml(d.kind || 'other')})</span> `

@@ -2177,11 +2177,13 @@ class MobilePolishTests(unittest.TestCase):
         _assert_declares(self, self.phone, ".diary-editor-card", "padding: .75rem",
                          "the desktop card padding still eats the editor's width on a phone")
         merged = _decls(self.phone, "#diary-content")
-        found = re.search(r"min-height:\s*(\d+)dvh", merged)
+        found = re.search(r"min-height:\s*max\((\d+)dvh,\s*(\d+)px\)", merged)
         self.assertIsNotNone(
             found, f"the diary textarea keeps its 250px inline height on a phone: {merged!r}")
         self.assertGreaterEqual(int(found.group(1)), 40,
                                 "the editor is still a keyhole above the keyboard")
+        self.assertGreaterEqual(int(found.group(2)), 250,
+                                "a short landscape phone undercuts the textarea's inline floor")
 
 
 if __name__ == "__main__":
