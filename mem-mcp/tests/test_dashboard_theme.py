@@ -23,6 +23,8 @@ re-read its canvas palette from the live stylesheet. Source pins cannot tell a
 correct handler from one that always applies the OS value, so the same
 functions are also executed under a fake DOM in node.
 """
+import glob
+import os
 import re
 import unittest
 
@@ -313,7 +315,7 @@ function __toggle(id) {
     setAttribute(k, v) { this.attrs[k] = String(v); },
     getAttribute(k) { return k in this.attrs ? this.attrs[k] : null; },
     querySelector(sel) {
-      if (sel === '.theme-toggle-icon') { if (!this.icon) this.icon = {textContent: ''}; return this.icon; }
+      if (sel === '.theme-toggle-icon') { if (!this.icon) this.icon = {innerHTML: ''}; return this.icon; }
       if (sel === '.theme-toggle-label') { if (!this.label) this.label = {textContent: ''}; return this.label; }
       return null;
     },
@@ -372,7 +374,7 @@ _THEME_CASES = r"""
 // What core.js does at load: sync the buttons with the attribute the head
 // script already applied (nothing here, so the light default).
 out.loadSync = { pressed: pressed(), label: __toggles[1].label.textContent,
-                 icon: __toggles[0].icon.textContent };
+                 icon: __toggles[0].icon.innerHTML };
 
 applyTheme('dark');
 out.applied = { theme: __html.dataset.theme, stored: __store['mv-theme'],
@@ -433,7 +435,8 @@ class NodeThemeBehaviourTest(unittest.TestCase):
     def test_the_buttons_start_in_step_with_the_applied_theme(self):
         self.assertEqual(self.out["loadSync"]["pressed"], ["false", "false"])
         self.assertEqual(self.out["loadSync"]["label"], "Dark mode")
-        self.assertEqual(self.out["loadSync"]["icon"], "\U0001F319")  # moon
+        # The glyph is an svg now, not an emoji: the moon is the light-mode action.
+        self.assertIn('data-icon="moon"', self.out["loadSync"]["icon"])
 
     def test_apply_theme_writes_the_root_attribute_persists_and_announces(self):
         self.assertEqual(self.out["applied"]["theme"], "dark")
@@ -928,6 +931,147 @@ class LandmarkStructureTest(unittest.TestCase):
             with self.subTest(brand=inner[:40]):
                 self.assertIn("Memory Vault", inner,
                               "an icon-only brand anchor has no accessible name")
+
+
+def _dashboard_files():
+    """Every source a dashboard icon can appear in, as mem-mcp-relative paths."""
+    root = os.path.dirname(source_lookup.HERE)
+    rels = ["templates/dashboard.html"]
+    for pattern in ("templates/partials/*.html", "templates/js/*.js"):
+        for path in sorted(glob.glob(os.path.join(root, pattern))):
+            rels.append(os.path.relpath(path, root).replace(os.sep, "/"))
+    return rels
+
+
+class IconSetTest(unittest.TestCase):
+    """The emoji are gone: one svg icon vocabulary serves templates and scripts.
+
+    The Jinja macro and the core.js map are two copies of the same vocabulary
+    (the server renders the markup, the renderers build it in the browser), so
+    the durable guarantee is that every name used anywhere is defined in both,
+    that the nav buttons no longer fall back to a pictograph, and that the
+    emitted svg is decorative stroke markup a theme can recolor.
+    """
+
+    REQUIRED = (
+        "memories", "diary", "live", "chat", "graph", "clients", "actions",
+        "setup", "service", "more", "close", "sun", "moon", "search", "plus",
+        "menu", "share", "trash", "edit", "check", "alert",
+    )
+
+    # Wide on purpose: every pictograph block the dashboard used. One leftover
+    # emoji in a nav button fails instead of silently surviving the sweep.
+    EMOJI = re.compile(
+        "[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\u25A0-\u25FF\uFE0F]"
+    )
+
+    SVG_CONTRACT = (
+        "<svg", 'width="20"', 'height="20"', 'viewBox="0 0 24 24"',
+        'fill="none"', 'stroke="currentColor"', 'aria-hidden="true"',
+    )
+
+    @classmethod
+    def setUpClass(cls):
+        try:
+            cls.macro_source = source_lookup.read("templates/partials/icons.html")
+        except OSError:
+            cls.macro_source = ""
+        cls.js_names = set()
+        if "const ICON_PATHS = {" in CORE:
+            cls.js_names = set(re.findall(
+                r"^\s*([a-z-]+):",
+                _block(CORE, "const ICON_PATHS = {"), re.M))
+        cls.template_names = set(re.findall(
+            r"^\s*'([a-z-]+)':", cls.macro_source, re.M))
+
+    def test_the_required_vocabulary_is_defined_in_both_copies(self):
+        self.assertIn("{% macro icon(name)", self.macro_source,
+                      "no Jinja icon macro for the templates")
+        self.assertIn("function icon(name)", CORE,
+                      "core.js declares no icon(name) for the renderers")
+        self.assertEqual(self.template_names, self.js_names,
+                         "the Jinja macro and the core.js map drifted apart")
+        for name in self.REQUIRED:
+            with self.subTest(name=name):
+                self.assertIn(name, self.js_names)
+
+    def test_every_icon_name_used_anywhere_is_defined(self):
+        used = {}
+        for rel in _dashboard_files():
+            text = source_lookup.read(rel)
+            for name in re.findall(r"icon\('([a-z-]+)'\)", text):
+                used.setdefault(name, set()).add(rel)
+        self.assertTrue(used, "nothing calls the icon set at all")
+        for name, files in sorted(used.items()):
+            with self.subTest(name=name, files=sorted(files)):
+                self.assertIn(name, self.js_names,
+                              f"{name} is used but missing from core.js")
+                self.assertIn(name, self.template_names,
+                              f"{name} is used but missing from the macro")
+
+    # The doubled-brace guard allows only a bare identifier inside {{ }}, so a
+    # template either calls the macro once in a {% set %} or prints icon_<name>.
+    _ICON_REF = re.compile(r"icon\('([a-z-]+)'\)|\{\{ icon_([a-z]+) \}\}")
+
+    def _icon_refs(self, markup):
+        return [call or name for call, name in self._ICON_REF.findall(markup)]
+
+    def test_every_nav_button_renders_an_icon_and_no_emoji(self):
+        buttons = re.findall(r"<button([^>]*)>(.*?)</button>", PAGE, re.S)
+        nav_buttons = [inner for attrs, inner in buttons
+                       if "tab-btn" in attrs or "more-toggle" in attrs]
+        self.assertGreaterEqual(len(nav_buttons), 10,
+                                "the nav lost its buttons")
+        for inner in nav_buttons:
+            with self.subTest(button=inner.strip()[:40]):
+                self.assertTrue(self._icon_refs(inner),
+                                "a nav button renders no icon")
+                self.assertIsNone(self.EMOJI.search(inner),
+                                  f"emoji left in a nav button: {inner!r}")
+
+    def test_each_nav_tab_uses_its_own_icon(self):
+        pairs = re.findall(
+            r'<button[^>]*data-tab="([^"]+)"[^>]*>(.*?)</button>', PAGE, re.S)
+        self.assertGreaterEqual(len(pairs), 10)
+        for tab, inner in pairs:
+            with self.subTest(tab=tab):
+                self.assertIn(tab, self._icon_refs(inner),
+                              f"the {tab} tab renders another tab's icon")
+
+    def test_the_macro_renders_a_decorative_stroke_svg(self):
+        start = self.macro_source.find("{% macro icon(name)")
+        end = self.macro_source.find("endmacro", start)
+        self.assertGreater(end, start, "no complete icon macro")
+        body = self.macro_source[start:end]
+        for needle in self.SVG_CONTRACT:
+            with self.subTest(needle=needle):
+                self.assertIn(needle, body)
+
+    def test_the_icon_function_renders_a_decorative_stroke_svg(self):
+        body = _js_function(CORE, "icon")
+        for needle in self.SVG_CONTRACT + ('data-icon',):
+            with self.subTest(needle=needle):
+                self.assertIn(needle, body)
+
+
+class EmptyStateTest(unittest.TestCase):
+    """One shared empty-state pattern instead of ad-hoc muted paragraphs."""
+
+    def test_the_pattern_is_shared_between_css_and_core(self):
+        block = _block(CSS, ".empty-state")
+        self.assertIn("var(--muted)", block,
+                      "the empty state is not using the muted ink token")
+        self.assertIn("function emptyState(", CORE,
+                      "core.js declares no emptyState helper")
+
+    def test_the_pattern_is_used_where_lists_render_empty(self):
+        users = [rel for rel in _dashboard_files()
+                 if rel.endswith(".js")
+                 and "emptyState(" in source_lookup.read(rel)
+                 and not rel.endswith("core.js")]
+        self.assertGreaterEqual(
+            len(users), 3,
+            "the empty state is still copied ad hoc instead of shared")
 
 
 if __name__ == "__main__":

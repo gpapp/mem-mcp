@@ -172,7 +172,7 @@
       clientListCache = clients;
       renderClientFilterSelect();
       if (!clients.length) {
-        el.innerHTML = '<p class="empty">No clients yet — add one above or they are created automatically from meeting transcriptions.</p>';
+        el.innerHTML = emptyState('No clients yet — add one above or they are created automatically from meeting transcriptions.', {icon: 'clients'});
         return;
       }
       el.innerHTML = clients.map(c => _renderClientCard(c)).join('');
@@ -189,8 +189,8 @@
       const xshared = x.shared ? ` <span title="Shared by ${escHtml(x.owner || '')}" style="font-size:.75rem;color:var(--muted);">🔗 shared (${escHtml(x.permission || 'read')})</span>` : '';
       const xactions = x.shared ? '' : `
           <button class="btn btn-sm btn-ghost" onclick="toggleContext('${x.id}', ${xon ? 'false' : 'true'})">${xon ? 'Deactivate' : 'Activate'}</button>
-          <button class="btn btn-sm btn-ghost" onclick="renameContext('${x.id}')">✏️ Rename</button>
-          <button class="btn btn-sm btn-danger" onclick="deleteContext('${x.id}')">🗑️</button>`;
+          <button class="btn btn-sm btn-ghost" onclick="renameContext('${x.id}')">${icon('edit')} Rename</button>
+          <button class="btn btn-sm btn-danger" onclick="deleteContext('${x.id}')" aria-label="Delete project">${icon('trash')}</button>`;
       const xshare = (x.shared || !SHARING_ENABLED) ? '' : `<button class="btn btn-sm btn-ghost" onclick="openShareDialog('context','${x.id}','${escHtml(x.name)}')">🔗 Share</button>`;
       return `
       <div class="scope-card" style="margin:.3rem 0 0 1.2rem;">
@@ -216,8 +216,8 @@
           <button class="btn btn-sm btn-ghost" onclick="toggleClient('${c.id}', ${on ? 'false' : 'true'})">${on ? 'Deactivate' : 'Activate'}</button>
           <button class="btn btn-sm btn-ghost" onclick="toggleCrossClient('${c.id}', ${c.crossClient ? 'false' : 'true'})" title="Toggle cross-client flag">${c.crossClient ? 'Un-cross' : 'Cross-client'}</button>
           <button class="btn btn-sm btn-ghost" onclick="openClientCorrections('${c.id}')" title="Find and replace this client's recurring mishears">📖 Corrections</button>
-          <button class="btn btn-sm btn-ghost" onclick="renameClient('${c.id}')">✏️ Rename</button>
-          <button class="btn btn-sm btn-danger" onclick="deleteClient('${c.id}')">🗑️</button>
+          <button class="btn btn-sm btn-ghost" onclick="renameClient('${c.id}')">${icon('edit')} Rename</button>
+          <button class="btn btn-sm btn-danger" onclick="deleteClient('${c.id}')" aria-label="Delete client">${icon('trash')}</button>
           ${SHARING_ENABLED ? `<button class="btn btn-sm btn-ghost" onclick="openShareDialog('client','${c.id}','${escHtml(c.name)}')">🔗 Share</button>` : ''}`;
     return `<div class="scope-card">
       <div class="scope-card-header" onclick="toggleScopeItems('cli-${c.id}', 'client', '${c.id}')">

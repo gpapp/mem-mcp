@@ -75,7 +75,7 @@
           <option value="90">90 days</option>
           <option value="365">1 year</option>
         </select>
-        <button id="psk-create-btn" class="btn btn-primary btn-sm" onclick="createPSK()">＋ Create key</button>
+        <button id="psk-create-btn" class="btn btn-primary btn-sm" onclick="createPSK()">{{ icon_plus }} Create key</button>
       </div>
       <div id="psk-status" style="margin-top:.75rem; font-size:.9rem; color:var(--muted);"></div>
       <div id="psk-new" style="display:none; margin-top:1rem; background: var(--bg); padding: 1rem; border-radius: 8px; border: 1px solid var(--primary);">
@@ -142,7 +142,7 @@
     </div>
 
     <div style="margin-top: 2.5rem; padding-top: 1.5rem; border-top: 1px solid var(--border);">
-      <h3 style="margin-top:0;">🎙️ Live transcription key</h3>
+      <h3 style="margin-top:0;">{{ icon_live }} Live transcription key</h3>
       <p style="font-size: 0.9rem; color: var(--muted); margin-bottom: 1rem;">
         Live notes record through your own <strong>asr-mcp</strong> server. Paste the API key
         that server accepts — it is sent as an <code>X-API-Key</code> header on the

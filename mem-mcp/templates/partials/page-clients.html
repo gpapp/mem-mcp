@@ -10,13 +10,13 @@
       <div class="card">
         <div style="display:flex;gap:.5rem;margin-bottom:.75rem;">
           <input id="new-client-name" type="text" placeholder="New client name…" style="max-width:240px;width:auto;flex:1;" onkeydown="if(event.key==='Enter') createClient()">
-          <button class="btn btn-primary btn-sm" onclick="createClient()">＋ Add Client</button>
+          <button class="btn btn-primary btn-sm" onclick="createClient()">{{ icon_plus }} Add Client</button>
         </div>
         <div id="client-list"><p class="empty">Loading…</p></div>
       </div>
       {% if SHARING_ENABLED %}
       <div class="card">
-        <h2 style="margin-top:0;">🔗 Shared with me</h2>
+        <h2 style="margin-top:0;">{{ icon_share }} Shared with me</h2>
         <div id="shared-with-me"><p class="empty">Loading…</p></div>
       </div>
       {% endif %}

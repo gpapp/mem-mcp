@@ -1,6 +1,6 @@
 <div id="page-service" class="page">
   <div class="card">
-    <h2 style="margin-top:0;">⚙️ Service</h2>
+    <h2 style="margin-top:0;">{{ icon_service }} Service</h2>
     <p>Operations that affect the whole vault or the whole server rather
        than your own records. This tab exists only for the account named in
        <code>MEM_ADMIN_USER</code>.</p>
@@ -73,7 +73,7 @@
           <label for="dedup-max-cluster">Max cluster size</label>
           <input id="dedup-max-cluster" type="number" min="2" max="{{MERGE_MAX_CLUSTER}}" step="1" value="4">
         </div>
-        <button id="dedup-scan-btn" class="btn btn-primary" onclick="scanDuplicates()">🔎 Scan</button>
+        <button id="dedup-scan-btn" class="btn btn-primary" onclick="scanDuplicates()">{{ icon_search }} Scan</button>
       </div>
       <div id="dedup-status" style="margin-top:.75rem;font-size:.85rem;color:var(--muted);"></div>
       <div id="dedup-clusters"></div>

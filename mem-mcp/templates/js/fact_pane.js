@@ -190,7 +190,7 @@
       return 0;
     });
 
-    if (!filtered.length) { el.innerHTML = '<p class="empty">No matching memories.</p>'; return; }
+    if (!filtered.length) { el.innerHTML = emptyState('No matching memories.', {icon: 'search'}); return; }
 
     /* Lazy-load: keep the full filtered array, render only the first batch */
     memVisible = filtered;
@@ -320,7 +320,7 @@
         <div>
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:1rem; padding-bottom:.75rem; border-bottom:1px solid var(--border);">
             <span style="font-size:.8rem; font-weight:700; text-transform:uppercase; color:var(--muted); letter-spacing:.5px;">Editing Fact</span>
-            <button class="btn btn-ghost btn-sm" onclick="clearFactPane()">✕ Close</button>
+            <button class="btn btn-ghost btn-sm" onclick="clearFactPane()">${icon('close')} Close</button>
           </div>
           <div class="add-fact-form">
             <div class="fact-edit-field">
@@ -417,9 +417,9 @@
         .map(rc => '<span class="scope-chip scope-chip--relevant">' + (rc.kind === 'context' ? '📁 ' : '') + escHtml(rc.name)
           + (ro ? '' : '<button class="scope-chip-remove" onclick="_factRemoveRelevant(' + q(m.id) + ',' + q(rc.id) + ')" title="Remove">×</button>')
           + '</span>').join('');
-      const addRelevant = ro ? '' : '<button class="scope-chip scope-chip--add" onclick="_factAddRelevant(this,' + q(m.id) + ')" title="Add related client or project">＋</button>';
-      const actionsMenu = ro ? '' : '<button class="item-menu-btn" title="Actions" onclick="_showFactMenu(this)">☰</button>';
-      const linkActions = ro ? '' : '<div class="fact-detail-actions"><button class="btn btn-ghost btn-sm" onclick="togglePaneLinkForm(' + q(m.id) + ')">🔗 Link</button></div>';
+      const addRelevant = ro ? '' : '<button class="scope-chip scope-chip--add" onclick="_factAddRelevant(this,' + q(m.id) + ')" title="Add related client or project">' + icon('plus') + '</button>';
+      const actionsMenu = ro ? '' : '<button class="item-menu-btn" title="Actions" onclick="_showFactMenu(this)">' + icon('menu') + '</button>';
+      const linkActions = ro ? '' : '<div class="fact-detail-actions"><button class="btn btn-ghost btn-sm" onclick="togglePaneLinkForm(' + q(m.id) + ')">' + icon('share') + ' Link</button></div>';
       const linkForm = ro ? '' : '<div id="pane-link-form-' + m.id + '" style="display:none; flex-direction:column; gap:.5rem; padding:.75rem; background:var(--bg); border-radius:6px; border:1px solid var(--border);">'
         + '<div style="font-size:.8rem; font-weight:600; color:var(--muted);">Link to a memory or diary entry</div>'
         + '<input type="search" id="pane-link-q-' + m.id + '" placeholder="Search memories &amp; diary…" autocomplete="off"'
@@ -450,7 +450,7 @@
             </div>
             <div style="display:flex; gap:.25rem; align-items:center; flex-shrink:0;">
               ${actionsMenu}
-              <button class="btn btn-ghost btn-sm" onclick="clearFactPane()" style="flex-shrink:0;" name="Close">✕</button>
+              <button class="btn btn-ghost btn-sm" onclick="clearFactPane()" style="flex-shrink:0;" aria-label="Close" name="Close">${icon('close')}</button>
             </div>
           </div>
           <div class="fact-detail-body markdown-body" style="margin:.75rem 0;">${marked.parse(m.text)}</div>
@@ -492,16 +492,16 @@
           ${rows.map(([k, v]) => `<tr data-key="${escHtml(k)}">
             <td style="padding:2px 4px;"><input class="meta-key" value="${escHtml(k)}" style="width:100%; border:1px solid var(--border); border-radius:3px; padding:2px 4px;"></td>
             <td style="padding:2px 4px;"><input class="meta-val" value="${escHtml(String(v))}" style="width:100%; border:1px solid var(--border); border-radius:3px; padding:2px 4px;"></td>
-            <td style="padding:2px 4px;"><button class="btn btn-danger btn-sm" onclick="removeMetaRow(this)" name="Delete">🗑️</button></td>
+            <td style="padding:2px 4px;"><button class="btn btn-danger btn-sm" onclick="removeMetaRow(this)" aria-label="Delete" name="Delete">${icon('trash')}</button></td>
           </tr>`).join('')}
           <tr data-key="">
             <td style="padding:2px 4px;"><input class="meta-key" placeholder="new key" style="width:100%; border:1px solid var(--border); border-radius:3px; padding:2px 4px;"></td>
             <td style="padding:2px 4px;"><input class="meta-val" placeholder="value" style="width:100%; border:1px solid var(--border); border-radius:3px; padding:2px 4px;"></td>
-            <td style="padding:2px 4px;"><button class="btn btn-danger btn-sm" onclick="removeMetaRow(this)" name="Delete">🗑️</button></td>
+            <td style="padding:2px 4px;"><button class="btn btn-danger btn-sm" onclick="removeMetaRow(this)" aria-label="Delete" name="Delete">${icon('trash')}</button></td>
           </tr>
         </tbody>
       </table>
-      <button class="btn btn-ghost btn-sm" onclick="addMetaRow()">➕ Add Row</button>`;
+      <button class="btn btn-ghost btn-sm" onclick="addMetaRow()">${icon('plus')} Add Row</button>`;
   }
 
   function removeMetaRow(btn) {
@@ -523,7 +523,7 @@
     const tr = document.createElement('tr');
     tr.innerHTML = `<td style="padding:2px 4px;"><input class="meta-key" placeholder="new key" style="width:100%; border:1px solid var(--border); border-radius:3px; padding:2px 4px;"></td>
       <td style="padding:2px 4px;"><input class="meta-val" placeholder="value" style="width:100%; border:1px solid var(--border); border-radius:3px; padding:2px 4px;"></td>
-      <td style="padding:2px 4px;"><button class="btn btn-danger btn-sm" onclick="removeMetaRow(this)" name="Delete">🗑️</button></td>`;
+      <td style="padding:2px 4px;"><button class="btn btn-danger btn-sm" onclick="removeMetaRow(this)" aria-label="Delete" name="Delete">${icon('trash')}</button></td>`;
     tbody.appendChild(tr);
     tr.querySelector('.meta-key').focus();
   }
@@ -566,7 +566,7 @@
           if (!isFact(l)) {
             return `<span class="link-badge" id="link-badge-${m.id}-${l.target_id}">
               <span class="link-content" style="cursor:pointer;" onclick="switchTab('diary');selectDiaryEntry('${l.target_id}')">${label}</span>
-              ${ro ? '' : '<button class="link-action-btn" onclick="deleteDiaryLinkFromFact(' + q(l.target_id) + ', ' + q(m.id) + ')" name="Delete">🗑️</button>'}
+              ${ro ? '' : '<button class="link-action-btn" onclick="deleteDiaryLinkFromFact(' + q(l.target_id) + ', ' + q(m.id) + ')" aria-label="Delete" name="Delete">' + icon('trash') + '</button>'}
             </span>`;
           }
 
@@ -574,8 +574,8 @@
           const apiTarget = isIncoming ? m.id : l.target_id;
           return `<span class="link-badge" id="link-badge-${m.id}-${l.target_id}">
             <span class="link-content" onclick="selectFact('${l.target_id}')" style="cursor:pointer;">${label}</span>
-            ${ro ? '' : '<button class="link-action-btn" onclick="showLinkEdit(' + q(m.id) + ',' + q(l.target_id) + ',' + q(displayRel) + ',' + q(displayName) + ',' + q(apiSource) + ',' + q(apiTarget) + ')" name="Edit">✏️</button>'
-              + '<button class="link-action-btn" onclick="deleteLink(' + q(apiSource) + ',' + q(apiTarget) + ',' + q(l.rel) + ')" name="Delete">🗑️</button>'}
+            ${ro ? '' : '<button class="link-action-btn" onclick="showLinkEdit(' + q(m.id) + ',' + q(l.target_id) + ',' + q(displayRel) + ',' + q(displayName) + ',' + q(apiSource) + ',' + q(apiTarget) + ')" aria-label="Edit link" name="Edit">' + icon('edit') + '</button>'
+              + '<button class="link-action-btn" onclick="deleteLink(' + q(apiSource) + ',' + q(apiTarget) + ',' + q(l.rel) + ')" aria-label="Delete link" name="Delete">' + icon('trash') + '</button>'}
           </span>`;
         }).join('')}
       </div>
@@ -1111,9 +1111,9 @@
     badge.innerHTML = `
       <form class="link-edit-form" onsubmit="event.preventDefault(); saveLinkEdit('${apiSource}', '${apiTarget}', '${escHtml(relType)}')">
         <input id="edit-rel-${apiSource}-${apiTarget}" value="${escHtml(relType)}" placeholder="Relationship">
-        <button type="submit" name="Save" style="color: var(--success);">✓</button>
-        <button type="button" onclick="deleteLink('${apiSource}', '${apiTarget}', '${escHtml(relType)}')" name="Delete" style="color: var(--danger);">🗑️</button>
-        <button type="button" onclick="cancelLinkEdit('${badgeSource}', '${badgeTarget}', '${escHtml(relType)}', '${escHtml(targetLabel)}', '${apiSource}', '${apiTarget}')" name="Cancel" style="color: var(--muted);">✕</button>
+        <button type="submit" name="Save" aria-label="Save" style="color: var(--success);">${icon('check')}</button>
+        <button type="button" onclick="deleteLink('${apiSource}', '${apiTarget}', '${escHtml(relType)}')" name="Delete" aria-label="Delete" style="color: var(--danger);">${icon('trash')}</button>
+        <button type="button" onclick="cancelLinkEdit('${badgeSource}', '${badgeTarget}', '${escHtml(relType)}', '${escHtml(targetLabel)}', '${apiSource}', '${apiTarget}')" name="Cancel" aria-label="Cancel" style="color: var(--muted);">${icon('close')}</button>
       </form>
     `;
   }
@@ -1159,8 +1159,8 @@
     if (!badge) return;
     badge.innerHTML = `
       <span class="link-content" onclick="selectFact('${badgeTarget}')" style="cursor:pointer;">🔗 ${escHtml(relType)} → ${escHtml(targetLabel)}</span>
-      <button class="link-action-btn" onclick="showLinkEdit('${badgeSource}', '${badgeTarget}', '${escHtml(relType)}', '${escHtml(targetLabel)}', '${apiSource}', '${apiTarget}')" name="Edit link">✏️</button>
-      <button class="link-action-btn" onclick="deleteLink('${apiSource}', '${apiTarget}', '${escHtml(relType)}')" name="Delete link">🗑️</button>
+      <button class="link-action-btn" onclick="showLinkEdit('${badgeSource}', '${badgeTarget}', '${escHtml(relType)}', '${escHtml(targetLabel)}', '${apiSource}', '${apiTarget}')" name="Edit link" aria-label="Edit link">${icon('edit')}</button>
+      <button class="link-action-btn" onclick="deleteLink('${apiSource}', '${apiTarget}', '${escHtml(relType)}')" name="Delete link" aria-label="Delete link">${icon('trash')}</button>
     `;
   }
 
@@ -1292,7 +1292,7 @@
     let html = '<div style="display:flex; align-items:center; justify-content:space-between; gap:.5rem;">'
       + '<span style="font-size:.72rem; font-weight:700; letter-spacing:.4px; color:var(--muted);">'
       + (isDiary ? '📓 DIARY ENTRY' : '📌 MEMORY') + '</span>'
-      + '<button class="btn btn-ghost btn-sm" onclick="hideGraphItemPanel()" title="Close panel">✕</button></div>';
+      + '<button class="btn btn-ghost btn-sm" onclick="hideGraphItemPanel()" title="Close panel" aria-label="Close panel">' + icon('close') + '</button></div>';
     html += '<h4>' + escHtml(title) + '</h4>';
 
     if (isDiary && rec.timestamp) {

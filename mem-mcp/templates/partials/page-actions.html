@@ -14,7 +14,7 @@
           <input id="new-action-text" type="text" placeholder="What is owed…" style="max-width:320px;width:auto;flex:1;" onkeydown="if(event.key==='Enter') createActionItem()">
           <input id="new-action-owner" type="text" placeholder="Owner" style="max-width:120px;width:auto;">
           <input id="new-action-due" type="date" style="max-width:150px;width:auto;">
-          <button class="btn btn-primary btn-sm" onclick="createActionItem()">＋ Add</button>
+          <button class="btn btn-primary btn-sm" onclick="createActionItem()">{{ icon_plus }} Add</button>
         </div>
         <div id="my-actions-list"><p class="empty">Loading…</p></div>
       </div>

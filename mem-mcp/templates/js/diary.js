@@ -184,7 +184,7 @@
   function renderDiarySidebar() {
     const el = document.getElementById('diary-dates-list');
     if (!diaryEntries.length) {
-      el.innerHTML = '<p class="empty">No entries.</p>';
+      el.innerHTML = emptyState('No entries.', {icon: 'diary'});
       setDiaryListCount(0, 0);
       return;
     }
@@ -611,7 +611,7 @@
     const mentions = (entry.mentions || []).map(m =>
       `<span class="link-badge" id="dlink-badge-${entry.id}-${m.id}">
         <span class="link-content" onclick="jumpToMemory('${m.id}')" style="cursor:pointer;">👤 ${escHtml(m.name || (m.text||'').substring(0,30))}</span>
-        ${dro ? '' : `<button class="link-action-btn" onclick="deleteDiaryLink('${entry.id}', '${m.id}')" name="Delete">🗑️</button>`}
+        ${dro ? '' : `<button class="link-action-btn" onclick="deleteDiaryLink('${entry.id}', '${m.id}')" aria-label="Delete" name="Delete">${icon('trash')}</button>`}
       </span>`
     ).join('');
     // Scope chips are editors on a read-only grant: they read as the current
@@ -634,7 +634,7 @@
         </div>
         <div style="display:flex; gap:0.5rem; align-items:center; flex-shrink:0; margin-left:1rem;">
           ${dro ? '<span style="font-size:.8rem;color:var(--muted);white-space:nowrap;">🔒 read-only</span>' : ''}
-          <button class="item-menu-btn" onclick="_showDiaryMenu(this, '${entry.id}')">☰</button>
+          <button class="item-menu-btn" onclick="_showDiaryMenu(this, '${entry.id}')" aria-label="Actions">${icon('menu')}</button>
         </div>
       </div>
       <div class="fact-detail-scope diary-scope-row" id="diary-scope-row-${entry.id}" style="margin-bottom:.75rem; display:flex; flex-wrap:wrap; gap:.4rem; align-items:center;">
@@ -900,7 +900,7 @@
     const mentions = (entry.mentions || []).map(m =>
       `<span class="link-badge" id="dlink-badge-${entry.id}-${m.id}">
         <span class="link-content" onclick="jumpToMemory('${m.id}')" style="cursor:pointer;">👤 ${escHtml(m.name || (m.text||'').substring(0,30))}</span>
-        ${dro ? '' : `<button class="link-action-btn" onclick="deleteDiaryLink('${entry.id}', '${m.id}', true)" name="Delete">🗑️</button>`}
+        ${dro ? '' : `<button class="link-action-btn" onclick="deleteDiaryLink('${entry.id}', '${m.id}', true)" aria-label="Delete" name="Delete">${icon('trash')}</button>`}
       </span>`
     ).join('');
 
@@ -922,7 +922,7 @@
 
     viewEl.innerHTML = `
       <div style="border-bottom: 2px solid var(--primary-light); padding-bottom: .75rem; margin-bottom:1rem;">
-        <div style="font-size:.75rem;font-weight:700;text-transform:uppercase;color:var(--muted);letter-spacing:.5px;margin-bottom:.5rem;">✏️ Editing Entry</div>
+        <div style="font-size:.75rem;font-weight:700;text-transform:uppercase;color:var(--muted);letter-spacing:.5px;margin-bottom:.5rem;">${icon('edit')} Editing Entry</div>
         <div style="margin-bottom:.5rem;">
           <label style="font-size:.75rem;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.5px;display:block;margin-bottom:.2rem;">Title</label>
           <input id="de-name" value="${escHtml(entry.name || '')}"${roAttr} style="width:100%;padding:.4rem .5rem;border:1px solid var(--border);border-radius:6px;font-size:.85rem;">
@@ -983,16 +983,16 @@
           ${rows.map(([k, v]) => `<tr data-key="${escHtml(k)}">
             <td style="padding:2px 4px;"><input class="de-meta-key" value="${escHtml(k)}" style="width:100%; border:1px solid var(--border); border-radius:3px; padding:2px 4px;"></td>
             <td style="padding:2px 4px;"><input class="de-meta-val" value="${escHtml(String(v))}" style="width:100%; border:1px solid var(--border); border-radius:3px; padding:2px 4px;"></td>
-            <td style="padding:2px 4px;"><button class="btn btn-danger btn-sm" onclick="removeDiaryMetaRow(this)" name="Delete">🗑️</button></td>
+            <td style="padding:2px 4px;"><button class="btn btn-danger btn-sm" onclick="removeDiaryMetaRow(this)" aria-label="Delete" name="Delete">${icon('trash')}</button></td>
           </tr>`).join('')}
           <tr data-key="">
             <td style="padding:2px 4px;"><input class="de-meta-key" placeholder="new key" style="width:100%; border:1px solid var(--border); border-radius:3px; padding:2px 4px;"></td>
             <td style="padding:2px 4px;"><input class="de-meta-val" placeholder="value" style="width:100%; border:1px solid var(--border); border-radius:3px; padding:2px 4px;"></td>
-            <td style="padding:2px 4px;"><button class="btn btn-danger btn-sm" onclick="removeDiaryMetaRow(this)" name="Delete">🗑️</button></td>
+            <td style="padding:2px 4px;"><button class="btn btn-danger btn-sm" onclick="removeDiaryMetaRow(this)" aria-label="Delete" name="Delete">${icon('trash')}</button></td>
           </tr>
         </tbody>
       </table>
-      <button class="btn btn-ghost btn-sm" onclick="addDiaryMetaRow()">➕ Add Row</button>`;
+      <button class="btn btn-ghost btn-sm" onclick="addDiaryMetaRow()">${icon('plus')} Add Row</button>`;
   }
 
   function removeDiaryMetaRow(btn) {
@@ -1014,7 +1014,7 @@
     const tr = document.createElement('tr');
     tr.innerHTML = `<td style="padding:2px 4px;"><input class="de-meta-key" placeholder="new key" style="width:100%; border:1px solid var(--border); border-radius:3px; padding:2px 4px;"></td>
       <td style="padding:2px 4px;"><input class="de-meta-val" placeholder="value" style="width:100%; border:1px solid var(--border); border-radius:3px; padding:2px 4px;"></td>
-      <td style="padding:2px 4px;"><button class="btn btn-danger btn-sm" onclick="removeDiaryMetaRow(this)" name="Delete">🗑️</button></td>`;    tbody.appendChild(tr);
+      <td style="padding:2px 4px;"><button class="btn btn-danger btn-sm" onclick="removeDiaryMetaRow(this)" aria-label="Delete" name="Delete">${icon('trash')}</button></td>`;    tbody.appendChild(tr);
     tr.querySelector('.de-meta-key').focus();
   }
 

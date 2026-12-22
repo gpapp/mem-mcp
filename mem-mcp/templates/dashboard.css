@@ -630,6 +630,18 @@
     .markdown-body ul li > span, .markdown-body ul li > div { flex-grow: 1; word-break: break-word; line-height: 1.5; }
     .empty { color: var(--muted); font-size: .9rem; line-height: 1.5; padding: 2rem 0; text-align: center; }
 
+    /* Inline svg icons (partials/icons.html for the templates, core.js icon()
+       for the renderers): the svg carries its own 20px size, the ink is
+       currentColor, so a theme only has to set the text color. */
+    .icon { flex: none; vertical-align: -0.125em; }
+
+    /* Shared empty state: muted ink, an optional decorative icon and an
+       optional hint, instead of each list inventing its own muted paragraph. */
+    .empty-state { display: flex; flex-direction: column; align-items: center; gap: .4rem; padding: 2rem 1rem; color: var(--muted); text-align: center; }
+    .empty-state .icon { opacity: .65; }
+    .empty-state p { margin: 0; font-size: .9rem; line-height: 1.5; }
+    .empty-state .empty-state-hint { font-size: .8rem; opacity: .85; }
+
     /* ── Memories Page Layout ── */
     .memories-layout { display: flex; gap: 1rem; height: calc(100dvh - 65px); min-height: 500px; }
     .memories-sidebar { width: 180px; flex-shrink: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; display: flex; flex-direction: column; }

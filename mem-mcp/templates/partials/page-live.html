@@ -2,7 +2,7 @@
   <div class="live-layout">
     <aside class="live-sidebar">
       <div class="live-sidebar-head">
-        <button id="live-new-btn" class="btn btn-primary btn-sm" onclick="createLiveTranscription()">＋ New recording</button>
+        <button id="live-new-btn" class="btn btn-primary btn-sm" onclick="createLiveTranscription()">{{ icon_plus }} New recording</button>
       </div>
       <div id="live-session-list" class="live-session-scroll">
         <div class="empty">Loading…</div>
@@ -16,7 +16,7 @@
 
       <div id="live-workspace" class="live-workspace">
         <div id="live-token-missing" class="live-token-missing">
-          <strong>🎙️ A transcription key is needed first.</strong>
+          <strong>{{ icon_live }} A transcription key is needed first.</strong>
           Recording streams through your own asr-mcp server, which requires its API key.
           <ol style="margin:.5rem 0 .6rem 1.2rem; padding:0;">
             <li>Open <strong>Setup → Live transcription key</strong>.</li>
@@ -56,8 +56,8 @@
             <button id="live-pause-btn" class="btn btn-sm" onclick="pauseLiveRecording()" disabled>⏸ Pause &amp; summarise</button>
             <button id="live-resume-btn" class="btn btn-sm" onclick="resumeLiveRecording()" disabled>▶ Resume</button>
             <button id="live-stop-btn" class="btn btn-sm" onclick="stopLiveRecording()" disabled>■ Stop</button>
-            <button id="live-delete-btn" class="btn btn-sm" onclick="deleteLiveTranscription()">🗑 Delete</button>
-            <button id="live-corrections-btn" class="btn btn-sm" onclick="openCorrections()" title="Find and replace this client's recurring mishears">📖 Corrections</button>
+            <button id="live-delete-btn" class="btn btn-sm" onclick="deleteLiveTranscription()">{{ icon_trash }} Delete</button>
+            <button id="live-corrections-btn" class="btn btn-sm" onclick="openCorrections()" title="Find and replace this client's recurring mishears">{{ icon_diary }} Corrections</button>
           </div>
           <div class="live-status">
             <div id="live-vu" class="live-vu" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>

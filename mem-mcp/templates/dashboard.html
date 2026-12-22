@@ -37,6 +37,31 @@
      every one of them, comment or not. -->
 <body onload="init()"{% if SHARING_ENABLED %} data-sharing-enabled="true"{% endif %}>
 
+{# One icon vocabulary for every template surface; core.js mirrors the same
+   names for the renderers. Imported so the macro is available without
+   re-rendering the path table on every include. #}
+{% import "partials/icons.html" as icons %}
+{# Pre-render the icons the templates use. The doubled-brace guard
+   (tests.test_env_wiring) allows only a bare identifier inside doubled
+   braces, so the macro is called here and the markup is printed by name
+   below. #}
+{% set icon_actions = icons.icon('actions') %}
+{% set icon_chat = icons.icon('chat') %}
+{% set icon_clients = icons.icon('clients') %}
+{% set icon_close = icons.icon('close') %}
+{% set icon_diary = icons.icon('diary') %}
+{% set icon_graph = icons.icon('graph') %}
+{% set icon_live = icons.icon('live') %}
+{% set icon_memories = icons.icon('memories') %}
+{% set icon_moon = icons.icon('moon') %}
+{% set icon_more = icons.icon('more') %}
+{% set icon_plus = icons.icon('plus') %}
+{% set icon_search = icons.icon('search') %}
+{% set icon_service = icons.icon('service') %}
+{% set icon_setup = icons.icon('setup') %}
+{% set icon_share = icons.icon('share') %}
+{% set icon_trash = icons.icon('trash') %}
+
 <!-- One navigation DOM, two layouts: below 900px the sidebar goes off-canvas
      and the topbar/bottombar are the visible chrome (the bottombar's More
      button opens the drawer); at 900px and up the sidebar is the fixed left
@@ -47,28 +72,28 @@
   <aside id="sidebar" class="sidebar">
     <div class="sidebar-head">
       <a class="brand" href="{{BASE_URL}}/">🧠 Memory Vault</a>
-      <button type="button" id="sidebar-close" class="icon-btn" aria-label="Close navigation">✕</button>
+      <button type="button" id="sidebar-close" class="icon-btn" aria-label="Close navigation">{{ icon_close }}</button>
     </div>
 
     <nav class="nav-groups" aria-label="Main navigation">
       <div class="nav-group">
         <div class="nav-label">Workspace</div>
-        <button class="tab-btn nav-item active" data-tab="memories" onclick="switchTab('memories')">📝 Memories</button>
-        <button class="tab-btn nav-item" data-tab="diary" onclick="switchTab('diary')">📖 Diary</button>
-        <button class="tab-btn nav-item" data-tab="live" onclick="switchTab('live')">🎙️ Live notes</button>
-        <button class="tab-btn nav-item" data-tab="chat" onclick="switchTab('chat')">💬 Chat</button>
-        <button class="tab-btn nav-item" data-tab="graph" onclick="switchTab('graph')">🕸️ Graph</button>
+        <button class="tab-btn nav-item active" data-tab="memories" onclick="switchTab('memories')">{{ icon_memories }} Memories</button>
+        <button class="tab-btn nav-item" data-tab="diary" onclick="switchTab('diary')">{{ icon_diary }} Diary</button>
+        <button class="tab-btn nav-item" data-tab="live" onclick="switchTab('live')">{{ icon_live }} Live notes</button>
+        <button class="tab-btn nav-item" data-tab="chat" onclick="switchTab('chat')">{{ icon_chat }} Chat</button>
+        <button class="tab-btn nav-item" data-tab="graph" onclick="switchTab('graph')">{{ icon_graph }} Graph</button>
       </div>
       <div class="nav-group">
         <div class="nav-label">Manage</div>
-        <button class="tab-btn nav-item" data-tab="clients" onclick="switchTab('clients')">🏢 Clients</button>
-        <button class="tab-btn nav-item" data-tab="actions" onclick="switchTab('actions')">✅ Actions</button>
-        <button class="tab-btn nav-item" data-tab="setup" onclick="switchTab('setup')">🔌 Setup</button>
+        <button class="tab-btn nav-item" data-tab="clients" onclick="switchTab('clients')">{{ icon_clients }} Clients</button>
+        <button class="tab-btn nav-item" data-tab="actions" onclick="switchTab('actions')">{{ icon_actions }} Actions</button>
+        <button class="tab-btn nav-item" data-tab="setup" onclick="switchTab('setup')">{{ icon_setup }} Setup</button>
         {# Loaded models, backup/restore, reclassify and dedup act on the whole
            vault or the whole server rather than on one account, so the tab is
            omitted entirely for a non-admin rather than shown and refused. #}
         {% if IS_ADMIN %}
-        <button class="tab-btn nav-item" data-tab="service" onclick="switchTab('service')">⚙️ Service</button>
+        <button class="tab-btn nav-item" data-tab="service" onclick="switchTab('service')">{{ icon_service }} Service</button>
         {% endif %}
       </div>
     </nav>
@@ -85,7 +110,7 @@
            updates both. -->
       <button type="button" class="theme-toggle theme-toggle-labeled" data-theme-toggle
               onclick="toggleTheme()" aria-pressed="false" aria-label="Toggle dark mode" title="Toggle dark mode">
-        <span class="theme-toggle-icon" aria-hidden="true">🌙</span>
+        <span class="theme-toggle-icon" aria-hidden="true">{{ icon_moon }}</span>
         <span class="theme-toggle-label">Dark mode</span>
       </button>
       <div class="sidebar-foot-row">
@@ -101,7 +126,7 @@
     <a class="brand" href="{{BASE_URL}}/">🧠 Memory Vault</a>
     <button type="button" class="theme-toggle theme-toggle-compact" data-theme-toggle
             onclick="toggleTheme()" aria-pressed="false" aria-label="Toggle dark mode" title="Toggle dark mode">
-      <span class="theme-toggle-icon" aria-hidden="true">🌙</span>
+      <span class="theme-toggle-icon" aria-hidden="true">{{ icon_moon }}</span>
     </button>
   </header>
 
@@ -115,7 +140,8 @@
           <div class="cf-panel" id="cf-panel"></div>
         </div>
         <button class="cf-clear" id="cf-clear" onclick="_cfClear(event)"
-                title="Clear the client / project filter" hidden>✕</button>
+                aria-label="Clear the client / project filter"
+                title="Clear the client / project filter" hidden>{{ icon_close }}</button>
       </div>
     </div>
 
@@ -146,11 +172,11 @@
   </main>
 
   <nav class="bottombar" aria-label="Primary navigation">
-    <button class="tab-btn nav-item active" data-tab="memories" onclick="switchTab('memories')">📝 Memories</button>
-    <button class="tab-btn nav-item" data-tab="diary" onclick="switchTab('diary')">📖 Diary</button>
-    <button class="tab-btn nav-item" data-tab="live" onclick="switchTab('live')">🎙️ Live</button>
-    <button class="tab-btn nav-item" data-tab="chat" onclick="switchTab('chat')">💬 Chat</button>
-    <button type="button" id="more-toggle" class="nav-item more-toggle">☰ More</button>
+    <button class="tab-btn nav-item active" data-tab="memories" onclick="switchTab('memories')">{{ icon_memories }} Memories</button>
+    <button class="tab-btn nav-item" data-tab="diary" onclick="switchTab('diary')">{{ icon_diary }} Diary</button>
+    <button class="tab-btn nav-item" data-tab="live" onclick="switchTab('live')">{{ icon_live }} Live</button>
+    <button class="tab-btn nav-item" data-tab="chat" onclick="switchTab('chat')">{{ icon_chat }} Chat</button>
+    <button type="button" id="more-toggle" class="nav-item more-toggle">{{ icon_more }} More</button>
   </nav>
 
 </div>

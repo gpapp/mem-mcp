@@ -86,8 +86,8 @@
         <span class="lc-arrow">→</span>
         <span class="lc-right">${lcEsc(r.right)}</span>
         <span class="lc-spacer"></span>
-        <button class="btn btn-sm" onclick="editCorrection('${lcEsc(r.id)}')" title="Edit">✏️</button>
-        <button class="btn btn-sm" onclick="deleteCorrection('${lcEsc(r.id)}')" title="Delete">🗑</button>
+        <button class="btn btn-sm" onclick="editCorrection('${lcEsc(r.id)}')" title="Edit" aria-label="Edit">${icon('edit')}</button>
+        <button class="btn btn-sm" onclick="deleteCorrection('${lcEsc(r.id)}')" title="Delete" aria-label="Delete">${icon('trash')}</button>
       </div>`).join('');
   }
 

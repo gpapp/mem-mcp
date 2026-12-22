@@ -368,8 +368,8 @@
       const actions = editing || liveRecording ||
         !!(t && (t.liveActive || t.controlledElsewhere)) ? '' :
         '<div class="live-segment-actions">' +
-        '<button class="btn" title="Edit segment" onclick="editLiveSegment(\'' + escHtml(s.id) + '\')">✏️</button>' +
-        '<button class="btn" title="Delete segment" onclick="deleteLiveSegment(\'' + escHtml(s.id) + '\')">🗑</button></div>';
+        '<button class="btn" title="Edit segment" aria-label="Edit segment" onclick="editLiveSegment(\'' + escHtml(s.id) + '\')">' + icon('edit') + '</button>' +
+        '<button class="btn" title="Delete segment" aria-label="Delete segment" onclick="deleteLiveSegment(\'' + escHtml(s.id) + '\')">' + icon('trash') + '</button></div>';
       // The time cell stays in place but empty, so the text column does not
       // shift left under the run it belongs to.
       return '<div class="live-segment">' +

@@ -102,7 +102,7 @@
             : `<button class="btn btn-sm" onclick="disableUser('${escHtml(u.user_id)}')">⏸️ Disable</button>`)
         : `<span style="font-size:.78rem; color:var(--muted);">${escHtml(u.manage_note || 'not suspendable')}</span>`;
       const remove = u.can_delete
-        ? ` <button class="btn btn-sm btn-danger" onclick="deleteUser('${escHtml(u.user_id)}')">🗑️ Delete</button>`
+        ? ` <button class="btn btn-sm btn-danger" onclick="deleteUser('${escHtml(u.user_id)}')">${icon('trash')} Delete</button>`
         : '';
       const actions = suspend + remove;
       return `<tr>

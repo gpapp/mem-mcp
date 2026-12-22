@@ -222,10 +222,10 @@
       (data.diary || []).forEach(d => rows.push({kind:'diary', id: d.id, name: d.name, ts: d.timestamp}));
       const rowsHtml = rows.map(r => {
         if (r.kind === 'fact') {
-          // The ✏️ is withheld on a record the caller may read but not write.
+          // The edit button is withheld on a record the caller may read but not write.
           // The row carries `readOnly` only on a shared panel, so an own panel
           // is unchanged; the server refuses the write either way.
-          const editBtn = r.readOnly ? '' : `<button class="btn btn-sm btn-ghost" style="padding:.1rem .4rem;font-size:.7rem;" onclick="event.stopPropagation(); startFactEditById('${r.id}')">✏️</button>`;
+          const editBtn = r.readOnly ? '' : `<button class="btn btn-sm btn-ghost" style="padding:.1rem .4rem;font-size:.7rem;" aria-label="Edit" onclick="event.stopPropagation(); startFactEditById('${r.id}')">${icon('edit')}</button>`;
           return `<div class="scope-item-row" onclick="showFactInMemories('${r.id}')">
             <span class="scope-item-type">${escHtml(r.cat || 'Fact')}</span>
             <span class="scope-item-name">${escHtml(r.name || 'Unnamed')}</span>
@@ -270,7 +270,7 @@
   // surface that makes it usable, and the only place a person can close one.
   function renderActionRows(items, options) {
     const opts = options || {};
-    if (!items.length) return '<p class="empty" style="font-size:.8rem;">Nothing outstanding.</p>';
+    if (!items.length) return emptyState('Nothing outstanding.', {icon: 'check'});
     return items.map(a => {
       const due = a.dueAt ? String(a.dueAt).slice(0,10) : '';
       const overdue = a.overdue && a.status === 'open';
@@ -297,7 +297,7 @@
   // The panel's rows are read at a glance in a narrow pane; the tab has the
   // width to lay owner, scope, due date and the commitment out in columns.
   function renderActionTable(items) {
-    if (!items.length) return '<p class="empty" style="font-size:.85rem;">Nothing outstanding.</p>';
+    if (!items.length) return emptyState('Nothing outstanding.', {icon: 'check'});
     const rows = items.map(a => {
       const due = a.dueAt ? String(a.dueAt).slice(0,10) : '';
       const overdue = a.overdue && a.status === 'open';

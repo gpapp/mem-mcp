@@ -1,6 +1,6 @@
 <div id="page-graph" class="page">
   <div class="card">
-    <h2 style="margin-top:0;">🕸️ Knowledge Graph</h2>
+    <h2 style="margin-top:0;">{{ icon_graph }} Knowledge Graph</h2>
     <div class="graph-controls">
       <div class="mode-toggle">
         <button id="mode-full" class="active" onclick="setGraphMode('full')">Full Graph</button>
@@ -8,7 +8,7 @@
       </div>
       <span id="build-status" class="build-status" style="display:none;"></span>
       <button id="clear-build-btn" class="btn btn-ghost btn-sm" onclick="clearBuildGraph()" style="display:none;">
-        🗑️ Clear
+        {{ icon_trash }} Clear
       </button>
     </div>
     <div class="graph-layout">

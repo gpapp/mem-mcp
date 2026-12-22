@@ -1,4 +1,4 @@
-// core.js - owns the shared scope (api helpers, session state, the theme switch applyTheme/toggleTheme, the mobile drawer openSidebar/closeSidebar, toast, markdown editor, SSE init, switchTab, the cross-tab navigation helpers showFactInMemories/startFactEditById/goToDiaryDate, LiveCapture) and EVERY load-time statement in the original script order; expects nothing from other dashboard files because it loads first; the Jinja consts PSK_PREFIX/MCP_URL/SESSION_MAX_AGE_DAYS moved here from the Setup section, before their first reader.
+// core.js - owns the shared scope (api helpers, session state, the svg icon set icon/emptyState, the theme switch applyTheme/toggleTheme, the mobile drawer openSidebar/closeSidebar, toast, markdown editor, SSE init, switchTab, the cross-tab navigation helpers showFactInMemories/startFactEditById/goToDiaryDate, LiveCapture) and EVERY load-time statement in the original script order; expects nothing from other dashboard files because it loads first; the Jinja consts PSK_PREFIX/MCP_URL/SESSION_MAX_AGE_DAYS moved here from the Setup section, before their first reader.
 // expects from core.js: nothing - core.js is the first script; later files expect its globals.
 // load-time rule: only this file runs executable top-level statements; later files may declare state but nothing may read it at load time, and core's load-time code references only bindings it declares itself.
 
@@ -422,6 +422,55 @@
   // Load session state immediately upon script parsing so globals are populated
   loadSessionState();
 
+  /* ── Icons ──────────────────────────────────────────────────────────────
+     The renderers build markup in the browser, so they cannot call the Jinja
+     macro in partials/icons.html; this map is the same vocabulary and
+     tests.test_dashboard_theme pins the two copies equal. Decorative by
+     default: an icon-only control carries its own aria-label. */
+  const ICON_PATHS = {
+    memories: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h5"/>',
+    diary: '<path d="M4 5a2 2 0 0 1 2-2h12v18H6a2 2 0 0 1-2-2z"/><path d="M4 17h14"/><path d="M8 7h6"/>',
+    live: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/>',
+    chat: '<path d="M21 12a8 8 0 0 1-8 8H7l-4 3V12a8 8 0 0 1 8-8h2a8 8 0 0 1 8 8z"/>',
+    graph: '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8.2 7.2l6 9.2M15.8 7.2l-6 9.2"/>',
+    clients: '<rect x="4" y="3" width="16" height="18" rx="1"/><path d="M9 7h2M13 7h2M9 11h2M13 11h2M9 15h2M13 15h2"/><path d="M10 21v-3h4v3"/>',
+    actions: '<path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>',
+    setup: '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3"/><path d="M1 14h6M9 8h6M17 16h6"/>',
+    service: '<rect x="3" y="4" width="18" height="7" rx="1"/><rect x="3" y="13" width="18" height="7" rx="1"/><path d="M7 7.5h.01M7 16.5h.01"/>',
+    more: '<path d="M3 6h18M3 12h18M3 18h18"/>',
+    close: '<path d="M18 6L6 18M6 6l12 12"/>',
+    sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"/>',
+    moon: '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>',
+    search: '<circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    menu: '<circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/>',
+    share: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/>',
+    trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/>',
+    edit: '<path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/>',
+    check: '<path d="M20 6L9 17l-5-5"/>',
+    alert: '<path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><path d="M12 9v4M12 17h.01"/>',
+  };
+
+  function icon(name) {
+    const body = ICON_PATHS[name];
+    if (!body) return '';
+    return '<svg class="icon" width="20" height="20" viewBox="0 0 24 24" fill="none" '
+      + 'stroke="currentColor" stroke-width="2" stroke-linecap="round" '
+      + 'stroke-linejoin="round" aria-hidden="true" focusable="false" '
+      + 'data-icon="' + name + '">' + body + '</svg>';
+  }
+
+  // A one-pattern empty state: muted ink, an optional decorative icon and an
+  // optional hint, instead of each list inventing its own muted paragraph.
+  function emptyState(message, opts) {
+    const o = opts || {};
+    return '<div class="empty-state">'
+      + (o.icon ? icon(o.icon) : '')
+      + '<p>' + message + '</p>'
+      + (o.hint ? '<p class="empty-state-hint">' + o.hint + '</p>' : '')
+      + '</div>';
+  }
+
   /* ── Theme ──────────────────────────────────────────────────────────────
      The pre-paint script in dashboard.html has already set data-theme on
      <html> from localStorage, else the OS preference -- that attribute is the
@@ -435,14 +484,14 @@
   // action for humans.
   function syncThemeButtons(theme) {
     const dark = theme === 'dark';
-    const icon = dark ? '☀️' : '🌙';
+    const glyph = dark ? 'sun' : 'moon';
     const label = dark ? 'Light mode' : 'Dark mode';
     document.querySelectorAll('[data-theme-toggle]').forEach((btn) => {
       btn.setAttribute('aria-pressed', dark ? 'true' : 'false');
       btn.setAttribute('aria-label', label);
       btn.setAttribute('title', label);
       const iconEl = btn.querySelector('.theme-toggle-icon');
-      if (iconEl) iconEl.textContent = icon;
+      if (iconEl) iconEl.innerHTML = icon(glyph);
       const labelEl = btn.querySelector('.theme-toggle-label');
       if (labelEl) labelEl.textContent = label;
     });
