@@ -37,11 +37,12 @@ class PresetTests(unittest.TestCase):
 
 
 class RegistryTests(unittest.TestCase):
-    def test_registry_is_exactly_the_six_read_only_tools(self):
+    def test_registry_is_exactly_the_seven_read_only_tools(self):
         self.assertEqual(
             set(chat_manager.CHAT_TOOLS),
             {"search_facts", "diary_search_entries", "list_diary_entries",
-             "get_fact_neighborhood", "stakeholder_roster", "client_timeline"},
+             "get_fact_neighborhood", "get_fact", "stakeholder_roster",
+             "client_timeline"},
         )
 
     def test_no_schema_exposes_scope_or_tuning_arguments(self):
@@ -170,6 +171,58 @@ class AdapterTests(unittest.TestCase):
             }))
         self.assertEqual(result, "neighbours")
         self.assertEqual(captured, {"factId": "f1", "depth": 2})
+
+    def test_get_fact_renders_markdown_with_metadata_and_no_note(self):
+        fact = {"id": "f1", "name": "Acme kickoff", "text": "Short body.",
+                "category": "Notes", "date": "2026-01-05"}
+        result = asyncio.run(chat_manager.dispatch_tool(
+            "get_fact", {"factId": "f1"}, chat_manager.Scope(),
+            {"get_fact_by_id": lambda fid: fact}))
+        self.assertTrue(result.startswith("### Acme kickoff"))
+        self.assertIn("Short body.", result)
+        self.assertIn("`f1`", result)
+        self.assertIn("Notes", result)
+        self.assertNotIn("Read on with", result)
+
+    def test_get_fact_windows_content_and_keeps_metadata_whole(self):
+        fact = {"id": "f1", "name": "Long", "text": "x" * 10000,
+                "metadata": {"owner": "Gergely"}}
+        result = asyncio.run(chat_manager.dispatch_tool(
+            "get_fact", {"factId": "f1", "from": 4000, "to": 4500},
+            chat_manager.Scope(), {"get_fact_by_id": lambda fid: fact}))
+        self.assertIn("x" * 500, result)
+        self.assertNotIn("x" * 501, result)          # exactly the window
+        self.assertIn("owner", result)               # metadata untouched
+        self.assertIn("10000 characters total", result)
+        self.assertIn("from=4500", result)           # continuation line
+
+    def test_get_fact_at_the_exact_end_has_no_continuation(self):
+        fact = {"id": "f1", "name": "N", "text": "abc"}
+        result = asyncio.run(chat_manager.dispatch_tool(
+            "get_fact", {"factId": "f1", "from": 1, "to": 3},
+            chat_manager.Scope(), {"get_fact_by_id": lambda fid: fact}))
+        self.assertIn("bc", result)
+        self.assertNotIn("Read on with", result)
+
+    def test_get_fact_reports_not_found_and_out_of_scope_distinctly(self):
+        missing = asyncio.run(chat_manager.dispatch_tool(
+            "get_fact", {"factId": "f9"}, chat_manager.Scope(),
+            {"get_fact_by_id": lambda fid: None}))
+        self.assertEqual(missing, "Fact f9 was not found.")
+        fact = {"id": "f1", "name": "N", "text": "t"}
+        refused = asyncio.run(chat_manager.dispatch_tool(
+            "get_fact", {"factId": "f1"},
+            chat_manager.Scope(client_id="c1", client="Acme"),
+            {"get_fact_by_id": lambda fid: fact, "client_items": lambda cid: {"facts": []}}))
+        self.assertEqual(refused, "That fact is outside the selected client/project scope.")
+
+    def test_get_fact_rejects_an_inverted_window_without_raising(self):
+        fact = {"id": "f1", "name": "N", "text": "y" * 50}
+        result = asyncio.run(chat_manager.dispatch_tool(
+            "get_fact", {"factId": "f1", "from": 40, "to": 10},
+            chat_manager.Scope(), {"get_fact_by_id": lambda fid: fact}))
+        self.assertIn("Nothing to read", result)
+        self.assertIn("50 characters", result)
 
 
 class PromptAndLimitsTests(unittest.TestCase):
@@ -450,7 +503,7 @@ class JobTests(unittest.TestCase):
         self.assertEqual(kwargs["options"],
                          {"temperature": 0.2, "num_ctx": chat_manager.CHAT_CONTEXT_TOKENS})
         self.assertEqual(kwargs["num_predict"], 1200)
-        self.assertEqual(len(kwargs["tools"]), 6)
+        self.assertEqual(len(kwargs["tools"]), 7)
         self.assertEqual(kwargs["history_seed"], [{"role": "user", "content": "earlier"}])
         self.assertEqual(FakeCall.seen_user, "alice")
 

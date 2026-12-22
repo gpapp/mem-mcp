@@ -102,6 +102,76 @@ async def _get_fact_neighborhood(args, scope, fns):
     return await fns["get_fact_neighborhood"](factId=fact_id, depth=depth)
 
 
+DEFAULT_READ_WINDOW = 4000
+
+
+def _slice_window(content, start, end):
+    """(slice, start, stop) for one read window. Raises ValueError on a bad range."""
+    length = len(content)
+    try:
+        start = 0 if start is None else int(start)
+        end = None if end is None else int(end)
+    except (TypeError, ValueError):
+        raise ValueError("from and to must be integers (character offsets).")
+    start = max(0, min(start, length))
+    stop = length if end is None else max(0, min(end, length))
+    if stop < start:
+        raise ValueError(f"Nothing to read: from={start} but to={stop} "
+                         f"(content is {length} characters).")
+    return content[start:stop], start, stop
+
+
+def _continuation_note(total, stop):
+    if stop >= total:
+        return ""
+    return f"_Read on with from={stop} - {total} characters total._"
+
+
+def _format_record_read(record, body, stop, total):
+    """One record as Markdown: heading, content window, metadata, continuation."""
+    lines = [f"### {record.get('name') or '(unnamed)'}", ""]
+    if body:
+        lines.extend([body, ""])
+    meta = [f"`{record.get('id', '')}`"]
+    for key in ("category", "date", "timestamp", "client", "context"):
+        if record.get(key):
+            meta.append(str(record[key]))
+    lines.append(" · ".join(meta))
+    shown = {"id", "name", "text", "content", "category", "date", "timestamp",
+             "client", "context", "userId", "updatedAt", "createdAt"}
+    extra = {}
+    for key, value in record.items():
+        if key in shown or value in (None, "", [], {}):
+            continue
+        if key == "metadata" and isinstance(value, dict):
+            extra.update(value)
+        else:
+            extra[key] = value
+    if extra:
+        lines.append("")
+        for key, value in extra.items():
+            lines.append(f"- **{key}**: {value}")
+    note = _continuation_note(total, stop)
+    if note:
+        lines.extend(["", note])
+    return "\n".join(lines)
+
+
+async def _get_fact(args, scope, fns):
+    fact_id = args["factId"]
+    record = fns["get_fact_by_id"](fact_id)
+    if not record:
+        return f"Fact {fact_id} was not found."
+    if not _root_in_scope(fact_id, scope, fns):
+        return "That fact is outside the selected client/project scope."
+    content = record.get("text") or ""
+    try:
+        body, _, stop = _slice_window(content, args.get("from"), args.get("to"))
+    except ValueError as exc:
+        return str(exc)
+    return _format_record_read(record, body, stop, len(content))
+
+
 async def _stakeholder_roster(args, scope, fns):
     if not scope.client:
         return NO_CLIENT_GUIDANCE
@@ -216,6 +286,21 @@ CHAT_TOOLS = {
             "required": ["factId"],
         },
         adapter=_get_fact_neighborhood,
+    ),
+    "get_fact": ChatTool(
+        name="get_fact",
+        description=("Read one fact by id: its content and metadata as Markdown. "
+                     "Long content is windowed with from/to character offsets."),
+        parameters={
+            "type": "object",
+            "properties": {
+                "factId": {"type": "string"},
+                "from": {"type": "integer", "minimum": 0},
+                "to": {"type": "integer", "minimum": 0},
+            },
+            "required": ["factId"],
+        },
+        adapter=_get_fact,
     ),
     "stakeholder_roster": ChatTool(
         name="stakeholder_roster",
