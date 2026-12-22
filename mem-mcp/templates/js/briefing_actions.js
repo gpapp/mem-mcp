@@ -1,5 +1,5 @@
 // briefing_actions.js - owns the brief and action UI: resyncBrief, showScopeBrief, toggleScopeItems, _switchScopeTab, renderActionRows, renderActionTable, openActionSource, loadMyActions, createActionItem and completeActionItem.
-// expects from core.js: api, toast, toastApiError, switchTab, clientFilter, contextFilter, memPassesScope and the brief helpers from clients.js (briefJobScope, briefUrl, renderBriefResult, setBriefStatus, _closeScopeBrief); escHtml, selectDiaryEntry, showFactInMemories and startFactEditById are declared later and only read at runtime.
+// expects from core.js: api, toast, toastApiError, switchTab, clientFilter, contextFilter, memPassesScope and the brief helpers from clients.js (briefJobScope, briefUrl, renderBriefResult, setBriefStatus, _closeScopeBrief); escHtml and selectDiaryEntry are declared later and only read at runtime; showFactInMemories and startFactEditById come from core.js.
 // load-time rule: this file declares functions only - nothing executes at load time, so no binding here may be read before core.js init() runs at onload.
 
   async function resyncBrief() {

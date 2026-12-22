@@ -1,4 +1,4 @@
-// core.js - owns the shared scope (api helpers, session state, toast, markdown editor, SSE init, switchTab, LiveCapture) and EVERY load-time statement in the original script order; expects nothing from other dashboard files because it loads first; the Jinja consts PSK_PREFIX/MCP_URL/SESSION_MAX_AGE_DAYS moved here from the Setup section, before their first reader.
+// core.js - owns the shared scope (api helpers, session state, toast, markdown editor, SSE init, switchTab, the cross-tab navigation helpers showFactInMemories/startFactEditById/goToDiaryDate, LiveCapture) and EVERY load-time statement in the original script order; expects nothing from other dashboard files because it loads first; the Jinja consts PSK_PREFIX/MCP_URL/SESSION_MAX_AGE_DAYS moved here from the Setup section, before their first reader.
 // expects from core.js: nothing - core.js is the first script; later files expect its globals.
 // load-time rule: only this file runs executable top-level statements; later files may declare state but nothing may read it at load time, and core's load-time code references only bindings it declares itself.
 
@@ -1023,6 +1023,38 @@
     // markup with no panel marked active and the Service tab looks blank.
     if (tab === 'service') switchServiceTab(serviceTab);
     saveSessionState();
+  }
+
+  function showFactInMemories(id) {
+    // Navigate to Memories tab and select the fact
+    switchTab('memories');
+    selectFact(id);
+  }
+
+  async function startFactEditById(id) {
+    // Navigate to Memories tab, select and immediately open edit for the fact
+    switchTab('memories');
+    selectFact(id);
+    await startFactEdit(id);
+  }
+
+  function goToDiaryDate(dateStr) {
+    if (!dateStr) return;
+    switchTab('diary');
+    // Set the date filter to that date and navigate
+    setTimeout(() => {
+      selectedDiaryDate = dateStr;
+      // parse year/month from dateStr "YYYY-MM-DD"
+      const parts = dateStr.split('-');
+      if (parts.length >= 2) {
+        diaryMonthYear = { year: parseInt(parts[0]), month: parseInt(parts[1]) };
+      }
+      renderDiaryMonthPager();
+      renderDiarySidebar();
+      // auto-select first matching entry
+      const entry = diaryEntries.find(e => (e.date || (e.timestamp || '').slice(0,10)) === dateStr);
+      if (entry) selectDiaryEntry(entry.id);
+    }, 150);
   }
 
   const PSK_PREFIX = "{{PSK_PREFIX}}";

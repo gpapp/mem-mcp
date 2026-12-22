@@ -251,6 +251,8 @@
     } catch(e) { el.innerHTML = '<p class="empty">⚠️ Could not load.</p>'; }
   }
 
+  let reclassifyTimer = null;
+
   async function startReclassify() {
     if (!confirm('Reclassify ALL memories and diary entries? Existing client assignments will be replaced. This runs in the background.')) return;
     const btn = document.getElementById('reclassify-btn');
@@ -316,6 +318,10 @@
     await tick();
     if (running && !reclassifyTimer) reclassifyTimer = setInterval(tick, 2000);
   }
+
+  let psksLoaded = false;
+  let psksInFlight = null;
+  let psksCache = [];
 
   async function fetchPSKs() {
     const list = document.getElementById('psk-list');
@@ -474,6 +480,14 @@
     }
   }
 
+  // ---- Backup & restore ---------------------------------------------------
+  // Savepoints are fetched on demand, never watched on a timer:
+  //   - once on initial load (deduped so re-entering the tab is free)
+  //   - on manual refresh
+  //   - polled only while a backup/restore is actually in flight
+  // A job that is already running when the page opens is adopted, so its
+  // result is still picked up, but an idle vault makes no requests.
+  // ---------------------------------------------------------------------
   let savepointsLoaded = false;
   let savepointsInFlight = null;
   // Same coalescing as the savepoint list, for the same reason: the Users panel

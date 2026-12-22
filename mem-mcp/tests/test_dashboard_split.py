@@ -27,8 +27,13 @@ the page no longer holds it: the reference must not move while the files do.
 The fixture is never edited - if it changes, the check proves nothing.
 
 Top-level function declarations are counted the same way: every name the
-original script declares with ``^  (async )?function`` must appear at most
-once across the js files and never twice in one file.
+original script declares with ``^  (async )?function`` must appear exactly
+once across the js files.
+
+Load order is pinned separately: ``core.js`` must be the first script the page
+runs, and the page's ``<script src>`` list must name every file in ``js/``
+exactly once -- a file left on disk but off the page is dead code that the
+coverage check would still count as moved.
 
 The load-time rule this split rests on: only ``core.js`` runs executable
 top-level statements, and its load-time code references only bindings it
@@ -45,6 +50,7 @@ import source_lookup
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURE = os.path.join(HERE, "fixtures", "dashboard_script_base.js")
+JS_DIR = os.path.join(HERE, "..", "templates", "js")
 
 # <script src="{{BASE_URL}}/gui/js/core.js"></script> - the name is all this
 # suite needs; the URL prefix is the page's wiring, not the coverage fact.
@@ -174,20 +180,44 @@ class DashboardScriptCoverageTests(unittest.TestCase):
         """The exception list is verified on both sides, never trusted."""
         deviation_problems(self, original_lines(), js_lines_by_file())
 
-    def test_the_uncovered_remainder_is_exactly_the_inline_script(self):
-        """Nothing is lost: js files + inline page text == the original script."""
-        left = remainder()
+    def test_the_js_files_equal_the_original_script(self):
+        """Full equality: every original line is in a js file and the page is bare.
+
+        Compared as multisets, not sequences: the split is by function, so the
+        load order reassembles non-contiguous ranges of the original script -
+        a line-by-line sequence comparison could never hold. Nothing may be
+        left over, and nothing may still be inline.
+        """
         inline = Counter(line for line in inline_lines() if line.strip())
         self.assertEqual(
-            left, inline,
-            msg="the original script lines not in a js file must be exactly the "
-                "ones still inline in dashboard.html - a line on neither side "
-                "was lost, a line on both was duplicated:\n  lost: "
-                + "\n        ".join(repr(l) for l in list(left - inline)[:10])
-                + "\n  duplicated: "
-                + "\n              ".join(repr(l) for l in list(inline - left)[:10]))
+            inline, Counter(),
+            msg="dashboard.html still carries an inline <script>; its lines:\n  "
+                + "\n  ".join(repr(l) for l in list(inline)[:10]))
+        left = remainder()
+        self.assertEqual(
+            left, Counter(),
+            msg="these original script lines are in no js file (lost):\n  "
+                + "\n  ".join(f"{count}x {line!r}" for line, count in left.items()))
 
-    def test_top_level_functions_appear_at_most_once(self):
+    def test_every_js_file_is_loaded_exactly_once(self):
+        """The page's <script src> list is exactly js/, core.js first."""
+        names = script_names()
+        self.assertEqual(names[0], "core.js",
+                         msg="core.js must be the first dashboard script")
+        self.assertEqual(
+            len(names), len(set(names)),
+            msg="loaded more than once: "
+                + ", ".join(sorted(n for n in set(names) if names.count(n) > 1)))
+        on_disk = sorted(n for n in os.listdir(JS_DIR) if n.endswith(".js"))
+        self.assertEqual(
+            sorted(names), on_disk,
+            msg="the page and js/ disagree - a file on disk but not on the page "
+                "is dead code, a file on the page but not on disk is a 404:\n  "
+                f"page only: {sorted(set(names) - set(on_disk))}\n  "
+                f"disk only: {sorted(set(on_disk) - set(names))}")
+
+    def test_every_top_level_function_appears_exactly_once(self):
+        """One declaration per original function: none lost, none doubled."""
         original = Counter(declared_functions(original_lines()))
         declared = Counter(declared_functions(js_lines()))
         twice = {name: count for name, count in declared.items() if count > 1}
@@ -195,6 +225,9 @@ class DashboardScriptCoverageTests(unittest.TestCase):
         unknown = sorted(set(declared) - set(original))
         self.assertEqual(unknown, [],
                          msg=f"declared in a js file but not in the original: {unknown}")
+        missing = sorted(set(original) - set(declared))
+        self.assertEqual(missing, [], msg=f"declared in the original but in no js file: {missing}")
+        self.assertEqual(declared, original)
 
     def test_function_declarations_conserve(self):
         original = Counter(declared_functions(original_lines()))

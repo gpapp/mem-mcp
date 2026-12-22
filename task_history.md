@@ -5,6 +5,36 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Monolith refactor: the dashboard.html split
+
+**Why.** `templates/dashboard.html` had grown to 10,198 lines -- one inline
+script holding every tab's JS -- so any change was read against all of it. The
+monolith entry in `tasks.md` (agreed 2026-12-21, after chat) covered both
+`gui.py` and `dashboard.html`; this is the dashboard half (the gui.py half is
+below).
+
+**What shipped.** `dashboard.html` is now a 99-line Jinja entry template:
+`partials/*.html` hold the page sections and overlays, `dashboard.css` the
+styles, and twelve ordered classic scripts in `js/` (`core.js`,
+`status_ui.js`, `service_admin.js`, `clients.js`, `briefing_actions.js`,
+`live.js`, `fact_pane.js`, `diary.js`, `corrections.js`, `dedup.js`,
+`graph.js`, `sharing.js`) are loaded as `<script src>` and share one global
+scope -- no ES modules, no bundler. Pure moves: every line of the original
+inline script lives in exactly one js file, pinned by
+`tests/test_dashboard_split.py` against a fixture committed from the base
+commit and never edited. The load-time rule the split rests on: only
+`core.js` runs executable top-level statements, and its load-time code
+references only bindings it declares itself. Each js file opens with a
+three-line index comment naming what it owns.
+
+**Verification.** Full focused suite (`MEM_REGISTRATION_ENABLED` neutralised):
+`Ran 2417 tests / OK`; `node --check` on all twelve js files and the whitespace
+diff check clean. Built over eighteen plan tasks on the `dashboard-split`
+branch; the last code commit is `4d6ec3d` and this entry moved in the finishing
+commit `dashboard: finish the dashboard.html split - docs and coverage`.
+
+---
+
 # Monolith refactor: the gui.py split
 
 **Why.** `api/gui.py` had grown to 5,343 lines and 128 routes -- app creation,

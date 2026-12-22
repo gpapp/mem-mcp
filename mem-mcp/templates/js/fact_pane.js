@@ -1381,3 +1381,14 @@
   // business -- and it de-duplicates concurrent calls, since opening the picker
   // on several facts in a row would otherwise re-fetch the same vault.
   let _diaryEntriesPromise = null;
+
+  function ensureDiaryEntries() {
+    if (diaryEntries.length) return Promise.resolve(diaryEntries);
+    if (!_diaryEntriesPromise) {
+      _diaryEntriesPromise = api.get('diary')
+        .then(list => { diaryEntries = list || []; return diaryEntries; })
+        .catch(() => diaryEntries)
+        .finally(() => { _diaryEntriesPromise = null; });
+    }
+    return _diaryEntriesPromise;
+  }

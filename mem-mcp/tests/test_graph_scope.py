@@ -614,16 +614,13 @@ class GraphScopeParamTests(unittest.TestCase):
             self.gui = handle.read()
 
     def _app_script(self):
-        """The one real <script> block, by attribute.
+        """Every executable dashboard script, in load order.
 
-        Splitting on a bare "<script>" is ambiguous: the page also carries
-        `type="text/markdown"` sample blocks, so an index-based split hands one
-        of those to the next step.
+        The page is an entry template now: the inline remainder is empty and
+        the app code lives in js/*.js, loaded as rendered assets. A lookup by
+        text has to read all of them, in the order the browser runs them.
         """
-        blocks = re.findall(r'<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>',
-                            self.html, re.S)
-        assert len(blocks) == 1, f"expected exactly one inline app script, got {len(blocks)}"
-        return blocks[0]
+        return source_lookup.dashboard_js()
 
     @staticmethod
     def _js_function(src, name):

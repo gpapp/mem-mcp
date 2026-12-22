@@ -1,5 +1,5 @@
 // diary.js - owns the diary tab: loadDiary and the search/list helpers (onDiarySearch, parseDateQuery, matchesDatePattern, runDiaryVectorSearch, renderDiarySearchResults, diaryEntryTitle, setDiaryListCount, renderDiarySidebar, renderDiarySidebarBatch), the month pager (localDateStr, formatDateDisplay, getDiaryMonthYear, prevMonth, nextMonth, goToToday, onDiaryMonthClick, onDiaryDateClick, renderDiaryMonthPager), the entry view (selectDiaryEntry, renderDiaryEntryView, renderDiaryDeliverables, renderDiaryActions, toggleDiaryAction, renderDiaryMetaDisplay, renderDiaryViewMode, stripDiaryActionSectionsForView), the scope popup and client/project pickers (_showScopePopup, _positionPopup, _stripDuplicateRelevant, _diaryPickClient, _factPickClient, _factPickProject, _relatedCandidates, _factAddRelevant, _factRemoveRelevant, _diaryPickProject, _diaryAddRelevant, _diaryRemoveRelevant), the editor and its link picker (renderDiaryEditMode, renderDiaryMetaEditor, removeDiaryMetaRow, addDiaryMetaRow, getDiaryMetaFromEditor, _busy, saveDiaryEdit, toggleDiaryLinkForm, _DLINK_LIMIT, _dLink, _dlinkState, dlinkCandidates, dlinkSearch, dlinkRender, dlinkPick, dlinkClear, dlinkKeys, dlinkReset, saveDiaryLink, deleteDiaryLink, editEntry, editLastEntry, showDiaryEditor, cancelDiaryEdit, deleteDiaryEntry, editCurrentEntry, saveDiary) and the head of the dedup UI (duplicateClusters, renderDuplicateEmptyState, scanDuplicates, duplicateRecord, renderDuplicateClusters, setDuplicateMaster, toggleDuplicateRecord).
-// expects from core.js: api, toast, toastApiError, saveSessionState, memories, diaryEntries, activeDiaryId, diaryMonthYear, diarySearchQuery, clientListCache, MERGE_MAX_CLUSTER, LAZY_BATCH, memPassesScope and the diary list state (diaryVisible, diaryRendered, diaryObserver); renderGraphCategorySidebar and renderMemories come from earlier files, while escHtml, marked and DIARY_ACTION_SECTION_TITLES are declared later or loaded externally and only read at runtime.
+// expects from core.js: api, toast, toastApiError, saveSessionState, memories, diaryEntries, activeDiaryId, diaryMonthYear, diarySearchQuery, clientListCache, MERGE_MAX_CLUSTER, LAZY_BATCH, memPassesScope and the diary list state (diaryVisible, diaryRendered, diaryObserver); renderGraphCategorySidebar and renderMemories come from earlier files, while escHtml and marked are declared later or loaded externally and only read at runtime.
 // load-time rule: this file declares functions and its own top-level let/const state only - nothing executes at load time, so no binding here may be read before core.js init() runs at onload.
 
   async function loadDiary() {
@@ -475,6 +475,18 @@
     viewEl.insertBefore(badge, viewEl.firstChild);
   }
 
+  // Action-shaped headings are stripped from the rendered diary body in view
+  // mode because the commitments they list are shown below as an interactive
+  // checklist (driven by the action-items register). Keeping the markdown
+  // section would duplicate it as a static list with unclickable boxes.
+  // Titles mirror matching_utils._ACTION_SECTIONS.
+  const DIARY_ACTION_SECTION_TITLES = new Set([
+    'action','actions','action item','action items','action point','action points',
+    'next step','next steps','follow up','follow ups','follow-up','follow-ups',
+    'commitment','commitments','todo','todos','to do','to dos',
+    'open question','open questions','outstanding','outstanding items','open items'
+  ]);
+
   function stripDiaryActionSectionsForView(md) {
     const lines = String(md || '').split('\n');
     const out = [];
@@ -501,6 +513,13 @@
     return out.join('\n').replace(/\n{3,}/g, '\n\n').replace(/\s+$/, '');
   }
 
+  // The mirror image of the Actions tab's source column: the commitments this
+  // entry raised, read by sourceId off the RAISED_IN edge. Fetched after the
+  // paint because the register is a different node type — carrying it inline
+  // on every diary list row would be a join in the renderer. Every status is
+  // shown, because "what did this meeting raise" is a closed question: an item
+  // the meeting produced does not stop being raised by it when it is done.
+  // ---------------------------------------------------------------------
   async function renderDiaryActions(entry) {
     const viewEl = document.getElementById('diary-view-content');
     if (!viewEl || !entry || !entry.id) return;

@@ -96,6 +96,12 @@ same (or imports become package-relative throughout). Put new modules in their
 group's subdir; `templates/` (including the prompt prose under
 `templates/prompts/`) and `skills/` stay at the package root.
 
+The dashboard front end is an entry template, `templates/dashboard.html`: it
+includes `partials/*.html`, links `dashboard.css` and loads the ordered classic
+scripts in `js/` (`core.js` first; they share one global scope, no ES modules).
+Every line of the original inline script lives in exactly one js file, proven
+against a committed fixture by `tests.test_dashboard_split`.
+
 ## Document Map
 
 AGENTS.md keeps only cross-cutting rules. Topic detail lives in `docs/`; each stub below names the subdocument and what it covers:

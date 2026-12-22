@@ -1,5 +1,5 @@
 // clients.js - owns the clients UI: the client filter (renderClientFilterSelect, _cfUpdateBtn, _cfClear, _cfRenderPanel, _cfToggle, _cfClose, _cfApply, onClientFilterChange, toggleHideInactive), client loading and cards (loadClients, _renderClientCard), the shared-with-me and brief-phase helpers (loadSharedWithMe, _closeScopeBrief, setBriefStatus, briefPhaseLabel, briefUrl, renderBriefResult, onBriefJobEvent), the client/project actions (createClient, createProjectFor, deleteClient, deleteContext, toggleContext, toggleClient, toggleCrossClient, ensureClients, renameClient, renameContext) and the project-fill helpers (fillEpProjects, fillNewProjects, onNewClientChange, onEpClientChange, fillDeProjects, onDeClientChange), plus the briefJobScope state.
-// expects from core.js: api, toast, toastApiError, the client state (clientFilter, contextFilter, hideInactiveClients, activeLetterFilter, clientListCache, clientActiveMap, SHARING_ENABLED), memories, activeTab, switchTab, saveSessionState, renderMemories, renderCategorySidebar, renderGraphCategorySidebar, renderAlphabetFilter, renderDiaryMonthPager, renderDiarySidebar, loadGraph, loadMyActions, marked and the Jinja consts; escHtml, _sharedTargetName, resyncBrief and showScopeBrief are declared later in the page and only read at runtime.
+// expects from core.js: api, toast, toastApiError, the client state (clientFilter, contextFilter, hideInactiveClients, activeLetterFilter, clientListCache, clientActiveMap, SHARING_ENABLED), memories, activeTab, switchTab, saveSessionState, renderMemories, renderCategorySidebar, renderGraphCategorySidebar, renderAlphabetFilter, renderDiaryMonthPager, renderDiarySidebar, loadGraph, loadMyActions, marked and the Jinja consts; escHtml, resyncBrief and showScopeBrief are declared later in the page and only read at runtime.
 // load-time rule: this file declares functions and its own top-level let state (briefJobScope) only - nothing executes at load time, so no binding here may be read before core.js init() runs at onload.
 
   function renderClientFilterSelect() {
@@ -229,6 +229,23 @@
       <div class="scope-items-panel" id="scope-items-cli-${c.id}"></div>
       ${ctxRows}${addProject}
     </div>`;
+  }
+
+  // The grant rows are the raw `audit` store rows, which are snake_case
+  // (`target_type`, `target_id`, `owner_user_id`, `permission`). Reading them
+  // as `targetType`/`targetId` rendered "undefined undefined" for every row,
+  // which is a panel that looks empty — the exact complaint this replaces.
+  // Names come from clientListCache, which already carries the shared entries
+  // with their nested contexts, so a grantee sees "ACME / Secret Project"
+  // rather than a uuid they cannot act on.
+  function _sharedTargetName(targetType, targetId) {
+    for (const c of (clientListCache || [])) {
+      if (targetType === 'client' && c.id === targetId) return c.name || targetId;
+      for (const x of (c.contexts || [])) {
+        if (targetType === 'context' && x.id === targetId) return (c.name || '') + ' / ' + (x.name || targetId);
+      }
+    }
+    return targetId;
   }
 
   async function loadSharedWithMe() {

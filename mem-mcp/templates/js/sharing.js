@@ -1,6 +1,14 @@
 // sharing.js - owns the sharing dialog: shareStatus, shareRun, openShareDialog, closeShareDialog, createShareLink, copyShareLink, loadShareLinks, revokeShareLink, loadShareGrants, addShareGrant, changeShareGrant and revokeShareGrant.
-// expects from core.js: api and toast; escHtml comes from graph.js, and _shareTarget/SHARE_PERM_LABEL stay in the page - all only read or called at runtime (core.js's Escape listener calls closeShareDialog).
+// expects from core.js: api and toast; escHtml comes from graph.js - all only read or called at runtime (core.js's Escape listener calls closeShareDialog).
 // load-time rule: this file declares functions only - nothing executes at load time, so no binding here may be read before core.js init() runs at onload.
+
+  /* ---- sharing dialog ---------------------------------------------------
+     Every call goes through shareRun(): apiFail REJECTS on a non-2xx, so an
+     unwrapped await here produced a silent no-op -- a button that appeared
+     dead rather than one that reported why it failed. Errors are surfaced in
+     the footer status line and as a toast, never swallowed. */
+  let _shareTarget = null;
+  const SHARE_PERM_LABEL = { read: 'Read only', write: 'Read & write' };
 
   function shareStatus(msg, kind) {
     const el = document.getElementById('share-status');

@@ -1,6 +1,43 @@
-// graph.js - owns the graph tab: loadGraph, initNetwork, setGraphMode, destroyNetwork, rebuildNetwork, clearBuildGraph, updateBuildStatus, the right-click context menu (showContextMenu, hideContextMenu), the shared item-level hamburger menu (_hideItemMenu, showItemMenu), goToFact, addToBuildGraph, showOnMap, showAllConnected, showConnectionType, removeNodeFromBuild, truncateText and escHtml.
-// expects from core.js: api, toast, switchTab, saveSessionState, clientFilter, contextFilter, clientListCache, memories and the graph state (graphData, network, graphResizeObserver, graphLoadToken, graphLoaded, isBuildMode, buildGraphNodes, buildGraphEdges, activeGraphCategories, graphRawLabelById); nodeInCategory, graphScopeParams and graphScopeClientIds stay in the page, jumpToMemory, graphLeftFocusOffset, openInGraph, hideGraphItemPanel and showGraphItemPanel come from fact_pane.js, and selectDiaryEntry from diary.js - all only read at runtime.
+// graph.js - owns the graph tab: loadGraph, initNetwork, setGraphMode, destroyNetwork, rebuildNetwork, clearBuildGraph, updateBuildStatus, the right-click context menu (showContextMenu, hideContextMenu), the shared item-level hamburger menu (_hideItemMenu, showItemMenu), goToFact, addToBuildGraph, showOnMap, showAllConnected, showConnectionType, removeNodeFromBuild, truncateText, escHtml, graphScopeParams, graphScopeClientIds and nodeInCategory.
+// expects from core.js: api, toast, switchTab, saveSessionState, clientFilter, contextFilter, clientListCache, memories and the graph state (graphData, network, graphResizeObserver, graphLoadToken, graphLoaded, isBuildMode, buildGraphNodes, buildGraphEdges, activeGraphCategories, graphRawLabelById); jumpToMemory, graphLeftFocusOffset, openInGraph, hideGraphItemPanel and showGraphItemPanel come from fact_pane.js, and selectDiaryEntry from diary.js - all only read at runtime.
 // load-time rule: this file declares functions and three top-level let bindings (contextMenu, currentContextNodeData, _itemMenu) only - nothing executes at load time, so no binding here may be read before core.js init() runs at onload.
+
+  // Declared at top of script to allow loadSessionState initialization
+
+// The graph used to ignore the client/project selection entirely, so a scoped
+// session still drew the whole vault. 'all' and 'active' are list-level
+// shorthands, not node ids, so they must not be sent as one.
+//
+// 'unassigned' is a third shorthand, and it is sent as its own boolean rather
+// than as a clientId: "no client" is not a node id, and inventing one would put
+// a value on a parameter whose every other value is a real id.
+function graphScopeParams() {
+  const params = {};
+  if (clientFilter === 'unassigned') params.unassigned = 1;
+  else if (clientFilter && clientFilter !== 'all' && clientFilter !== 'active') params.clientId = clientFilter;
+  if (contextFilter) params.contextId = contextFilter;
+  return params;
+}
+
+// 'active' means "every client that is not archived", which is a node set the
+// server cannot derive from a single id. Resolve it to real ids.
+function graphScopeClientIds() {
+  if (clientFilter === 'active') {
+    return clientListCache.filter(c => c.active !== false && c.active !== 0).map(c => c.id);
+  }
+  // Under 'unassigned' there is no wanted-client set. Returning the sentinel
+  // here would make the post-filter below look for a Client node with that id,
+  // find nothing, and drop every record -- the opposite of the intent.
+  if (clientFilter === 'unassigned') return [];
+  if (clientFilter && clientFilter !== 'all') return [clientFilter];
+  return [];
+}
+
+function nodeInCategory(n) {
+  if (!activeGraphCategories || activeGraphCategories.size === 0) return true;
+  if (n.label === 'Category') return activeGraphCategories.has(n.name);
+  return activeGraphCategories.has(n.group);
+}
 
   async function loadGraph() {
     const container = document.getElementById('graph-container');

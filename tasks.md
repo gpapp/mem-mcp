@@ -25,11 +25,3 @@ mishear corrections shipped after that — all three are in `task_history.md`.
 The next piece of work should start from a problem rather than from this list.
 Add it here with its acceptance criteria before starting, so the criteria are
 not written to match the implementation.
-
----
-
-## Monolith refactor: dashboard.html (after chat, agreed 2026-12-21)
-
-Split `templates/dashboard.html` (10,195 lines) into modules. Needs its own
-design before any code: every tab is at risk. The `api/gui.py` half shipped --
-see `task_history.md`.
