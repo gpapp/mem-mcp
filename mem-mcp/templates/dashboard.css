@@ -25,6 +25,11 @@
       --overlay: rgba(0,0,0,.45);
       --inverse-bg: #1f2937;
       --inverse-text: #f3f4f6;
+      /* Graph is drawn on a canvas and cannot resolve vars() itself, so
+         graph.js reads these back through getComputedStyle. Edges reuse
+         --border/--primary; diary nodes need their own pair. */
+      --graph-diary-bg: #fbbf24;
+      --graph-diary-border: #b45309;
 
       /* Shape and motion. */
       --radius-sm: 6px;
@@ -67,6 +72,8 @@
       --overlay: rgba(0,0,0,.62);
       --inverse-bg: #0b0b10;
       --inverse-text: #e5e7eb;
+      --graph-diary-bg: #fbbf24;
+      --graph-diary-border: #f59e0b;
 
       --radius-sm: 6px;
       --radius-md: 10px;
@@ -96,6 +103,22 @@
     nav h1 a:hover { text-decoration: underline; }
     #user-badge { font-size: .82rem; opacity: .9; background: var(--on-primary-soft);
                   padding: .2rem .7rem; border-radius: 99px; }
+    /* Theme toggle. Both buttons share this styling and differ only in
+       content: the compact one (icon only) belongs to the mobile topbar, the
+       labeled one to the desktop sidebar footer, so each surface shows one.
+       The 900px media block swaps which. */
+    .theme-toggle {
+      display: inline-flex; align-items: center; gap: .4rem;
+      border: 1px solid var(--on-primary-soft); background: transparent;
+      color: var(--on-primary); border-radius: 99px; cursor: pointer;
+      font: 500 .8rem 'Inter', sans-serif; padding: .35rem .75rem;
+      transition: background var(--dur) var(--ease);
+    }
+    .theme-toggle:hover { background: var(--on-primary-soft); }
+    .theme-toggle:focus-visible { outline: 2px solid var(--on-primary); outline-offset: 2px; }
+    .theme-toggle-icon { font-size: .95rem; line-height: 1; }
+    .theme-toggle-compact { display: none; padding: .35rem .5rem; }
+    .theme-toggle-labeled { margin-left: .5rem; }
 
     /* ── Tabs ── */
     .tabs { display: flex; gap: .25rem; padding: 1rem 1.5rem .25rem;
@@ -936,6 +959,10 @@
 
       nav { padding: .6rem .75rem; }
       nav h1 { font-size: 1rem; }
+      /* The topbar has no room for a label: swap the labeled toggle for the
+         icon-only one. Both stay in the DOM; the runtime updates both. */
+      .theme-toggle-compact { display: inline-flex; }
+      .theme-toggle-labeled { display: none; }
 
       /* Tabs scroll sideways instead of wrapping into a wall of buttons. */
       .tabs { padding: .6rem .5rem .2rem; overflow-x: auto; scrollbar-width: none; }

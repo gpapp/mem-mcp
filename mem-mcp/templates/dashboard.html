@@ -4,6 +4,21 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Memory Vault — Dashboard</title>
+  <!-- Pre-paint theme. This has to be inline and in the head: core.js loads
+       at the end of the body, after the stylesheet, so it could only repaint
+       -- the page would flash light first. It duplicates core.js's storage
+       key on purpose; keep the two in step (mv-theme). -->
+  <script>
+    (function () {
+      var stored = null;
+      try { stored = localStorage.getItem('mv-theme'); } catch (e) { /* storage unavailable */ }
+      // Only a value this app writes counts; anything else falls back to the OS.
+      if (stored !== 'dark' && stored !== 'light') stored = null;
+      var dark = stored ? stored === 'dark'
+        : !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+    })();
+  </script>
   <link rel="icon" type="image/svg+xml" href="{{BASE_URL}}/favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -25,6 +40,18 @@
 <nav>
   <h1><a href="{{BASE_URL}}/">🧠 Memory Vault</a></h1>
   <span id="user-badge">Loading…</span> <button onclick="logout()" style="margin-left:.5rem;padding:.2rem .5rem;font-size:.75rem;">Logout</button>
+  <!-- Two theme toggles, one per surface: the icon-only button for the mobile
+       topbar, the labeled one for the desktop sidebar footer. CSS shows one at
+       a time; both carry data-theme-toggle so the runtime updates both. -->
+  <button type="button" class="theme-toggle theme-toggle-compact" data-theme-toggle
+          onclick="toggleTheme()" aria-pressed="false" aria-label="Toggle dark mode" title="Toggle dark mode">
+    <span class="theme-toggle-icon" aria-hidden="true">🌙</span>
+  </button>
+  <button type="button" class="theme-toggle theme-toggle-labeled" data-theme-toggle
+          onclick="toggleTheme()" aria-pressed="false" aria-label="Toggle dark mode" title="Toggle dark mode">
+    <span class="theme-toggle-icon" aria-hidden="true">🌙</span>
+    <span class="theme-toggle-label">Dark mode</span>
+  </button>
 </nav>
 
 <div class="tabs">

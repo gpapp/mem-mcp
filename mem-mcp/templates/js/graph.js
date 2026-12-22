@@ -1,6 +1,6 @@
-// graph.js - owns the graph tab: loadGraph, initNetwork, setGraphMode, destroyNetwork, rebuildNetwork, clearBuildGraph, updateBuildStatus, the right-click context menu (showContextMenu, hideContextMenu), the shared item-level hamburger menu (_hideItemMenu, showItemMenu), goToFact, addToBuildGraph, showOnMap, showAllConnected, showConnectionType, removeNodeFromBuild, truncateText, escHtml, graphScopeParams, graphScopeClientIds and nodeInCategory.
+// graph.js - owns the graph tab: loadGraph, initNetwork, setGraphMode, destroyNetwork, rebuildNetwork, clearBuildGraph, updateBuildStatus, the right-click context menu (showContextMenu, hideContextMenu), the shared item-level hamburger menu (_hideItemMenu, showItemMenu), goToFact, addToBuildGraph, showOnMap, showAllConnected, showConnectionType, removeNodeFromBuild, truncateText, escHtml, graphScopeParams, graphScopeClientIds, nodeInCategory, graphPalette and applyGraphTheme.
 // expects from core.js: api, toast, switchTab, saveSessionState, clientFilter, contextFilter, clientListCache, memories and the graph state (graphData, network, graphResizeObserver, graphLoadToken, graphLoaded, isBuildMode, buildGraphNodes, buildGraphEdges, activeGraphCategories, graphRawLabelById); jumpToMemory, graphLeftFocusOffset, openInGraph, hideGraphItemPanel and showGraphItemPanel come from fact_pane.js, and selectDiaryEntry from diary.js - all only read at runtime.
-// load-time rule: this file declares functions and three top-level let bindings (contextMenu, currentContextNodeData, _itemMenu) only - nothing executes at load time, so no binding here may be read before core.js init() runs at onload.
+// load-time rule: this file declares functions and four top-level let bindings (contextMenu, currentContextNodeData, _itemMenu, graphThemeWired) only - nothing executes at load time, so no binding here may be read before core.js init() runs at onload.
 
   // Declared at top of script to allow loadSessionState initialization
 
@@ -39,6 +39,21 @@ function nodeInCategory(n) {
   return activeGraphCategories.has(n.group);
 }
 
+// vis draws on a canvas, so it cannot resolve CSS variables: the palette has
+// to be read out of the stylesheet and handed over as concrete colors. Read
+// through getComputedStyle every time, never once at load -- dashboard.css
+// redefines the tokens under [data-theme="dark"].
+function graphPalette() {
+  const css = getComputedStyle(document.documentElement);
+  const token = (name) => css.getPropertyValue(name).trim();
+  return {
+    diaryBg: token('--graph-diary-bg'),
+    diaryBorder: token('--graph-diary-border'),
+    edge: token('--border'),
+    edgeHighlight: token('--primary'),
+  };
+}
+
   async function loadGraph() {
     const container = document.getElementById('graph-container');
     // Tear the previous graph down first, every time. A vis.Network owns its
@@ -51,6 +66,7 @@ function nodeInCategory(n) {
     destroyNetwork();
     const token = ++graphLoadToken;
     container.innerHTML = '<p class="empty">Loading graph...</p>';
+    const palette = graphPalette();
     try {
       const data = await api.get('graph', graphScopeParams());
       // A newer load started while this one was waiting: it owns the container.
@@ -126,7 +142,7 @@ function nodeInCategory(n) {
         shape: n.label === 'Category' ? 'box' : (n.label === 'DiaryEntry' ? 'diamond' : 'dot'),
         size: n.label === 'Category' ? 20 : (n.label === 'DiaryEntry' ? 15 : 10),
         font: { size: 12, face: 'Inter' },
-        color: n.label === 'DiaryEntry' ? { background: '#fbbf24', border: '#b45309' } : undefined
+        color: n.label === 'DiaryEntry' ? { background: palette.diaryBg, border: palette.diaryBorder } : undefined
       })));
 
       const filteredEdges = data.edges.filter(e => nodesToKeep.has(e.from) && nodesToKeep.has(e.to));
@@ -136,7 +152,7 @@ function nodeInCategory(n) {
         label: e.label,
         font: { size: 10, align: 'middle' },
         arrows: 'to',
-        color: { color: '#e5e7eb', highlight: '#4f46e5' }
+        color: { color: palette.edge, highlight: palette.edgeHighlight }
       })));
 
 
@@ -152,7 +168,7 @@ function nodeInCategory(n) {
             shape: n.label === 'Category' ? 'box' : (n.label === 'DiaryEntry' ? 'diamond' : 'dot'),
             size: n.label === 'Category' ? 20 : (n.label === 'DiaryEntry' ? 15 : 10),
             font: { size: 12, face: 'Inter' },
-            color: n.label === 'DiaryEntry' ? { background: '#fbbf24', border: '#b45309' } : undefined
+            color: n.label === 'DiaryEntry' ? { background: palette.diaryBg, border: palette.diaryBorder } : undefined
           }))
         );
         const filteredEdges = new vis.DataSet(
@@ -164,7 +180,7 @@ function nodeInCategory(n) {
             label: e.label,
             font: { size: 10, align: 'middle' },
             arrows: 'to',
-            color: { color: '#e5e7eb', highlight: '#4f46e5' }
+            color: { color: palette.edge, highlight: palette.edgeHighlight }
           }))
         );
         initNetwork({ nodes: filteredNodes, edges: filteredEdges });
@@ -212,6 +228,13 @@ function nodeInCategory(n) {
     };
 
     network = new vis.Network(container, data, options);
+
+    // The palette lives in the stylesheet, so a theme change has to repaint
+    // this canvas. Registered once per page (see graphThemeWired).
+    if (!graphThemeWired) {
+      graphThemeWired = true;
+      document.addEventListener('themechange', applyGraphTheme);
+    }
 
     // Wait for physics to stabilize before allowing focus operations
     network.once('stabilizationIterationsDone', function() {
@@ -366,7 +389,10 @@ function nodeInCategory(n) {
           group: n.group,
           shape: n.shape,
           size: n.size,
-          font: n.font
+          font: n.font,
+          // Carried so a theme change (or any rebuild) keeps the diary
+          // node's palette; vis treats undefined as "use the default".
+          color: n.color
         }))
       );
       const filteredEdges = new vis.DataSet(
@@ -385,6 +411,25 @@ function nodeInCategory(n) {
     } else {
       initNetwork(graphData);
     }
+  }
+
+  // Repaint an already-drawn graph after a theme change. graphData is the
+  // master copy every network is built from, so updating it (and rebuilding
+  // in build mode, whose network holds filtered copies) is enough; in full
+  // mode vis redraws on the DataSet update. Diary nodes are identified by
+  // graphRawLabelById: their dataset label is the entry name, not
+  // 'DiaryEntry'.
+  function applyGraphTheme() {
+    if (!graphData.nodes || !graphData.edges) return;
+    const palette = graphPalette();
+    graphData.nodes.get().forEach((n) => {
+      if (graphRawLabelById[n.id] !== 'DiaryEntry') return;
+      graphData.nodes.update({ id: n.id, color: { background: palette.diaryBg, border: palette.diaryBorder } });
+    });
+    graphData.edges.update(graphData.edges.get().map((e) => ({
+      id: e.id, color: { color: palette.edge, highlight: palette.edgeHighlight },
+    })));
+    if (isBuildMode) rebuildNetwork();
   }
 
   function clearBuildGraph() {
@@ -408,6 +453,9 @@ function nodeInCategory(n) {
 
 let contextMenu = null;
   let currentContextNodeData = null;
+  // Whether the themechange listener has been registered. Once per page, not
+  // once per network: rebuilds recreate the network and would stack listeners.
+  let graphThemeWired = false;
 
   function showContextMenu(event, nodeId) {
     hideContextMenu();

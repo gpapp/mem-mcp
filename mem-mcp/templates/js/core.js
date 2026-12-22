@@ -1,4 +1,4 @@
-// core.js - owns the shared scope (api helpers, session state, toast, markdown editor, SSE init, switchTab, the cross-tab navigation helpers showFactInMemories/startFactEditById/goToDiaryDate, LiveCapture) and EVERY load-time statement in the original script order; expects nothing from other dashboard files because it loads first; the Jinja consts PSK_PREFIX/MCP_URL/SESSION_MAX_AGE_DAYS moved here from the Setup section, before their first reader.
+// core.js - owns the shared scope (api helpers, session state, the theme switch applyTheme/toggleTheme, toast, markdown editor, SSE init, switchTab, the cross-tab navigation helpers showFactInMemories/startFactEditById/goToDiaryDate, LiveCapture) and EVERY load-time statement in the original script order; expects nothing from other dashboard files because it loads first; the Jinja consts PSK_PREFIX/MCP_URL/SESSION_MAX_AGE_DAYS moved here from the Setup section, before their first reader.
 // expects from core.js: nothing - core.js is the first script; later files expect its globals.
 // load-time rule: only this file runs executable top-level statements; later files may declare state but nothing may read it at load time, and core's load-time code references only bindings it declares itself.
 
@@ -421,6 +421,66 @@
 
   // Load session state immediately upon script parsing so globals are populated
   loadSessionState();
+
+  /* ── Theme ──────────────────────────────────────────────────────────────
+     The pre-paint script in dashboard.html has already set data-theme on
+     <html> from localStorage, else the OS preference -- that attribute is the
+     single source of truth here, never a local variable, so a toggle and an
+     OS change cannot disagree about the current theme. The storage key is
+     duplicated there on purpose; keep the two in step (mv-theme). */
+  const THEME_KEY = 'mv-theme';
+
+  // Both toggles show the *action*, not the state: in dark mode they offer
+  // light. aria-pressed mirrors the state for assistive tech, the label the
+  // action for humans.
+  function syncThemeButtons(theme) {
+    const dark = theme === 'dark';
+    const icon = dark ? '☀️' : '🌙';
+    const label = dark ? 'Light mode' : 'Dark mode';
+    document.querySelectorAll('[data-theme-toggle]').forEach((btn) => {
+      btn.setAttribute('aria-pressed', dark ? 'true' : 'false');
+      btn.setAttribute('aria-label', label);
+      btn.setAttribute('title', label);
+      const iconEl = btn.querySelector('.theme-toggle-icon');
+      if (iconEl) iconEl.textContent = icon;
+      const labelEl = btn.querySelector('.theme-toggle-label');
+      if (labelEl) labelEl.textContent = label;
+    });
+  }
+
+  // persist:false is for the OS listener: following the system must not turn
+  // the system's value into an explicit choice, or the next OS change is
+  // ignored forever. A user toggle always persists.
+  function applyTheme(theme, opts) {
+    const next = theme === 'dark' ? 'dark' : 'light';
+    document.documentElement.dataset.theme = next;
+    if (!opts || opts.persist !== false) {
+      try { localStorage.setItem(THEME_KEY, next); } catch (e) { /* storage unavailable */ }
+    }
+    syncThemeButtons(next);
+    // vis draws on a canvas and cannot resolve CSS variables; this is how
+    // graph.js learns to re-read its palette.
+    document.dispatchEvent(new CustomEvent('themechange', {detail: {theme: next}}));
+  }
+
+  function toggleTheme() {
+    applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+  }
+
+  // Follow the OS only while the user has not chosen: a stored value wins.
+  if (window.matchMedia) {
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', (event) => {
+      let stored = null;
+      try { stored = localStorage.getItem(THEME_KEY); } catch (e) { /* storage unavailable */ }
+      // Only a value this app writes is a choice; a stale or hand-edited
+      // value must not freeze the theme out of following the OS.
+      if (stored === 'dark' || stored === 'light') return;
+      applyTheme(event.matches ? 'dark' : 'light', {persist: false});
+    });
+  }
+  // Sync the buttons with what the head script applied; this must not persist,
+  // or an OS-derived default would be frozen into a stored choice.
+  syncThemeButtons(document.documentElement.dataset.theme || 'light');
 
   /* ── Browser-extension noise ────────────────────────────────────────────
      Chrome reports an extension's own failure as an unhandled rejection
