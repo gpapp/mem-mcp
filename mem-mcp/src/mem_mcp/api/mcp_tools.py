@@ -445,7 +445,7 @@ async def diary_search_entries(query: str, limit: int = 3, top_p: float = 0.4, c
         after/before: inclusive ISO date/datetime; date-only covers whole day.
         person: mention filter by person name.
 
-    Returns: entries with id, timestamp, date, name, content, score, mentions, keywords, clientName, clientId, contextName, contextId, metadata, scopeStrength, scope. Use `id` with diary_delete_entry or diary_save_entry."""
+    Returns: entries with id, timestamp, date, name, content (a preview - the body is capped, never returned whole), score, mentions, keywords, clientName, clientId, contextName, contextId, metadata, scopeStrength, scope. Use `id` with diary_delete_entry or diary_save_entry."""
     return await mem.db_search_diary(query, _current_user(), limit, top_p, client, context, after=after, before=before, person=person)
 
 @mcp.tool()

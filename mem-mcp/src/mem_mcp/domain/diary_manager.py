@@ -971,6 +971,20 @@ async def db_save_diary(content: str, user_id: str, timestamp: str, name: str, m
     return timestamp
 
 
+# A search hit is a lead, not a read: the body is capped so a search never puts
+# whole diary entries into the caller's context. Every consumer already rendered
+# a snippet of it (the GUI 60 characters, the meeting brief 200) and the full
+# entry is one by-id read away.
+SEARCH_PREVIEW_CHARS = 500
+
+
+def _content_preview(text):
+    """The head of a body for a search result - never the whole thing."""
+    if not isinstance(text, str) or len(text) <= SEARCH_PREVIEW_CHARS:
+        return text
+    return text[:SEARCH_PREVIEW_CHARS].rstrip() + "…"
+
+
 async def db_search_diary(query: str, user_id: str, limit: int = 3, top_p: float = 0.4, client: Optional[str] = None, context: Optional[str] = None, after: Optional[str] = None, before: Optional[str] = None, person: Optional[str] = None) -> list:
     """Vector-similarity search across the diary collection with mention enrichment.
 
@@ -1264,7 +1278,7 @@ async def db_search_diary(query: str, user_id: str, limit: int = 3, top_p: float
             "id": rid,
             "date": date,
             "timestamp": entry_ts,
-            "content": content,
+            "content": _content_preview(content),
             "name": name,
             "score": score,
             "keywords": r.payload.get("keywords") or [],

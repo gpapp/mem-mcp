@@ -266,7 +266,9 @@ CHAT_TOOLS = {
     ),
     "diary_search_entries": ChatTool(
         name="diary_search_entries",
-        description="Search diary entries by meaning. The server applies the selected client and project.",
+        description=("Search diary entries by meaning. The server applies the selected client and project. "
+                     "Each hit carries a preview of the entry's body, never the whole entry - "
+                     "read the full one with get_diary_entry."),
         parameters={
             "type": "object",
             "properties": {

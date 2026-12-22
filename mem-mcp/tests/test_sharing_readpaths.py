@@ -970,6 +970,37 @@ class DiaryReadAccessTests(ReadPathStoreCase):
         self.assertEqual(session.queries[0][1]["ownerIds"], ["bob"])
 
 
+class DiarySearchPreviewTests(unittest.TestCase):
+    """A search hit carries a preview of the body, never the whole entry.
+
+    The chat model is the consumer that made this matter: three hits put three
+    entire diary bodies into one tool result, and the 6000-char cap then cut it
+    with no continuation. Every other consumer already read only a snippet -
+    the GUI 60 characters, the meeting brief 200 - and the full entry is one
+    by-id read away.
+    """
+
+    def _preview(self):
+        source = _source(DIARY_MANAGER)
+        cap = int(re.search(r"^SEARCH_PREVIEW_CHARS = (\d+)$", source, re.M).group(1))
+        return _lift(source, "_content_preview", SEARCH_PREVIEW_CHARS=cap), cap
+
+    def test_a_short_body_is_returned_unchanged(self):
+        preview, _ = self._preview()
+        self.assertEqual(preview("Short body."), "Short body.")
+
+    def test_a_long_body_is_cut_and_marked(self):
+        preview, cap = self._preview()
+        out = preview("word " * 2000)
+        self.assertTrue(out.startswith("word word"))
+        self.assertTrue(out.endswith("…"))
+        self.assertLessEqual(len(out), cap + 1)
+
+    def test_a_missing_body_stays_missing(self):
+        preview, _ = self._preview()
+        self.assertIsNone(preview(None))
+
+
 class SharedClientListTests(ReadPathStoreCase):
     """`_shared_client_entries`: where a shared project appears in the list.
 
@@ -1562,6 +1593,7 @@ class ReadPathCallSiteTests(unittest.TestCase):
             "sharing.primary_scope_hidden(",
             "d.userId IN $ownerIds",            # MENTIONS enrichment
             '"ownerUserId"',
+            "_content_preview(",                 # a hit is a lead, not a read
         )
 
     def test_db_list_diary_entries_widens_and_filters(self):
