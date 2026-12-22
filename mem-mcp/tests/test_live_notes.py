@@ -1440,22 +1440,40 @@ class _FakeDriver:
         return [query for session in self.sessions for query, _ in session.queries]
 
 
+_LIFT_SOURCES = (
+    "src/mem_mcp/api/live_manager.py",
+    "src/mem_mcp/api/live_storage.py",
+)
+
+
 def _lift_manager_function(name, **extra_globals):
-    """Exec one function out of `live_manager.py` with stubs for its imports.
+    """Exec one function out of the live_manager sources with stubs for its imports.
 
     `live_manager` imports `common`, which imports `httpx`, so it cannot be
     imported on a machine with no web dependencies. Lifting the single function
-    keeps the real body under test rather than a copy of it.
+    keeps the real body under test rather than a copy of it. Sources are tested
+    in order; the first defining `name` wins.
     """
     import ast
     import os
-    path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                        "src/mem_mcp/api/live_manager.py")
-    with open(path, "r", encoding="utf-8") as handle:
-        source = handle.read()
-    tree = ast.parse(source)
-    node = next(n for n in tree.body
-                if isinstance(n, ast.FunctionDef) and n.name == name)
+    base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    trees = []
+    for relpath in _LIFT_SOURCES:
+        path = os.path.join(base, relpath)
+        if not os.path.isfile(path):
+            raise AssertionError(f"lift source does not exist: {relpath}")
+        with open(path, "r", encoding="utf-8") as handle:
+            trees.append((path, ast.parse(handle.read())))
+    node = None
+    path = None
+    for path, tree in trees:
+        node = next((n for n in tree.body
+                     if isinstance(n, ast.FunctionDef) and n.name == name), None)
+        if node is not None:
+            break
+    if node is None:
+        raise AssertionError(
+            f"no top-level {[name]} in {list(_LIFT_SOURCES)}")
     module = ast.Module(body=[node], type_ignores=[])
     ast.fix_missing_locations(module)
     namespace = {"__builtins__": __builtins__}
@@ -2792,19 +2810,30 @@ class NoteStructureRepairTests(unittest.TestCase):
 class JobContractTests(unittest.TestCase):
     """Pins the source-level contract of the background note job."""
 
+    SOURCES = (
+        "src/mem_mcp/api/live_manager.py",
+        "src/mem_mcp/api/live_storage.py",
+    )
+
     @classmethod
     def setUpClass(cls):
         import ast
         from pathlib import Path
-        source = (Path(__file__).resolve().parent.parent / "src/mem_mcp/api/live_manager.py").read_text()
-        cls.tree = ast.parse(source)
-        cls.source = source
+        base = Path(__file__).resolve().parent.parent
+        cls.parsed = []
+        for relpath in cls.SOURCES:
+            path = base / relpath
+            if not path.is_file():
+                raise AssertionError(f"lift source does not exist: {relpath}")
+            source = path.read_text()
+            cls.parsed.append((source, ast.parse(source)))
 
     def _segment(self, name):
         import ast
-        for node in ast.walk(self.tree):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
-                return ast.get_source_segment(self.source, node) or ""
+        for source, tree in self.parsed:
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
+                    return ast.get_source_segment(source, node) or ""
         self.fail(f"{name} not found")
 
     def test_commit_rechecks_the_generation_before_writing(self):

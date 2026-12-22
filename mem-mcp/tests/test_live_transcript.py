@@ -33,33 +33,49 @@ from test_live_notes import (
 from asr_corrections import apply_corrections
 
 
+_LIFT_SOURCES = (
+    "src/mem_mcp/api/live_manager.py",
+    "src/mem_mcp/api/live_storage.py",
+)
+
+
 def _lift_manager_functions(names, **extra_globals):
-    """Exec several top-level functions out of `live_manager.py` together.
+    """Exec several top-level functions out of the live_manager sources.
 
     `live_manager` cannot be imported here (no web/DB dependencies), so the
     shipping bodies are lifted with `ast` into one namespace and **called**.
     Lifting them together lets helpers such as block JSON parsing resolve.
+    Sources are scanned in order; the first defining a name wins.
     """
     import ast
     from pathlib import Path
 
-    path = (Path(__file__).resolve().parent.parent
-            / "src/mem_mcp/api/live_manager.py")
-    source = path.read_text(encoding="utf-8")
-    tree = ast.parse(source)
+    base = Path(__file__).resolve().parent.parent
+    trees = []
+    for relpath in _LIFT_SOURCES:
+        path = base / relpath
+        if not path.is_file():
+            raise AssertionError(f"lift source does not exist: {relpath}")
+        trees.append((relpath, path, ast.parse(path.read_text(encoding="utf-8"))))
     wanted_names = set(names)
-    wanted = [node for node in tree.body
-              if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-              and node.name in wanted_names]
-    missing = wanted_names - {node.name for node in wanted}
-    if missing:
-        raise AssertionError(
-            f"live_manager.py has no top-level {sorted(missing)}")
-    module = ast.Module(body=wanted, type_ignores=[])
-    ast.fix_missing_locations(module)
+    found = set()
     namespace = {"__builtins__": __builtins__}
     namespace.update(extra_globals)
-    exec(compile(module, str(path), "exec"), namespace)
+    for relpath, path, tree in trees:
+        nodes = [node for node in tree.body
+                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                 and node.name in wanted_names
+                 and node.name not in found]
+        for node in nodes:
+            found.add(node.name)
+        if nodes:
+            module = ast.Module(body=nodes, type_ignores=[])
+            ast.fix_missing_locations(module)
+            exec(compile(module, str(path), "exec"), namespace)
+    missing = wanted_names - found
+    if missing:
+        raise AssertionError(
+            f"no top-level {sorted(missing)} in {list(_LIFT_SOURCES)}")
     return namespace
 
 
@@ -1067,7 +1083,10 @@ class TranscriptStorageTests(unittest.TestCase):
             Optional=object,
             clear_note_history=lambda tid: histories.append(tid),
         )
-        released = namespace["release_note_segments"]("note-1", "alice")
+        fake_live_manager = types.SimpleNamespace(
+            clear_note_history=lambda tid: histories.append(tid))
+        with mock.patch.dict(sys.modules, {"live_manager": fake_live_manager}):
+            released = namespace["release_note_segments"]("note-1", "alice")
         self.assertEqual(released, 2)
         self.assertEqual(histories, ["tr-1"])
 
@@ -1126,8 +1145,11 @@ class TranscriptStorageTests(unittest.TestCase):
             Optional=object,
             clear_note_history=lambda tid: histories.append(tid),
         )
-        self.assertEqual(
-            namespace["release_note_segments"]("note-1", "alice"), 1)
+        fake_live_manager = types.SimpleNamespace(
+            clear_note_history=lambda tid: histories.append(tid))
+        with mock.patch.dict(sys.modules, {"live_manager": fake_live_manager}):
+            self.assertEqual(
+                namespace["release_note_segments"]("note-1", "alice"), 1)
         self.assertEqual(histories, ["tr-1"])
 
     def test_mark_noted_retries_and_cannot_settle_reopened_block(self):
@@ -1210,8 +1232,11 @@ class TranscriptStorageTests(unittest.TestCase):
             json=json, Optional=object,
             clear_note_history=lambda tid: histories.append(tid),
         )
-        self.assertEqual(
-            namespace["release_note_segments"]("note-1", "alice"), 1)
+        fake_live_manager = types.SimpleNamespace(
+            clear_note_history=lambda tid: histories.append(tid))
+        with mock.patch.dict(sys.modules, {"live_manager": fake_live_manager}):
+            self.assertEqual(
+                namespace["release_note_segments"]("note-1", "alice"), 1)
         self.assertEqual(len(attempts), 2)
         self.assertEqual(attempts[0]["baseRevision"], 2)
         self.assertEqual(attempts[1]["baseRevision"], 3)
@@ -3845,7 +3870,7 @@ class LiveApiRouteTests(unittest.TestCase):
         # The graph delete itself clears the in-memory transcript job/continuous
         # state before removing the nodes.
         import ast
-        source = self._read("src/mem_mcp/api/live_manager.py")
+        source = self._read("src/mem_mcp/api/live_storage.py")
         tree = ast.parse(source)
         node = next(n for n in tree.body
                     if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
