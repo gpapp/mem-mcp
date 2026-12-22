@@ -898,6 +898,78 @@ class DiaryListAccessTests(ReadPathStoreCase):
         self.assertEqual([e["id"] for e in entries], ["cx"])
 
 
+class DiaryReadAccessTests(ReadPathStoreCase):
+    """`db_read_diary_entry`: own rows pass; owner rows through a grant.
+
+    The by-id read widens to the readable owners and then filters the one row
+    by what the grants actually cover. An uncovered entry answers ``None``
+    exactly like an unknown id, and an owner's hidden primary scope is
+    blanked, not leaked.
+    """
+
+    def _runner(self, rows, related_rows=None):
+        driver = _DispatchDriver(_DispatchSession(fact_rows=rows,
+                                                  related_rows=related_rows))
+        source = _source(DIARY_MANAGER)
+        fn = _lift(
+            source, "db_read_diary_entry",
+            get_neo4j=lambda: driver,
+            json=json,
+            Optional=typing.Optional,
+            **self._read_helpers(),
+        )
+        return fn, driver._session
+
+    def _row(self, **overrides):
+        row = {"id": "d1", "userId": "alice", "name": "Note",
+               "timestamp": "2026-05-01T10:00", "content": "Body",
+               "metadata": '{"k": "v"}', "clientId": "c1",
+               "clientName": "Bank", "contextId": None, "contextName": None}
+        row.update(overrides)
+        return _Row(row)
+
+    def test_own_entry_reads_in_full(self):
+        fn, _ = self._runner([self._row(userId="bob", clientId="c0",
+                                        clientName="Own Co")])
+        entry = fn("d1", "bob")
+        self.assertEqual(entry["content"], "Body")
+        self.assertEqual(entry["metadata"], {"k": "v"})
+        self.assertIsNone(entry["ownerUserId"])
+
+    def test_a_covered_owner_entry_reads_through_the_grant(self):
+        self.enable_sharing()
+        self.grant("alice", "bob", "client", "c1", "read")
+        fn, _ = self._runner([self._row()])
+        entry = fn("d1", "bob")
+        self.assertIsNotNone(entry)
+        self.assertEqual(entry["ownerUserId"], "alice")
+        self.assertEqual(entry["client"], "Bank")
+
+    def test_an_uncovered_entry_answers_like_an_unknown_id(self):
+        self.enable_sharing()
+        fn, _ = self._runner([self._row(clientId="c9", clientName="Other")])
+        self.assertIsNone(fn("d1", "bob"))
+        self.assertIsNone(fn("unknown", "bob"))
+
+    def test_a_related_only_grant_blanks_the_hidden_primary_scope(self):
+        self.enable_sharing()
+        self.grant("alice", "bob", "client", "c1", "read")
+        fn, _ = self._runner(
+            [self._row(clientId="c9", clientName="Other")],
+            related_rows=[_Row({"id": "d1", "rids": ["c1"]})])
+        entry = fn("d1", "bob")
+        self.assertIsNotNone(entry)
+        self.assertIsNone(entry["client"])
+        self.assertIsNone(entry["context"])
+
+    def test_without_sharing_the_owners_rows_are_simply_absent(self):
+        self._old_env["MEM_SHARING_ENABLED"] = None
+        os.environ["MEM_SHARING_ENABLED"] = ""
+        fn, session = self._runner([self._row()])
+        self.assertIsNone(fn("d1", "bob"))
+        self.assertEqual(session.queries[0][1]["ownerIds"], ["bob"])
+
+
 class SharedClientListTests(ReadPathStoreCase):
     """`_shared_client_entries`: where a shared project appears in the list.
 

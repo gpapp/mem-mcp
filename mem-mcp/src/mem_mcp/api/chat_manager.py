@@ -114,7 +114,7 @@ def _slice_window(content, start, end):
     except (TypeError, ValueError):
         raise ValueError("from and to must be integers (character offsets).")
     start = max(0, min(start, length))
-    stop = length if end is None else max(0, min(end, length))
+    stop = min(length, start + DEFAULT_READ_WINDOW) if end is None else max(0, min(end, length))
     if stop < start:
         raise ValueError(f"Nothing to read: from={start} but to={stop} "
                          f"(content is {length} characters).")

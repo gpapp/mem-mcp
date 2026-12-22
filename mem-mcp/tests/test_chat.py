@@ -184,6 +184,15 @@ class AdapterTests(unittest.TestCase):
         self.assertIn("Notes", result)
         self.assertNotIn("Read on with", result)
 
+    def test_get_fact_without_to_stops_at_the_default_window(self):
+        fact = {"id": "f1", "name": "Long", "text": "x" * 10000}
+        result = asyncio.run(chat_manager.dispatch_tool(
+            "get_fact", {"factId": "f1"}, chat_manager.Scope(),
+            {"get_fact_by_id": lambda fid: fact}))
+        self.assertIn("x" * 4000, result)
+        self.assertNotIn("x" * 4001, result)
+        self.assertIn("from=4000", result)
+
     def test_get_fact_windows_content_and_keeps_metadata_whole(self):
         fact = {"id": "f1", "name": "Long", "text": "x" * 10000,
                 "metadata": {"owner": "Gergely"}}
@@ -202,6 +211,26 @@ class AdapterTests(unittest.TestCase):
             "get_fact", {"factId": "f1", "from": 1, "to": 3},
             chat_manager.Scope(), {"get_fact_by_id": lambda fid: fact}))
         self.assertIn("bc", result)
+        self.assertNotIn("Read on with", result)
+
+    def test_get_fact_renders_non_string_metadata_values(self):
+        class Stamp:
+            def __str__(self):
+                return "2026-01-05T09:00:00"
+
+        fact = {"id": "f1", "name": "N", "text": "t", "metadata": {"when": Stamp()}}
+        result = asyncio.run(chat_manager.dispatch_tool(
+            "get_fact", {"factId": "f1"}, chat_manager.Scope(),
+            {"get_fact_by_id": lambda fid: fact}))
+        self.assertIn("2026-01-05T09:00:00", result)
+
+    def test_get_fact_from_the_end_is_an_empty_body(self):
+        fact = {"id": "f1", "name": "N", "text": "abc"}
+        result = asyncio.run(chat_manager.dispatch_tool(
+            "get_fact", {"factId": "f1", "from": 3}, chat_manager.Scope(),
+            {"get_fact_by_id": lambda fid: fact}))
+        self.assertIn("`f1`", result)          # metadata still rendered
+        self.assertNotIn("abc", result)
         self.assertNotIn("Read on with", result)
 
     def test_get_fact_reports_not_found_and_out_of_scope_distinctly(self):
