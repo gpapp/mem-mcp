@@ -571,6 +571,22 @@ class ServiceSubTabsTests(unittest.TestCase):
 _ACTIONS_PAGE = source_lookup.read("templates/partials/page-actions.html")
 
 
+def _class_tokens(markup):
+    """Every class token in markup, as whole words.
+
+    A substring match is wrong here: a word-boundary regex for ``card``
+    matches inside ``actions-card`` because a hyphen is a non-word character,
+    so a guard written that way passes on a class the page never has.
+    """
+    return {token for group in re.findall(r'class="([^"]+)"', markup)
+            for token in group.split()}
+
+
+def _tag(markup, pattern):
+    match = re.search(pattern, markup)
+    return match.group(0) if match else ""
+
+
 class ActionsPageRestyleTests(unittest.TestCase):
     """The Actions page is a restyle only, built from the component vocabulary.
 
@@ -599,19 +615,75 @@ class ActionsPageRestyleTests(unittest.TestCase):
             "for that box never applies")
 
     def test_the_page_is_built_on_the_component_classes(self):
-        self.assertRegex(_ACTIONS_PAGE, r'class="[^"]*\bcard\b',
-                         "the register card lost its .card component class")
-        self.assertRegex(_ACTIONS_PAGE, r'class="[^"]*\bbtn\b[^"]*\bbtn-primary\b[^"]*\bbtn-sm\b',
-                         "the Add control is no longer the shared primary button")
+        # Whole-token membership on the element itself: `\bcard\b` would also
+        # match `actions-card`, so the guard has to read the class attribute
+        # as words, not as a substring of the tag.
+        card = _tag(_ACTIONS_PAGE, r'<[^>]*\bid="my-actions-card"[^>]*>')
+        self.assertTrue(card, "the register card is missing from the page")
+        self.assertIn("card", _class_tokens(card),
+                      "the register card lost its .card component class")
+        add = _tag(_ACTIONS_PAGE, r'<button[^>]*onclick="createActionItem\(\)"[^>]*>')
+        self.assertTrue(add, "the Add control is missing from the page")
+        self.assertLessEqual(
+            {"btn", "btn-primary", "btn-sm"}, _class_tokens(add),
+            "the Add control is no longer the shared primary button")
 
     def test_every_class_it_uses_is_defined_in_the_stylesheet(self):
-        tokens = {token for group in re.findall(r'class="([^"]+)"', _ACTIONS_PAGE)
-                  for token in group.split()}
-        for token in sorted(tokens):
+        for token in sorted(_class_tokens(_ACTIONS_PAGE)):
             with self.subTest(token=token):
                 self.assertRegex(
                     _DASHBOARD_CSS, r'\.%s(?![\w-])' % re.escape(token),
                     f".{token} is used in the page but never styled")
+
+
+_BRIEFING_ACTIONS_JS = source_lookup.read("templates/js/briefing_actions.js")
+
+
+class ActionRegisterStylingTests(unittest.TestCase):
+    """The commitment register renders classed markup, not inline styles.
+
+    The register is built in two places -- the compact row list in the client
+    panel and the Actions tab table -- and both carried hardcoded colors and
+    one-off paddings in their template literals. An inline style outranks the
+    themed stylesheet, so the overdue red stayed light-mode red in dark mode
+    and no theme could restyle those buttons. The visual decisions move to
+    classes; the ids and the onclick handlers the renderer emits do not change.
+    """
+
+    RENDERERS = ("renderActionRows", "renderActionTable")
+    # The classes the restyle introduces. Listing them is the contract: each
+    # one has to be emitted and styled, or the markup silently loses its look.
+    CLASSES = ("action-due", "is-overdue", "action-btn", "actions-register",
+               "actions-register-row", "actions-register-nowrap",
+               "actions-register-end")
+
+    def _renderer(self, name):
+        return _js_function(_BRIEFING_ACTIONS_JS, name)
+
+    def test_no_raw_color_literal_in_the_register(self):
+        for name in self.RENDERERS:
+            with self.subTest(renderer=name):
+                self.assertEqual(
+                    re.findall(r"#[0-9a-fA-F]{3,8}\b", self._renderer(name)), [],
+                    "a hardcoded color cannot follow the theme")
+
+    def test_no_inline_style_in_the_register(self):
+        for name in self.RENDERERS:
+            with self.subTest(renderer=name):
+                self.assertNotIn(
+                    "style=", self._renderer(name),
+                    "an inline style outranks the themed rule for that box")
+
+    def test_the_register_classes_are_emitted_and_styled(self):
+        markup = "\n".join(self._renderer(name) for name in self.RENDERERS)
+        for token in self.CLASSES:
+            with self.subTest(token=token):
+                self.assertIn(token, markup,
+                              f".{token} is part of the register contract but "
+                              f"the renderer no longer emits it")
+                self.assertRegex(
+                    _DASHBOARD_CSS, r'\.%s(?![\w-])' % re.escape(token),
+                    f".{token} is emitted but never styled")
 
 
 if __name__ == "__main__":

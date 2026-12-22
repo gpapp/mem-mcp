@@ -696,13 +696,23 @@
     .actions-composer-text { flex: 1 1 220px; max-width: 320px; }
     .actions-composer-owner { flex: 0 1 140px; max-width: 140px; }
     .actions-composer-due { flex: 0 0 auto; max-width: 150px; }
-    /* The register table is rendered by briefing_actions.js with its own
-       inline cell padding; what the stylesheet still owns is the header
-       typography and the row hover. */
+    /* The register table (Actions tab) and the compact register rows (client
+       panel) are rendered by briefing_actions.js; these classes are the
+       renderer's whole visual contract, so no inline style is needed there. */
     .actions-list { min-width: 0; }
-    .actions-list th { color: var(--muted); font-size: .7rem; font-weight: 700;
+    .actions-register { width: 100%; border-collapse: collapse; font-size: .85rem; }
+    .actions-register th, .actions-register td { padding: .4rem .5rem; }
+    .actions-register th { color: var(--muted); font-size: .7rem; font-weight: 700;
       text-transform: uppercase; letter-spacing: .05em; }
-    .actions-list tbody tr:hover td { background: var(--surface-2); }
+    .actions-register thead tr { text-align: left;
+      border-bottom: 1px solid var(--border); }
+    .actions-register-row { border-bottom: 1px solid var(--border); }
+    .actions-register-row:hover td { background: var(--surface-2); }
+    .actions-register-nowrap { white-space: nowrap; }
+    .actions-register-end { text-align: right; }
+    .action-due { white-space: nowrap; }
+    .action-due.is-overdue { color: var(--danger); font-weight: 600; }
+    .action-btn { padding: .1rem .4rem; font-size: .7rem; }
 
     /* Clients master-detail: the sidebar is the searchable master list, the
        main pane is the selected client's detail. */

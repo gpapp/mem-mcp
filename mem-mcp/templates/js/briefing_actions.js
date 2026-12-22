@@ -274,15 +274,15 @@
     return items.map(a => {
       const due = a.dueAt ? String(a.dueAt).slice(0,10) : '';
       const overdue = a.overdue && a.status === 'open';
-      const dueTxt = due ? `<span class="scope-item-type" style="color:${overdue ? '#e5484d' : 'var(--muted)'};">${overdue ? '⚠️ ' : ''}${due}</span>` : '';
+      const dueTxt = due ? `<span class="scope-item-type action-due${overdue ? ' is-overdue' : ''}">${overdue ? '⚠️ ' : ''}${due}</span>` : '';
       const owner = a.owner ? `<span class="scope-item-type">${escHtml(a.owner)}</span>` : '';
       const scope = opts.showScope && a.clientName ? `<span class="scope-item-type">${escHtml(a.clientName)}</span>` : '';
       const done = a.status !== 'open' ? '' :
-        `<button class="btn btn-sm btn-ghost" style="padding:.1rem .4rem;font-size:.7rem;" title="Mark done" onclick="event.stopPropagation(); completeActionItem('${a.id}')">✓</button>`;
+        `<button class="btn btn-sm btn-ghost action-btn" title="Mark done" onclick="event.stopPropagation(); completeActionItem('${a.id}')">✓</button>`;
       // The compact source link — the same RAISED_IN read the Actions tab's
       // Source column renders, shrunk to an icon for the narrow pane.
       const src = a.sourceId
-        ? `<button class="btn btn-sm btn-ghost" style="padding:.1rem .35rem;font-size:.7rem;" title="Open the record this was extracted from" onclick="event.stopPropagation(); openActionSource('${a.sourceId}','${a.sourceLabel || ''}')">${a.sourceLabel === 'DiaryEntry' ? '📝' : '📄'}</button>`
+        ? `<button class="btn btn-sm btn-ghost action-btn" title="Open the record this was extracted from" onclick="event.stopPropagation(); openActionSource('${a.sourceId}','${a.sourceLabel || ''}')">${a.sourceLabel === 'DiaryEntry' ? '📝' : '📄'}</button>`
         : '';
       return `<div class="scope-item-row">
         ${owner}${scope}${dueTxt}
@@ -302,37 +302,37 @@
       const due = a.dueAt ? String(a.dueAt).slice(0,10) : '';
       const overdue = a.overdue && a.status === 'open';
       const dueCell = due
-        ? `<span style="color:${overdue ? '#e5484d' : 'inherit'};">${overdue ? '⚠️ ' : ''}${escHtml(due)}</span>`
+        ? `<span class="action-due${overdue ? ' is-overdue' : ''}">${overdue ? '⚠️ ' : ''}${escHtml(due)}</span>`
         : '';
       const scope = a.clientName
         ? escHtml(a.clientName + (a.contextName ? ' › ' + a.contextName : ''))
         : (a.contextName ? escHtml(a.contextName) : '');
       const done = a.status !== 'open' ? '' :
-        `<button class="btn btn-sm btn-ghost" style="padding:.1rem .4rem;font-size:.7rem;" title="Mark done" onclick="event.stopPropagation(); completeActionItem('${a.id}')">✓</button>`;
+        `<button class="btn btn-sm btn-ghost action-btn" title="Mark done" onclick="event.stopPropagation(); completeActionItem('${a.id}')">✓</button>`;
       // The read half of RAISED_IN: a commitment the register extracted names
       // the record its text came from, so "what did I promise in that
       // meeting" is one click away from the meeting itself. A manual item
       // (sourceLabel 'manual', no sourceId) has nothing to link to.
       const src = a.sourceId
-        ? `<button class="btn btn-sm btn-ghost" style="padding:.1rem .4rem;font-size:.7rem;" title="Open the record this was extracted from" onclick="event.stopPropagation(); openActionSource('${a.sourceId}','${escHtml(a.sourceLabel || '')}')">${a.sourceLabel === 'DiaryEntry' ? '📝 Meeting' : '📄 Record'}</button>`
+        ? `<button class="btn btn-sm btn-ghost action-btn" title="Open the record this was extracted from" onclick="event.stopPropagation(); openActionSource('${a.sourceId}','${escHtml(a.sourceLabel || '')}')">${a.sourceLabel === 'DiaryEntry' ? '📝 Meeting' : '📄 Record'}</button>`
         : '';
-      return `<tr style="border-bottom:1px solid var(--border);">
-        <td style="padding:.4rem .5rem;white-space:nowrap;">${a.owner ? escHtml(a.owner) : ''}</td>
-        <td style="padding:.4rem .5rem;">${scope}</td>
-        <td style="padding:.4rem .5rem;white-space:nowrap;">${dueCell}</td>
-        <td style="padding:.4rem .5rem;">${escHtml(a.text || '')}</td>
-        <td style="padding:.4rem .5rem;white-space:nowrap;">${src}</td>
-        <td style="padding:.4rem .5rem;text-align:right;">${done}</td>
+      return `<tr class="actions-register-row">
+        <td class="actions-register-nowrap">${a.owner ? escHtml(a.owner) : ''}</td>
+        <td>${scope}</td>
+        <td class="actions-register-nowrap">${dueCell}</td>
+        <td>${escHtml(a.text || '')}</td>
+        <td class="actions-register-nowrap">${src}</td>
+        <td class="actions-register-end">${done}</td>
       </tr>`;
     }).join('');
-    return `<table style="width:100%; border-collapse:collapse; font-size:.85rem;">
-      <thead><tr style="text-align:left; border-bottom:1px solid var(--border);">
-        <th style="padding:.4rem .5rem;">Owner</th>
-        <th style="padding:.4rem .5rem;">Scope</th>
-        <th style="padding:.4rem .5rem;">Due</th>
-        <th style="padding:.4rem .5rem;">Commitment</th>
-        <th style="padding:.4rem .5rem;">Source</th>
-        <th style="padding:.4rem .5rem;text-align:right;"></th>
+    return `<table class="actions-register">
+      <thead><tr>
+        <th>Owner</th>
+        <th>Scope</th>
+        <th>Due</th>
+        <th>Commitment</th>
+        <th>Source</th>
+        <th class="actions-register-end"></th>
       </tr></thead>
       <tbody>${rows}</tbody>
     </table>`;
