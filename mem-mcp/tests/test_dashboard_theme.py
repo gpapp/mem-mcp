@@ -1053,6 +1053,63 @@ class IconSetTest(unittest.TestCase):
             with self.subTest(needle=needle):
                 self.assertIn(needle, body)
 
+    # A local named icon shadows the global helper, and the shadow wins in
+    # that scope: the renderer then calls a string. node --check cannot see
+    # it and no source-level test executes the renderers, so pin the
+    # declarations themselves.
+    _SHADOW = re.compile(r"\b(?:const|let|var)\s+icon\b|\bcatch\s*\(\s*icon\b")
+    _PARAMS = re.compile(
+        r"\bfunction\s+[\w$]*\s*\(([^)]*)\)|\(([^)]*)\)\s*=>|\bicon\s*=>")
+
+    def test_the_global_icon_helper_is_never_shadowed(self):
+        for rel in _dashboard_files():
+            if not rel.endswith(".js"):
+                continue
+            src = source_lookup.read(rel)
+            offenders = [(m.start(), m.group(0))
+                         for m in self._SHADOW.finditer(src)]
+            for m in self._PARAMS.finditer(src):
+                if m.group(0).strip() == "icon =>":
+                    offenders.append((m.start(), m.group(0)))
+                    continue
+                params = m.group(1) if m.group(1) is not None else m.group(2)
+                if params and re.search(r"\bicon\b", params):
+                    offenders.append((m.start(), m.group(0)))
+            for start, text in sorted(offenders):
+                line = src[:start].count("\n") + 1
+                self.fail(f"{rel}:{line} shadows the global icon() helper "
+                          f"with {text!r}; rename the local (e.g. glyph)")
+
+    def test_the_link_renderer_still_calls_the_real_icon_helper(self):
+        """Execute renderLinkSection: a shadowed icon is a TypeError, not a pin."""
+        import shutil
+        import subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node is not installed")
+        src = source_lookup.read("templates/js/fact_pane.js")
+        script = "\n".join([
+            "const escHtml = (s) => String(s);",
+            "const icon = (name) => '<svg data-icon=\"' + name + '\"></svg>';",
+            "function renderLinkSection(m) {"
+            + _js_function(src, "renderLinkSection") + "}",
+            "const m = {id: 'm1', readOnly: false, links: [",
+            "  {direction: 'out', rel: 'REL', target_id: 't1', target_label: 'Fact', target_name: 'Foo'},",
+            "  {direction: 'in', rel: 'REL2', target_id: 't2', target_label: 'Diary', target_name: 'Bar'},",
+            "]};",
+            "const out = renderLinkSection(m);",
+            "const missing = ['trash', 'edit'].filter((n) => !out.includes('data-icon=\"' + n + '\"'));",
+            "if (missing.length) {",
+            "  console.error('missing icons: ' + missing.join(', '));",
+            "  process.exit(1);",
+            "}",
+        ])
+        proc = subprocess.run([node, "-e", script], capture_output=True,
+                              text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0,
+                         "renderLinkSection failed: "
+                         + proc.stderr.strip()[:400])
+
 
 class EmptyStateTest(unittest.TestCase):
     """One shared empty-state pattern instead of ad-hoc muted paragraphs."""

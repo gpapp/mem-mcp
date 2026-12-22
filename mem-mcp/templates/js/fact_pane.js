@@ -556,10 +556,10 @@
           const isIncoming = l.direction === 'in';
           const displayRel = escHtml(l.rel);
           const displayName = escHtml(l.target_name || (l.target_text || '').substring(0,30));
-          const icon = isIncoming ? (isFact(l) ? '🔗' : '📝') : '🔗';
+          const glyph = isIncoming ? (isFact(l) ? '🔗' : '📝') : '🔗';
           const label = isIncoming
-            ? `${icon} ${displayName} ← ${displayRel}`
-            : `${icon} ${displayRel} → ${displayName}`;
+            ? `${glyph} ${displayName} ← ${displayRel}`
+            : `${glyph} ${displayRel} → ${displayName}`;
           // Plain strings, not nested template literals -- see renderFactPane.
           const q = (s) => "'" + String(s).replace(/'/g, "\\'") + "'";
 
