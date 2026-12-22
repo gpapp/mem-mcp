@@ -49,8 +49,9 @@ function graphPalette() {
   return {
     diaryBg: token('--graph-diary-bg'),
     diaryBorder: token('--graph-diary-border'),
-    edge: token('--border'),
+    edge: token('--muted'),
     edgeHighlight: token('--primary'),
+    label: token('--text'),
   };
 }
 
@@ -141,7 +142,7 @@ function graphPalette() {
         group: n.group,
         shape: n.label === 'Category' ? 'box' : (n.label === 'DiaryEntry' ? 'diamond' : 'dot'),
         size: n.label === 'Category' ? 20 : (n.label === 'DiaryEntry' ? 15 : 10),
-        font: { size: 12, face: 'Inter' },
+        font: { size: 12, face: 'Inter', color: palette.label },
         color: n.label === 'DiaryEntry' ? { background: palette.diaryBg, border: palette.diaryBorder } : undefined
       })));
 
@@ -150,7 +151,7 @@ function graphPalette() {
         from: e.from,
         to: e.to,
         label: e.label,
-        font: { size: 10, align: 'middle' },
+        font: { size: 10, align: 'middle', color: palette.label },
         arrows: 'to',
         color: { color: palette.edge, highlight: palette.edgeHighlight }
       })));
@@ -167,7 +168,7 @@ function graphPalette() {
             group: n.group,
             shape: n.label === 'Category' ? 'box' : (n.label === 'DiaryEntry' ? 'diamond' : 'dot'),
             size: n.label === 'Category' ? 20 : (n.label === 'DiaryEntry' ? 15 : 10),
-            font: { size: 12, face: 'Inter' },
+            font: { size: 12, face: 'Inter', color: palette.label },
             color: n.label === 'DiaryEntry' ? { background: palette.diaryBg, border: palette.diaryBorder } : undefined
           }))
         );
@@ -178,7 +179,7 @@ function graphPalette() {
             from: e.from,
             to: e.to,
             label: e.label,
-            font: { size: 10, align: 'middle' },
+            font: { size: 10, align: 'middle', color: palette.label },
             arrows: 'to',
             color: { color: palette.edge, highlight: palette.edgeHighlight }
           }))
@@ -626,6 +627,7 @@ let contextMenu = null;
 
     try {
       const scope = graphScopeParams();
+      const palette = graphPalette();
       const focusData = await api.get('graph/focus/' + id, scope);
 
       buildGraphNodes.add(focusData.center.id);
@@ -646,7 +648,7 @@ let contextMenu = null;
           group: node.category,
           shape: 'dot',
           size: 10,
-          font: { size: 12, face: 'Inter' }
+          font: { size: 12, face: 'Inter', color: palette.label }
         });
       }
 
@@ -664,7 +666,7 @@ let contextMenu = null;
             group: conn.category,
             shape: 'dot',
             size: 10,
-            font: { size: 12, face: 'Inter' }
+            font: { size: 12, face: 'Inter', color: palette.label }
           });
         }
       }

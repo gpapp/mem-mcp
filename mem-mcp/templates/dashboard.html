@@ -44,13 +44,13 @@
      filter live in <main>, so a nav restyle can never take them with it. -->
 <div class="shell">
 
-  <aside id="sidebar" class="sidebar" aria-label="Main navigation">
+  <aside id="sidebar" class="sidebar">
     <div class="sidebar-head">
       <a class="brand" href="{{BASE_URL}}/">🧠 Memory Vault</a>
       <button type="button" id="sidebar-close" class="icon-btn" aria-label="Close navigation">✕</button>
     </div>
 
-    <div class="nav-groups">
+    <nav class="nav-groups" aria-label="Main navigation">
       <div class="nav-group">
         <div class="nav-label">Workspace</div>
         <button class="tab-btn nav-item active" data-tab="memories" onclick="switchTab('memories')">📝 Memories</button>
@@ -71,7 +71,7 @@
         <button class="tab-btn nav-item" data-tab="service" onclick="switchTab('service')">⚙️ Service</button>
         {% endif %}
       </div>
-    </div>
+    </nav>
 
     <div class="sidebar-foot">
       <div id="status-widget-host">
@@ -155,7 +155,7 @@
 
 </div>
 
-<div id="toast"></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
 
 <script src="{{BASE_URL}}/gui/js/core.js"></script>
 <script src="{{BASE_URL}}/gui/js/status_ui.js"></script>

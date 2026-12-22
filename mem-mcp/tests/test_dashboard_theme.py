@@ -677,5 +677,232 @@ class NodeDrawerBehaviourTest(unittest.TestCase):
                          "the scroll lock must be mobile-only")
 
 
+# ── The shared component vocabulary (Task 7) ────────────────────────────────
+# Every class name the pages and the JS build their UI from. Later tasks
+# consume these selectors, so each one must exist and must paint from the
+# tokens -- a hardcoded color here is a dark-mode regression on every page.
+COMPONENTS = (
+    ".btn", ".btn-primary", ".btn-ghost", ".btn-danger", ".btn-sm", ".icon-btn",
+    ".chip", ".card", ".field", ".input", ".table", ".overlay", ".modal",
+    ".toast", ".empty", ".badge", ".menu",
+)
+
+# The declarations that must never be hardcoded: each has a token, and each
+# is exactly what goes stale in the other theme (or on a redesign).
+_TOKENISED_PROPERTY = re.compile(
+    r"^(color|background|background-color|"
+    r"border|border-(?:top|right|bottom|left)(?:-(?:color|width|style))?|"
+    r"border-(?:color|width|style|radius)|"
+    r"outline|outline-color|box-shadow|transition|animation)$")
+
+# Keywords that are not literals: they mean "no paint" or "inherit".
+_KEYWORD_VALUES = ("none", "transparent", "inherit", "currentColor", "0")
+
+# A number that only makes sense as a hand-written value: a color, a px
+# length or a duration. `var(--token)` matches none of them.
+_RAW_LITERAL = re.compile(r"#[0-9a-fA-F]{3,8}\b|rgba?\(|\b\d+(?:\.\d+)?m?s\b")
+
+
+def _rules(css):
+    """Every ``selector { declarations }`` pair, token blocks excluded."""
+    return re.findall(r"([^{}]+)\{([^{}]*)\}", _without_token_blocks(css))
+
+
+def _component_rules(css):
+    """Rules whose selector names at least one of the COMPONENTS classes."""
+    wanted = {name[1:] for name in COMPONENTS}
+    for selector, body in _rules(css):
+        if set(re.findall(r"\.([a-zA-Z][\w-]*)", selector)) & wanted:
+            yield selector.strip(), body
+
+
+def _declarations(body):
+    for declaration in body.split(";"):
+        if ":" in declaration:
+            prop, value = declaration.split(":", 1)
+            yield prop.strip(), value.strip()
+
+
+def _hex_luminance(value):
+    """Relative luminance (WCAG) of a hex color, or None if it is not one."""
+    match = re.fullmatch(r"#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})", value.strip())
+    if not match:
+        return None
+    digits = match.group(1)
+    if len(digits) == 3:
+        digits = "".join(ch * 2 for ch in digits)
+    channels = []
+    for i in (0, 2, 4):
+        c = int(digits[i:i + 2], 16) / 255
+        channels.append(c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4)
+    return .2126 * channels[0] + .7152 * channels[1] + .0722 * channels[2]
+
+
+def _token(css, theme, name):
+    block = _block(css, theme)
+    match = re.search(re.escape(name) + r"\s*:\s*([^;]+);", block)
+    if not match:
+        raise AssertionError(f"{name} is missing from {theme}")
+    return match.group(1).strip()
+
+
+def _luminance(css, theme, name):
+    value = _token(css, theme, name)
+    lum = _hex_luminance(value)
+    if lum is None:
+        raise AssertionError(f"{name} in {theme} is {value!r}, not a hex color")
+    return lum
+
+
+def _contrast(a, b):
+    high, low = sorted((a, b), reverse=True)
+    return (high + .05) / (low + .05)
+
+
+class ComponentVocabularyTest(unittest.TestCase):
+    """The component set later tasks consume exists and reads the tokens.
+
+    The redesign is layered: this task is where every shared class gets its
+    final shape. A component that keeps a literal radius or a `.15s` is not
+    just inconsistent -- it is the one value a theme switch cannot change,
+    which is how dark mode rots one widget at a time.
+    """
+
+    def test_every_component_is_defined(self):
+        defined = set()
+        for selector, _body in _rules(CSS):
+            defined |= set(re.findall(r"\.([a-zA-Z][\w-]*)", selector))
+        for name in COMPONENTS:
+            with self.subTest(component=name):
+                self.assertIn(name[1:], defined,
+                              f"{name} is missing; later tasks build their UI from it")
+
+    def test_component_colors_radii_shadows_and_durations_come_from_tokens(self):
+        checked = 0
+        for selector, body in _component_rules(CSS):
+            for prop, value in _declarations(body):
+                if not _TOKENISED_PROPERTY.match(prop) or value in _KEYWORD_VALUES:
+                    continue
+                with self.subTest(selector=selector, property=prop, value=value):
+                    self.assertIn("var(--", value,
+                                  f"{selector} hardcodes {prop}: {value}")
+                    self.assertIsNone(
+                        _RAW_LITERAL.search(value),
+                        f"{selector} has a literal in {prop}: {value}")
+                checked += 1
+        self.assertGreater(checked, 15,
+                           "the vocabulary check found almost nothing to check")
+
+
+class ThemeContrastTest(unittest.TestCase):
+    """Both themes stay readable -- a cheap contrast floor per token pair.
+
+    There is no browser here, so this is the closest a source test gets to
+    "the text is legible": compute the WCAG ratio from the token values.
+    """
+
+    THEMES = (":root", '[data-theme="dark"]')
+
+    def test_text_stands_out_from_the_surface(self):
+        for theme in self.THEMES:
+            with self.subTest(theme=theme):
+                ratio = _contrast(_luminance(CSS, theme, "--text"),
+                                  _luminance(CSS, theme, "--surface"))
+                self.assertGreaterEqual(
+                    ratio, 7.0,
+                    f"{theme}: --text on --surface is {ratio:.1f}:1; "
+                    f"body text needs 7:1")
+
+    def test_the_toast_is_an_inverse_surface_in_both_themes(self):
+        for theme in self.THEMES:
+            with self.subTest(theme=theme):
+                inverse = _luminance(CSS, theme, "--inverse-bg")
+                page = _luminance(CSS, theme, "--bg")
+                text = _luminance(CSS, theme, "--inverse-text")
+                self.assertGreaterEqual(
+                    _contrast(text, inverse), 4.5,
+                    f"{theme}: toast text on its own surface is unreadable")
+                self.assertGreaterEqual(
+                    _contrast(inverse, page), 1.5,
+                    f"{theme}: the toast does not stand out from the page")
+                # A toast is the page inverted: dark on the light theme,
+                # light on the dark one. The dark value once went darker
+                # than the page, which is how a toast sinks out of sight.
+                self.assertEqual(inverse > page, theme != ":root",
+                                 f"{theme}: --inverse-bg is on the wrong side of --bg")
+
+    def test_the_graph_edges_and_labels_are_readable_in_both_themes(self):
+        # The canvas cannot resolve var(), so graph.js reads tokens back
+        # through getComputedStyle. Pin which tokens it reads AND that the
+        # pair is readable: an edge token nobody can see is the same bug as
+        # a hardcoded color, one indirection later.
+        palette = _js_function(GRAPH, "graphPalette")
+
+        def token_for(role):
+            match = re.search(role + r":\s*token\('(--[a-z0-9-]+)'\)", palette)
+            self.assertIsNotNone(match, f"graphPalette has no {role} color")
+            return match.group(1)
+
+        edge, label = token_for("edge"), token_for("label")
+        for theme in self.THEMES:
+            with self.subTest(theme=theme):
+                surface = _luminance(CSS, theme, "--surface")
+                self.assertGreaterEqual(
+                    _contrast(_luminance(CSS, theme, edge), surface), 3.0,
+                    f"{theme}: graph edges ({edge}) vanish on the canvas")
+                self.assertGreaterEqual(
+                    _contrast(_luminance(CSS, theme, label), surface), 4.5,
+                    f"{theme}: graph labels ({label}) are unreadable")
+
+
+class MobileTargetTest(unittest.TestCase):
+    """Interactive controls keep the design's 44px thumb floor on a phone."""
+
+    def _rules_for(self, selector):
+        mobile = _media_block(CSS, 900)
+        return "\n".join(body for sel, body
+                         in re.findall(r"([^{}]+)\{([^{}]*)\}", mobile)
+                         if selector in sel)
+
+    def test_the_drawer_close_and_topbar_theme_toggle_are_thumb_sized(self):
+        for selector in ("#sidebar-close", ".theme-toggle-compact"):
+            with self.subTest(selector=selector):
+                body = self._rules_for(selector)
+                self.assertTrue(body, f"no mobile rule for {selector}")
+                self.assertRegex(body, r"min-height:\s*44px",
+                                 f"{selector} is below the 44px thumb floor")
+                self.assertRegex(body, r"min-width:\s*44px",
+                                 f"{selector} is below the 44px thumb floor")
+
+
+class LandmarkStructureTest(unittest.TestCase):
+    """The sidebar's landmarks say what they are, and the brand keeps a name.
+
+    An <aside> labelled "Main navigation" was the only landmark, so the tab
+    groups themselves were not navigable; and a brand that becomes an anchor
+    is one icon swap away from having no accessible name at all.
+    """
+
+    def test_the_tab_groups_are_a_nav_landmark(self):
+        sidebar = PAGE[PAGE.index('<aside id="sidebar"'):PAGE.index("</aside>")]
+        match = re.search(r"<nav[^>]*class=\"[^\"]*nav-groups[^\"]*\"[^>]*>", sidebar)
+        self.assertIsNotNone(match, "the tab groups are not a nav landmark")
+        self.assertIn("aria-label", match.group(0),
+                      "an unnamed nav landmark reads as just 'navigation'")
+        nav = sidebar[match.start():sidebar.index("</nav>", match.start())]
+        for tab in re.findall(r'data-tab="([^"]+)"', sidebar):
+            with self.subTest(tab=tab):
+                self.assertIn(f'data-tab="{tab}"', nav,
+                              f"the {tab} tab is outside the nav landmark")
+
+    def test_each_brand_anchor_has_a_text_accessible_name(self):
+        brands = re.findall(r"<a[^>]*class=\"brand\"[^>]*>(.*?)</a>", PAGE, re.S)
+        self.assertGreaterEqual(len(brands), 1, "no brand anchor in the page")
+        for inner in brands:
+            with self.subTest(brand=inner[:40]):
+                self.assertIn("Memory Vault", inner,
+                              "an icon-only brand anchor has no accessible name")
+
+
 if __name__ == "__main__":
     unittest.main()
