@@ -96,12 +96,15 @@
        and the mobile drawer; the topbar and bottombar are mobile chrome.
        These are the desktop rules, and the 900px block inverts them.
        Heights here are literal pixels rather than new tokens: the token
-       blocks are theme values and the two themes must keep identical sets. */
-    .shell { display: flex; min-height: 100vh; }
+       blocks are theme values and the two themes must keep identical sets.
+       `dvh`, not `vh`: on a phone vh is the largest viewport (URL bar
+       hidden), so the shell would run under the browser chrome while it is
+       shown; dvh tracks what is actually visible. */
+    .shell { display: flex; min-height: 100dvh; }
     #main { flex: 1; min-width: 0; }
     #sidebar {
       position: sticky; top: 0; z-index: 200;
-      width: 220px; flex: 0 0 220px; height: 100vh;
+      width: 220px; flex: 0 0 220px; height: 100dvh;
       display: flex; flex-direction: column;
       background: var(--surface); border-right: 1px solid var(--border);
       overflow: hidden;
@@ -188,7 +191,17 @@
        server status pinned to it and a main pane that takes the rest of the
        width, instead of a centred card column. */
     #page-clients, #page-actions { max-width: none; padding: .75rem 1rem; }
-    .live-layout { display: flex; gap: 1rem; height: calc(100vh - 140px); min-height: 500px; }
+    /* The page budget, shared by every reading screen below: the dynamic
+       viewport minus the chrome that actually sits above a layout. On
+       desktop the shell has no topbar or bottombar (the sidebar is beside
+       the content, not above it), so the chrome is the client-filter row
+       (~40px: .6rem top padding + the .cf-btn row + .25rem bar padding)
+       plus a full-bleed page's own vertical padding (2 x .75rem = 24px).
+       That measures ~64.5px, rounded up to 65 so a sub-pixel can never
+       raise a scrollbar. Below 900px each layout is released to
+       `height: auto`: the document scrolls, the topbar is in flow, and the
+       fixed bottombar is reserved by #main's padding-bottom instead. */
+    .live-layout { display: flex; gap: 1rem; height: calc(100dvh - 65px); min-height: 500px; }
     .live-sidebar { width: 250px; flex-shrink: 0; background: var(--surface);
                     border: 1px solid var(--border); border-radius: var(--radius);
                     display: flex; flex-direction: column; overflow: hidden; }
@@ -528,7 +541,7 @@
     .empty { color: var(--muted); font-size: .9rem; padding: 2rem 0; text-align: center; }
 
     /* ── Memories Page Layout ── */
-    .memories-layout { display: flex; gap: 1rem; height: calc(100vh - 140px); min-height: 500px; }
+    .memories-layout { display: flex; gap: 1rem; height: calc(100dvh - 65px); min-height: 500px; }
     .memories-sidebar { width: 180px; flex-shrink: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; display: flex; flex-direction: column; }
     /* The categories list is what scrolls, so the status widget can sit on the
        bottom edge instead of scrolling away with the chips. `0 1 auto` and not
@@ -550,7 +563,7 @@
        Diary. The left rail holds the page label, its note and the server
        status widget pinned to the bottom edge; the main pane scrolls on its
        own so the rail never moves with the list. */
-    .clients-layout, .actions-layout { display: flex; gap: 1rem; height: calc(100vh - 140px); min-height: 500px; }
+    .clients-layout, .actions-layout { display: flex; gap: 1rem; height: calc(100dvh - 65px); min-height: 500px; }
     .clients-sidebar, .actions-sidebar { width: 200px; flex-shrink: 0; background: var(--surface);
       border: 1px solid var(--border); border-radius: var(--radius);
       overflow: hidden; display: flex; flex-direction: column; }
@@ -708,7 +721,7 @@
        old `.page` padding of 1.5rem (48px) and left ~50px of dead band at the
        bottom once the page went full-bleed. It now matches
        `.memories-layout`, which is the same chrome with the same padding. */
-    .diary-layout { display: flex; gap: 1rem; height: calc(100vh - 140px); min-height: 500px; }
+    .diary-layout { display: flex; gap: 1rem; height: calc(100dvh - 65px); min-height: 500px; }
     .diary-list-col { width: 340px; flex-shrink: 0; min-width: 0; background: var(--surface);
                       border: 1px solid var(--border); border-radius: var(--radius);
                       overflow: hidden; display: flex; flex-direction: column; }
@@ -971,7 +984,7 @@
        None of that fits a phone -- the two diary rails alone are 590px, over
        a small screen before the content column gets a pixel.
 
-       Each pane also sits inside `height: calc(100vh - Npx)` with its own
+       Each pane also sits inside a `dvh`-derived page budget with its own
        `overflow-y: auto`, so on touch the page itself cannot scroll: you
        drag inside a pane that may be one line tall. Below 900px the
        columns stack and the page becomes a single document again. */

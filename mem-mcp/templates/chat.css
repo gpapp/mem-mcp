@@ -6,14 +6,15 @@
    like Memories/Diary/Live: a left rail with the status widget pinned to its
    bottom edge and a main column that owns the conversation and composer.
 
-   The layout height is the Live page's `calc(100vh - 140px)` viewport math
-   rather than a literal `height: 100%`: #page-chat is an auto-height block, so
-   a percentage height would resolve to auto and the scroll panes inside would
-   collapse to their content. */
+   The layout height is the shared reading-screen page budget
+   (`calc(100dvh - 65px)`, derived in dashboard.css) rather than a literal
+   `height: 100%`: #page-chat is an auto-height block, so a percentage height
+   would resolve to auto and the scroll panes inside would collapse to their
+   content. */
 
 #page-chat { max-width: none; padding: .75rem 1rem; }
 
-.chat-layout { display: flex; gap: 1rem; height: calc(100vh - 140px); min-height: 500px; }
+.chat-layout { display: flex; gap: 1rem; height: calc(100dvh - 65px); min-height: 500px; }
 
 .chat-sidebar { display: flex; flex-direction: column; gap: .6rem; width: 260px;
   flex-shrink: 0; padding: .75rem; overflow-y: auto;

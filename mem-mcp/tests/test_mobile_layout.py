@@ -10,7 +10,7 @@ Python suites:
   * the three page layouts are fixed-width columns, and a 360px viewport
     cannot fit them;
   * the iOS zoom guard is a bare font-size that is easy to drop;
-  * the per-pane `100vh` containers trap the page scroll on touch.
+  * the per-pane viewport-height containers trap the page scroll on touch.
 """
 
 import os
@@ -22,6 +22,9 @@ import source_lookup
 # The stylesheet moved out of dashboard.html into its own template, served
 # through the dashboard asset route, so the CSS assertions read it from there.
 STYLESHEET = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "templates", "dashboard.css")
+# Chat ships its own sheet (loaded at runtime through /api/chat/app.css) and
+# repeats the reading-screen height math, so it is read here too.
+CHAT_STYLESHEET = os.path.join(os.path.dirname(STYLESHEET), "chat.css")
 
 # The page is an entry template with partial pages now, so the markup and JS
 # assertions read the whole front end through source_lookup.dashboard_source()
@@ -382,7 +385,7 @@ class StatusWidgetLayoutTests(unittest.TestCase):
                       msg="without this the widget is not at the sidebar's bottom edge")
 
     def test_no_strip_is_added_below_any_layout(self):
-        """`calc(100vh - 140px)` leaves no room for a footer under the panes."""
+        """A fixed page budget leaves no room for a footer under the panes."""
         for layout in (".memories-layout", ".diary-layout", ".live-layout"):
             with self.subTest(layout=layout):
                 # Bound to the opening line's own indent, so each layout's own
@@ -530,7 +533,7 @@ class ClientsActionsFullBleedTests(unittest.TestCase):
             with self.subTest(layout=layout):
                 decls = _decls(self.base, layout)
                 self.assertIn("display: flex", decls)
-                self.assertIn("height: calc(100vh - 140px)", decls)
+                self.assertIn("height: calc(100dvh", decls)
             with self.subTest(rail=rail):
                 decls = _decls(self.base, rail)
                 self.assertIn("flex-direction: column", decls)
@@ -841,8 +844,8 @@ class MobileBreakpointTests(unittest.TestCase):
                 )
 
     def test_the_per_pane_viewport_height_is_released(self):
-        # calc(100vh - Npx) + overflow-y:auto on every pane means the page
-        # itself cannot scroll on touch.
+        # A dvh-based page budget + overflow-y:auto on every pane means the
+        # page itself cannot scroll on touch.
         for selector in (".memories-layout", ".diary-layout", ".graph-layout"):
             with self.subTest(selector=selector):
                 _assert_declares(
@@ -907,6 +910,74 @@ class MobileBreakpointTests(unittest.TestCase):
                          "28px is below the reliable thumb size")
         _assert_declares(self, self.phone, ".item-menu-btn", "min-height: 36px",
                          "the per-card menu button is tiny on touch")
+
+
+class DynamicViewportHeightTests(unittest.TestCase):
+    """Page heights are measured against the shell in dvh, not the old header.
+
+    `calc(100vh - 140px)` was derived from the header the shell replaced: nav,
+    tab rail and page padding that no longer sit above a page. The unit is the
+    second half of the bug: on a phone `vh` is the *largest* viewport --
+    measured with the URL bar hidden -- so while the browser chrome is showing,
+    the bottom of a fixed-height pane sits under it. `dvh` tracks the visible
+    viewport as the chrome comes and goes.
+
+    The shell is the one place that states the viewport height itself, and it
+    states it in dvh too. Every reading screen then derives its height from
+    the same budget. The mobile block releases each layout to `height: auto`
+    (the stacked-pane rules), so this is the desktop rule; on a phone the
+    document scrolls and the fixed bottombar is reserved by #main's
+    padding-bottom instead.
+    """
+
+    LAYOUTS = (".memories-layout", ".diary-layout", ".live-layout",
+               ".clients-layout", ".actions-layout")
+    BUDGET = re.compile(r"height:\s*calc\(100dvh\s*-\s*(\d+)px\)")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.base = _declarations(_base_css())
+        cls.chat = open(CHAT_STYLESHEET, "rb").read().decode("utf-8").replace("\r\n", "\n")
+
+    def test_no_height_is_measured_in_vh(self):
+        # The shell may state the viewport height, but in dvh: a pane sized
+        # from 100vh hides its bottom edge under the browser chrome on a
+        # phone. Comments are stripped -- prose may name the retired unit.
+        for name, css in (("dashboard.css", CSS), ("chat.css", self.chat)):
+            with self.subTest(stylesheet=name):
+                self.assertNotIn("100vh", _strip_comments(css),
+                                 f"{name} still measures a height in vh")
+
+    def test_the_shell_states_the_viewport_in_dvh(self):
+        self.assertIn("min-height: 100dvh", _decls(self.base, ".shell"),
+                      "the shell must track the visible viewport, not the largest one")
+        self.assertIn("height: 100dvh", _decls(self.base, "#sidebar"),
+                      "the desktop rail is viewport-tall; vh overruns it on a phone")
+
+    def test_each_reading_screen_derives_its_height_from_dvh(self):
+        for selector in self.LAYOUTS:
+            with self.subTest(selector=selector):
+                merged = _decls(self.base, selector)
+                self.assertRegex(
+                    merged, self.BUDGET,
+                    f"{selector} is not sized against the shell; got: {merged.strip()!r}")
+        # Chat repeats the math in its own sheet, so it has to move with it.
+        self.assertRegex(
+            self.chat, r"\.chat-layout\s*\{[^}]*" + self.BUDGET.pattern,
+            "chat.css repeats the reading-screen height math")
+
+    def test_every_reading_screen_subtracts_the_same_chrome(self):
+        def budget(selector):
+            found = self.BUDGET.search(_decls(self.base, selector))
+            self.assertIsNotNone(found, f"{selector} has no dvh page budget")
+            return found.group(1)
+
+        budgets = {selector: budget(selector) for selector in self.LAYOUTS}
+        self.assertEqual(
+            len(set(budgets.values())), 1,
+            f"the reading screens sit under the same shell chrome but subtract "
+            f"different budgets: {budgets}",
+        )
 
 
 class GraphTouchTests(unittest.TestCase):
@@ -1266,7 +1337,7 @@ class DiaryFillsThePageTests(unittest.TestCase):
     always overridden it and `#page-diary` did not. That leaves a gutter on
     both sides.
 
-    The second is the `calc(100vh - Npx)` on the pane. N is the chrome above
+    The second is the `calc(100dvh - Npx)` on the pane. N is the chrome above
     the pane, and the chrome includes this page's own padding — so the two
     defects compound: widen the page but leave N alone and the row is now
     *shorter* than the space it has, showing a dead band at the bottom. There
@@ -1300,8 +1371,8 @@ class DiaryFillsThePageTests(unittest.TestCase):
         """
         def budget(selector):
             merged = _decls(self.base, selector)
-            found = re.search(r"height:\s*calc\(100vh\s*-\s*(\d+)px\)", merged)
-            self.assertIsNotNone(found, f"{selector} has no 100vh budget: {merged!r}")
+            found = re.search(r"height:\s*calc\(100dvh\s*-\s*(\d+)px\)", merged)
+            self.assertIsNotNone(found, f"{selector} has no dvh budget: {merged!r}")
             return int(found.group(1))
 
         self.assertEqual(
@@ -1350,8 +1421,8 @@ class LiveNotesLayoutTests(unittest.TestCase):
     def test_the_live_pane_budget_matches_the_other_reading_screens(self):
         def budget(selector):
             merged = _decls(self.base, selector)
-            found = re.search(r"height:\s*calc\(100vh\s*-\s*(\d+)px\)", merged)
-            self.assertIsNotNone(found, f"{selector} has no 100vh budget: {merged!r}")
+            found = re.search(r"height:\s*calc\(100dvh\s*-\s*(\d+)px\)", merged)
+            self.assertIsNotNone(found, f"{selector} has no dvh budget: {merged!r}")
             return int(found.group(1))
         self.assertEqual(budget(".live-layout"), budget(".memories-layout"),
                          "live notes sits under the same chrome as memories, so a "
@@ -1362,6 +1433,33 @@ class LiveNotesLayoutTests(unittest.TestCase):
                          "an inline display on .live-layout outranks the mobile block")
         self.assertNotIn('<div id="live-pane-transcription" class="live-panel active" style=',
                          SOURCE)
+
+    def test_the_recording_controls_are_inside_the_main_column(self):
+        """The controls must live in .live-main, above the panes it scrolls.
+
+        .live-main owns the fixed-height column: its panes are the scrollers.
+        A control strip moved outside it -- a footer under the layout, say --
+        is clipped by the page budget on desktop and pushed off screen on a
+        phone, so the record buttons silently disappear. Pin the containment
+        and the order (controls before the panes) rather than the styling.
+        """
+        m = re.search(
+            r'^( *)<section class="live-main">(.*?)\n\1</section>', SOURCE, re.S | re.M)
+        self.assertTrue(m, "the .live-main section is missing from the live page")
+        main = m.group(2)
+        self.assertIn('class="live-toolbar"', main,
+                      "the toolbar is outside the main column")
+        self.assertIn('class="live-controls"', main,
+                      "the recording controls are outside the main column")
+        for control in ("live-start-btn", "live-pause-btn", "live-resume-btn",
+                        "live-stop-btn"):
+            with self.subTest(control=control):
+                self.assertIn(f'id="{control}"', main,
+                              f"#{control} is not inside the main column")
+        self.assertLess(main.index('class="live-controls"'),
+                        main.index('id="live-pane-transcription"'),
+                        "the controls must come before the panes, or a long "
+                        "transcript scrolls them away")
 
     def test_the_live_columns_stack_and_release_their_zero_bases(self):
         self.assertIn("flex-direction: column", _decls(self.mobile, ".live-layout"))
