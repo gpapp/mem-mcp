@@ -74,7 +74,11 @@
     </div>
 
     <div class="sidebar-foot">
-      <div id="status-widget-host"></div>
+      <div id="status-widget-host">
+        <!-- One widget for the whole shell: every page shares this sidebar,
+             so a per-rail copy would render the same status several times. -->
+        <div class="status-widget" data-srv></div>
+      </div>
       <!-- Two theme toggles, one per surface: the icon-only button for the
            mobile topbar, the labeled one for the desktop sidebar footer. CSS
            shows one at a time; both carry data-theme-toggle so the runtime

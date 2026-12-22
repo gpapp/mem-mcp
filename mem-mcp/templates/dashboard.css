@@ -132,9 +132,9 @@
     .nav-item.active { background: var(--primary-soft); color: var(--primary); font-weight: 600; }
     .sidebar-foot { border-top: 1px solid var(--border); padding: .6rem;
                     display: flex; flex-direction: column; gap: .45rem; }
-    /* Task 5 mounts the single status widget here; the empty host takes no
-       flex space so the footer layout is already final. */
-    #status-widget-host { flex: 0 0 auto; }
+    /* The single status widget mounts here. The host takes no flex space of
+       its own and is pushed to the bottom edge of the sidebar footer. */
+    #status-widget-host { flex: 0 0 auto; margin-top: auto; }
     .sidebar-foot-row { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; }
     #user-badge { font-size: .78rem; color: var(--muted); background: var(--surface-2);
                   padding: .15rem .55rem; border-radius: 99px; }
@@ -739,18 +739,13 @@
        instead of hugging the left edge of a very wide card. */
     .diary-view-content { }
 
-    /* ── Server status: bottom-left of Memories, Diary, Graph, Live, Clients and Actions ── */
-    /* Pinned to the bottom of the *left* rail of each page -- the Memories
-       categories column, the Diary calendar rail, the Graph categories
-       rail, the Live sessions rail and the Clients and Actions rails. All
-       rails are flex columns with `overflow: hidden`, so a
-       `flex: 0 0 auto` child with
-       `margin-top: auto` lands on the bottom edge without introducing a
-       second scroll region inside a rail that already has one. Sizing the
-       widget any other way (a full-width strip under the layout) would push
-       the page past `height: calc(100vh - 140px)` and make the whole tab
-       scroll, which is the one thing the three-pane layout avoids. */
-    .srv-status {
+    /* ── Server status: one widget, in the sidebar footer ── */
+    /* Mounted once in `#status-widget-host` so every page shares one status
+       surface instead of rendering a copy per left rail. `flex: 0 0 auto`
+       keeps it from stealing the nav's height and it never becomes a second
+       scroll region. `.srv-status` stays for the chat tab, which is injected
+       at runtime with its own slot. */
+    .srv-status, .status-widget {
       flex: 0 0 auto; margin-top: auto; padding: .5rem .6rem;
       border-top: 1px solid var(--border); font-size: .7rem;
       color: var(--muted); line-height: 1.35; overflow-wrap: anywhere;

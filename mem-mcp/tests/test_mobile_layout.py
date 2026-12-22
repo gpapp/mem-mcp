@@ -254,14 +254,18 @@ class StackedPaneVisibilityTests(unittest.TestCase):
 
 
 class StatusWidgetLayoutTests(unittest.TestCase):
-    """The status widget sits on the bottom edge of the left rail of four pages.
+    """The status widget mounts once, in the sidebar footer host.
 
-    There is no browser here, so what is pinned is the set of ways it can go
-    wrong silently: pinned to nothing (a rail that is not a flex column, or a
-    widget with no `margin-top: auto`), pinned to a rail that is not the left
-    one, or — the one that costs the whole tab — a strip added *below* the
-    layout, which pushes the page past `height: calc(100vh - 140px)` and makes
-    a three-pane reading screen scroll.
+    The shell has a single status surface now, so the ways it can go wrong
+    silently moved one level up: a host pinned to nothing (no
+    `margin-top: auto`), a host that grows and steals the nav's height, a
+    widget re-added to a page rail (the status renders twice and the rail's
+    own scroller loses height), or the widget becoming a second scroll
+    container.
+
+    The rails themselves are still bounded flex columns for their chip and
+    list scrollers, so those invariants stay pinned here instead of being
+    deleted together with the per-rail widget.
 
     The mobile half is the same zero-basis trap as every other pane, so it is
     checked through the same derived rule rather than by listing the widget.
@@ -275,26 +279,63 @@ class StatusWidgetLayoutTests(unittest.TestCase):
         ".memories-sidebar", ".diary-sidebar", ".graph-sidebar", ".live-sidebar",
         ".clients-sidebar", ".actions-sidebar",
     )
+    _HOST = "#status-widget-host"
     # Markup and stylesheet spell this differently; both are pinned.
-    _WIDGET = ".srv-status"
-    _WIDGET_CLASS = 'class="srv-status"'
+    _WIDGET = ".status-widget"
+    _WIDGET_CLASS = 'class="status-widget'
 
     def setUp(self):
         self.base = _declarations(CSS)
         self.tablet = _declarations(_media_block(900))
 
-    def test_the_widget_is_a_child_of_each_left_rail(self):
-        """Not a sibling strip, and not a child of the scroller.
+    def test_the_source_has_exactly_one_widget(self):
+        """A second copy is the regression this task exists to prevent: the
+        same status renders in two places and one of them can never be seen."""
+        found = SOURCE.count(self._WIDGET_CLASS)
+        self.assertEqual(
+            found, 1,
+            msg=f"expected exactly one .status-widget in the source; found {found}",
+        )
 
-        A widget inside the scrolled element scrolls out of sight on a long
-        list, which for the memories rail is the moment it is least wanted.
-        """
+    def test_the_widget_is_inside_the_sidebar_footer_host(self):
+        foot = self._element_markup("div", "sidebar-foot")
+        self.assertTrue(foot, msg=".sidebar-foot not found in the template")
+        self.assertIn('id="status-widget-host"', foot,
+                      msg="the status host is not in the sidebar footer")
+        host = re.search(r'<div id="status-widget-host">(.*?)</div>', foot, re.S)
+        self.assertTrue(host, msg="#status-widget-host is not a div")
+        self.assertIn(self._WIDGET_CLASS, host.group(1),
+                      msg="the status widget is not inside #status-widget-host")
+        # The footer must be *in* the sidebar: a footer rendered beside it
+        # would not ride in the mobile drawer.
+        sidebar_at = SOURCE.index('<aside id="sidebar"')
+        host_at = SOURCE.index('id="status-widget-host"')
+        self.assertLess(sidebar_at, host_at)
+        self.assertLess(host_at, SOURCE.index('</aside>', sidebar_at),
+                        msg="the status host is outside the sidebar")
+
+    def _element_markup(self, tag, cls):
+        # Bound to the opening line's indentation and tag name, like
+        # _rail_markup: a fixed indent or an assumed <div> would silently
+        # return "" and read as "missing" on a template that has it.
+        m = re.search(
+            r'^( *)<%s class="%s"[^>]*>(.*?)\n\1</%s>' % (tag, re.escape(cls), tag),
+            SOURCE, re.S | re.M,
+        )
+        return m.group(0) if m else ""
+
+    def test_no_widget_lives_in_any_left_rail(self):
+        """The widget moved to the shell; a copy left in a rail renders the
+        status twice and takes height from the rail's own scroller."""
         for rail in self._RAILS:
             with self.subTest(rail=rail):
                 body = self._rail_markup(rail)
                 self.assertTrue(body, msg=f"{rail} not found in the template")
-                self.assertIn(self._WIDGET_CLASS, body,
-                              msg=f"the status widget is not inside {rail}")
+                self.assertNotIn("status-widget", body,
+                                 msg=f"the status widget is back inside {rail}")
+                self.assertNotIn("srv-status", body,
+                                 msg=f"the old per-rail status slot is still "
+                                     f"inside {rail}")
 
     def _rail_markup(self, rail):
         cls = rail[1:]
@@ -312,10 +353,12 @@ class StatusWidgetLayoutTests(unittest.TestCase):
         )
         return m.group(3) if m else ""
 
-    def test_each_rail_is_a_flex_column_so_the_widget_can_pin(self):
-        """Without `display: flex; flex-direction: column` there is no free
-        space for `margin-top: auto` to push against, and the widget renders
-        directly under the content instead of on the bottom edge."""
+    def test_each_rail_is_a_bounded_flex_column(self):
+        """The rail is still a column with `overflow: hidden` for its own
+        scroller, even though the widget no longer pins to it: the chip/list
+        scroller is a child, and a rail that scrolled itself would take that
+        child out of sight. Without a column there is no bounded cross axis
+        for the scroller either."""
         for rail in self._RAILS:
             with self.subTest(rail=rail):
                 decls = _decls(self.base, rail)
@@ -326,13 +369,17 @@ class StatusWidgetLayoutTests(unittest.TestCase):
                               msg=f"{rail} is not hidden, so a pinned widget "
                                   f"cannot be relied on and the rail may grow")
 
-    def test_the_widget_takes_no_flex_space_of_its_own(self):
-        decls = _decls(self.base, self._WIDGET)
-        self.assertTrue(decls.strip(), msg="the widget has no desktop rule")
+    def test_the_host_takes_no_flex_space_of_its_own(self):
+        decls = _decls(self.base, self._HOST)
+        self.assertTrue(decls.strip(), msg="the status host has no desktop rule")
         self.assertIn("flex: 0 0 auto", decls,
-                      msg="a growing widget steals the rail from the list above it")
+                      msg="a growing host steals the nav's height")
+
+    def test_the_host_is_pinned_to_the_sidebar_bottom(self):
+        decls = _decls(self.base, self._HOST)
+        self.assertTrue(decls.strip(), msg="the status host has no desktop rule")
         self.assertIn("margin-top: auto", decls,
-                      msg="without this the widget is not on the bottom edge")
+                      msg="without this the widget is not at the sidebar's bottom edge")
 
     def test_no_strip_is_added_below_any_layout(self):
         """`calc(100vh - 140px)` leaves no room for a footer under the panes."""
@@ -359,21 +406,22 @@ class StatusWidgetLayoutTests(unittest.TestCase):
     def test_the_widget_is_not_a_zero_basis_scroll_container(self):
         """The same trap as the panes, in miniature: it must not scroll."""
         decls = _decls(self.base, self._WIDGET)
+        self.assertTrue(decls.strip(), msg="the widget has no desktop rule")
         for basis in ("flex: 1;", "flex: 1 1 0;", "flex: 1 1 0%"):
             self.assertNotIn(basis, decls)
         self.assertNotIn("overflow-y: auto", decls,
-                         msg="the widget scrolls instead of the rail it is pinned to")
+                         msg="the widget scrolls instead of the sidebar")
 
     def test_the_memories_rail_scrolls_on_its_list_not_itself(self):
-        """The rail became `overflow: hidden` so the widget can pin.
+        """The rail is `overflow: hidden` so only the chip list scrolls.
 
-        The scroller moved to `#categories-sidebar`, and it has to move with a
+        The scroller is `#categories-sidebar`, and it has to keep a
         non-zero basis: a zero basis inside the stacked auto-height column
         resolves against nothing, which is the empty-tab bug in miniature.
         """
         rail = _decls(self.base, ".memories-sidebar")
         self.assertNotIn("overflow-y: auto", rail,
-                         msg="the rail is the scroller again, so the widget scrolls away")
+                         msg="the rail is the scroller again, so the chips scroll away")
         chips = _decls(self.base, "#categories-sidebar")
         self.assertTrue(chips.strip(), msg="#categories-sidebar has no rule at all")
         self.assertIn("overflow-y: auto", chips)
@@ -386,15 +434,14 @@ class StatusWidgetLayoutTests(unittest.TestCase):
         """The graph rail took the same shape as the memories rail.
 
         Its chips column is the scroller, on a non-zero basis, and the rail
-        itself is `overflow: hidden` — otherwise the newly pinned widget
-        scrolls away with the chips on a vault with many categories, and on a
-        phone a zero-basis scroller inside the stacked column resolves against
-        nothing at all.
+        itself is `overflow: hidden` — otherwise the chips scroll the rail
+        itself on a vault with many categories, and on a phone a zero-basis
+        scroller inside the stacked column resolves against nothing at all.
         """
         rail = _decls(_declarations(_base_css()), ".graph-sidebar")
         self.assertNotIn("overflow-y: auto", rail,
                          msg="the graph rail is the scroller again, so the "
-                             "status widget scrolls away with the chips")
+                             "chips do not scroll independently")
         chips = _decls(self.base, "#graph-categories-sidebar")
         self.assertTrue(chips.strip(), msg="#graph-categories-sidebar has no rule at all")
         self.assertIn("overflow-y: auto", chips)
@@ -406,9 +453,9 @@ class StatusWidgetLayoutTests(unittest.TestCase):
     def test_the_category_chips_do_not_stretch_to_fill_the_rail(self):
         """The one assertion missing when this broke, and the reason it passed.
 
-        The rail became a flex column so the status widget could pin to its
-        bottom edge, and the chip list was made the scroller with
-        `flex: 1 1 auto`. A *growing* chip list is handed the leftover column
+        The rail is a flex column for its chip list, and the chip list was
+        made the scroller with `flex: 1 1 auto`. A *growing* chip list is
+        handed the leftover column
         height — and `.chips-container` is a wrapping **row** flex container
         whose default `align-items: stretch` matches every chip to its line's
         cross size, so the chips themselves became full-height blocks filling
@@ -426,8 +473,7 @@ class StatusWidgetLayoutTests(unittest.TestCase):
         self.assertEqual(
             grow.group(1), "0",
             msg="the chip list may shrink and scroll but must not claim the "
-                "rail's free space -- the widget's margin-top:auto is the only "
-                f"thing that wants it; got flex: {grow.group(0)}",
+                f"rail's free space; got flex: {grow.group(0)}",
         )
         # Belt and braces: if the list is ever shorter than the space it was
         # given, the lines must pack at the top rather than stretch to fill.
@@ -439,12 +485,12 @@ class StatusWidgetLayoutTests(unittest.TestCase):
         self.assertNotIn("align-items: stretch", chips)
 
     def test_stacked_the_widget_still_renders(self):
-        """Below the breakpoint the rail is a bounded scroller, so the widget
-        is at the end of its content rather than pinned. That is acceptable;
-        being *inside* a `height: 0` box is not, and `flex: 0 0 auto` is what
-        rules that out in a column."""
+        """Below the breakpoint the sidebar is the More drawer, so the widget
+        rides in it. It must not be hidden at the breakpoint, and `flex: 0 0
+        auto` keeps it from being squeezed to zero in the drawer's column."""
+        self.assertNotIn("display: none", _decls(self.tablet, self._HOST))
         self.assertNotIn("display: none", _decls(self.tablet, self._WIDGET))
-        self.assertIn("flex: 0 0 auto", _decls(self.base, self._WIDGET))
+        self.assertIn("flex: 0 0 auto", _decls(self.base, self._HOST))
 
 
 class ClientsActionsFullBleedTests(unittest.TestCase):
@@ -452,9 +498,9 @@ class ClientsActionsFullBleedTests(unittest.TestCase):
 
     Both were still capped `.page` cards at 1100px with no status widget;
     they now follow the same design language as Memories and Diary - a left
-    rail with the server status pinned to its bottom edge (checked by
-    ServerStatusWidgetTests, which walks the rails) and a scrolling main
-    pane that takes the rest of the width.
+    rail (a bounded flex column checked by StatusWidgetLayoutTests) and a
+    scrolling main pane that takes the rest of the width. The server status
+    itself lives once, in the sidebar footer.
     """
 
     _PAGES = ("clients", "actions")
