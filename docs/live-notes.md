@@ -168,8 +168,10 @@ while recording — never continuous note updates.
 **The reconstructed transcript is separate from both the raw segments and the
 note.** `live_transcript.py` is a pure, dependency-light module owning the
 reconstruction prompt, strict parser, deterministic renderer and the adapter
-that feeds blocks to the note machinery. `live_manager.py` owns persistence and
-the serialized jobs; `live_notes.py` remains stdlib-only.
+that feeds blocks to the note machinery. `live_storage.py`,
+`live_corrections.py`, `live_jobs.py` and `live_pipeline.py` own persistence
+and the serialized jobs behind the `live_manager.py` facade; `live_notes.py`
+remains stdlib-only.
 
 - **Prompt contract.** `RECONSTRUCT_SYSTEM_PROMPT` tells the model this is
   faithful reconstruction, not summarising, and explicitly requires editing
@@ -1124,7 +1126,7 @@ answer — the capability was assumed, never present.
   specifics - the priority-gate cancel hook registered per call and cleared in
   `finally`, the retry policy, and the prompt rebuild.
 - `LIVE_TOOLS` (schemas) is in `live_notes.py`, which stays stdlib-only;
-  the executors are in `live_manager._refresh_note`. Four tools:
+  the executors are in `live_pipeline._refresh_note`. Four tools:
   `lookup_fact` (the prompt carries titles only, so this is the one read that
   puts a body in front of the model, scoped to ids it was already offered and to
   the caller's own vault), `get_note_block`, `replace_note_block`,
@@ -1302,7 +1304,7 @@ while Start looked free and every press answered 409.
   `LIVE_GATE.is_recording(user_id)` is what the route itself refuses a second
   connection on, so a `recording` row read while the gate is free is
   *provably* stale. `_repair_stale_recording` /
-  `repair_stale_recording_status` (live_manager.py) rewrite exactly that shape
+  `repair_stale_recording_status` (live_jobs.py) rewrite exactly that shape
   to `paused` and log a WARNING — a silent rewrite of a status this visible
   would be undiagnosable later. **Both read paths repair lazily**: `_live_detail`
   and `api_list_live_transcriptions` wrap every row they return, so the repair
@@ -1428,20 +1430,24 @@ Two consequences worth keeping:
   `build_reconstruct_prompt`, `parse_reconstruction_json` and
   `blocks_to_note_segments`. Do not import a DB driver, app logger or `common`
   into it.
-- `live_manager.py` owns transcription/segment CRUD, reconstructed blocks and
+- `live_manager.py` is the pure facade over the four live-notes modules.
+  `live_storage.py` owns transcription/segment CRUD, reconstructed blocks and
   revisions (`db_get_transcript`, `db_commit_transcript_revision`,
   `db_list_transcript_blocks`, `db_list_reconstructable_segments`,
   `db_mark_transcript_blocks_noted`, `db_invalidate_transcript_segments`),
-  consumption markers, note links, candidates and both job runners, including
-  the in-memory continuation cache (`_NOTE_HISTORY`, `_history_messages_for_job`,
-  `_remember_note_history`, `clear_note_history`, `_note_fingerprint`), the
-  transcript job registry (`_TRANSCRIPT_JOBS`, `start_transcript_job`,
-  `_run_transcript_job`, `_refresh_transcript`, `clear_transcript_job_state`),
-  the continuous scheduler (`notify_live_segments_stored`,
-  `_continuous_after_debounce`, `_kick_continuous_job`,
-  `_schedule_continuous_if_dirty`), the pause pipeline
+  consumption markers, note links and candidates; `live_corrections.py` owns
+  correction rules CRUD, client rules, preview/apply and change summaries;
+  `live_jobs.py` owns the in-memory continuation cache (`_NOTE_HISTORY`,
+  `_history_messages_for_job`, `_remember_note_history`, `clear_note_history`,
+  `_note_fingerprint`), the transcript job registry (`_TRANSCRIPT_JOBS`,
+  `start_transcript_job`, `clear_transcript_job_state`), the continuous
+  scheduler (`notify_live_segments_stored`, `_continuous_after_debounce`,
+  `_kick_continuous_job`, `_schedule_continuous_if_dirty`), the pause pipeline
   (`schedule_pause_pipeline`, `schedule_note_pipeline`, `_run_pause_pipeline`)
-  and the `live_note_updated`/`live_transcript_updated` payloads.
+  and the `live_note_updated`/`live_transcript_updated` payloads;
+  `live_pipeline.py` owns both job runners (`_run_transcript_job`,
+  `_refresh_transcript`, `_run_note_job`, `_refresh_note`) and
+  `TranscriptCommitConflict`.
 - `gui.py` owns the WebSocket proxy, worklet route and REST surface, including
   the segment-edit/delete and transcription-delete `409` guards, manual note
   action deferral/chaining, correction-sweep transcript guard, detail
@@ -1486,8 +1492,9 @@ Two consequences worth keeping:
   tool-refresh, label and invalidation cases. The continuous scheduler now
   starts transcript jobs, never note jobs.
 - `test_live_transcript.py` is the reconstruction suite: it imports
-  `live_transcript.py` directly and lifts the shipping `live_manager.py`,
-  `gui.py` and `dashboard.html` surfaces with `ast.get_source_segment` and the
+  `live_transcript.py` directly and lifts the shipping `live_storage.py`,
+  `live_corrections.py`, `live_jobs.py`, `live_pipeline.py`, `gui.py` and
+  `dashboard.html` surfaces with `ast.get_source_segment` and the
   Node fake-DOM harness. Its classes are `RenderTextTests` (`[mm:ss] Speaker:
   text` paragraphs, deterministic order, empty blocks skipped),
   `ContextTailTests`, `ReconstructPromptTests` (faithful/no-summary, boundary

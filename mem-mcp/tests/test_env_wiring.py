@@ -400,6 +400,149 @@ class FacadeExportTests(unittest.TestCase):
                 + ", ".join(sorted(used - exported)))
 
 
+class LiveManagerFacadeTests(unittest.TestCase):
+    """``live_manager.py`` is a pure facade over the four live-notes modules.
+
+    The runtime importers still pull their live-notes names from
+    ``live_manager`` (module-level and function-local); a name left out of the
+    facade's re-export list would only surface as an ImportError when the
+    container boots. None of the five importers is importable in the
+    dependency-light suite, so this pins the contract at source level with
+    ``ast``:
+
+    * every name any of the five importers pulls from ``live_manager`` is in
+      the facade's re-export list, and the facade re-exports nothing else;
+    * module-level imports between the split modules only point one way
+      (``live_storage`` <- ``live_jobs`` <- ``live_pipeline``,
+      ``live_corrections`` -> ``live_storage``); back-edges are function-local;
+    * the facade defines no top-level function or class.
+    """
+
+    FACADE = "src/mem_mcp/api/live_manager.py"
+    IMPORTERS = (
+        "src/mem_mcp/domain/memory.py",
+        "src/mem_mcp/domain/fact_manager.py",
+        "src/mem_mcp/domain/diary_manager.py",
+        "src/mem_mcp/api/brief_jobs.py",
+        "src/mem_mcp/api/chat_manager.py",
+    )
+    # Module-level imports allowed between the five live modules. The facade
+    # may import the four modules it re-exports; the four may only point down
+    # the arrows, and never back at the facade.
+    LIVE_MODULES = (
+        "live_manager", "live_storage", "live_corrections",
+        "live_jobs", "live_pipeline",
+    )
+    ALLOWED_EDGES = {
+        "live_storage.py": set(),
+        "live_corrections.py": {"live_storage"},
+        "live_jobs.py": {"live_storage"},
+        "live_pipeline.py": {"live_storage", "live_jobs"},
+    }
+
+    def _api_path(self, filename):
+        return os.path.join(_HERE, "src/mem_mcp/api", filename)
+
+    def _facade_exports(self):
+        import ast
+
+        tree = ast.parse(_read(os.path.join(_HERE, self.FACADE)))
+        exports = set()
+        for node in tree.body:
+            if isinstance(node, ast.ImportFrom):
+                exports.update(alias.asname or alias.name
+                               for alias in node.names)
+        return exports
+
+    def _module_level_imports(self, path):
+        import ast
+
+        tree = ast.parse(_read(path))
+        pending = list(tree.body)
+        while pending:
+            node = pending.pop()
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                 ast.ClassDef)):
+                continue
+            if isinstance(node, (ast.ImportFrom, ast.Import)):
+                yield node
+                continue
+            pending.extend(ast.iter_child_nodes(node))
+
+    def test_importers_pull_only_the_facade_reexport_surface(self):
+        import ast
+
+        exports = self._facade_exports()
+        self.assertTrue(exports, msg="live_manager.py exports no names")
+        pulled = {}
+        for relpath in self.IMPORTERS:
+            tree = ast.parse(_read(os.path.join(_HERE, relpath)))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ImportFrom) \
+                        and node.module == "live_manager":
+                    for alias in node.names:
+                        pulled.setdefault(alias.asname or alias.name,
+                                          set()).add(relpath)
+        self.assertTrue(
+            pulled,
+            msg="no importer pulls from live_manager: the scan is broken")
+        missing = sorted(set(pulled) - exports)
+        self.assertEqual(
+            missing, [],
+            msg=("these names are imported from live_manager but not "
+                 "re-exported by live_manager.py:\n  " +
+                 "\n  ".join(
+                     f"{name} ({', '.join(sorted(pulled[name]))})"
+                     for name in missing)))
+        extra = sorted(exports - set(pulled))
+        self.assertEqual(
+            extra, [],
+            msg=("live_manager.py re-exports names no runtime importer pulls "
+                 "from it (keep the facade to the derived surface):\n  " +
+                 "\n  ".join(extra)))
+
+    def test_module_level_imports_follow_the_direction_rule(self):
+        import ast
+
+        for filename, allowed in self.ALLOWED_EDGES.items():
+            path = self._api_path(filename)
+            for node in self._module_level_imports(path):
+                targets = []
+                if isinstance(node, ast.ImportFrom):
+                    if node.module in self.LIVE_MODULES:
+                        targets.append(node.module)
+                else:
+                    for alias in node.names:
+                        root = alias.name.split(".")[0]
+                        if root in self.LIVE_MODULES:
+                            targets.append(root)
+                for target in targets:
+                    self.assertIn(
+                        target, allowed,
+                        msg=(f"{filename}:{node.lineno}: module-level import "
+                             f"from {target} violates the one-way rule "
+                             f"(allowed: {sorted(allowed) or 'none'}); "
+                             f"back-edges must be function-local"))
+
+    def test_facade_defines_no_top_level_functions_or_classes(self):
+        import ast
+
+        tree = ast.parse(_read(os.path.join(_HERE, self.FACADE)))
+        defined = [
+            (type(node).__name__, node.name, node.lineno)
+            for node in tree.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef,
+                                 ast.ClassDef))
+        ]
+        self.assertEqual(
+            defined, [],
+            msg=("live_manager.py is a pure facade and must define no "
+                 "top-level functions/classes; move code to its owning "
+                 "module:\n  " +
+                 "\n  ".join(f"{kind} {name} at line {lineno}"
+                             for kind, name, lineno in defined)))
+
+
 class EnvWiringTests(unittest.TestCase):
     def setUp(self):
         self.declared = _declared()

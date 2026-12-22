@@ -54,8 +54,10 @@ own body and a namespace entry cannot reach that.
 
 `test_live_notes.py` is the per-feature live-notes suite: it imports the
 stdlib-only `live_notes.py` directly for prompt/budget/validation helpers and
-lifts `live_manager.py` functions with `ast.get_source_segment` for the job
-runner and scheduler. Its background classes are `LiveContinuationTests`
+lifts functions from `live_storage.py`, `live_corrections.py`, `live_jobs.py`
+and `live_pipeline.py` with `ast.get_source_segment` for storage, corrections,
+jobs, the pipeline runner and the scheduler. Its background classes are
+`LiveContinuationTests`
 (canonical assistant turn, `live_history_chars`, budget including history,
 prompt authority), `LiveContinuationCacheTests` (fingerprint and
 invalidation), `ContinuousSchedulerTests` (default no-op, debounce coalescing,
@@ -68,9 +70,10 @@ note commits now come from pause-triggered or paused manual note jobs.
 
 `test_live_transcript.py` is the transcript-reconstruction suite. It imports
 `live_transcript.py` directly — stdlib plus the pure helpers from `live_notes.py`,
-so it stays dependency-light — and lifts the shipping `live_manager.py`, `gui.py`
-and `dashboard.html` surfaces with `ast.get_source_segment` and the shared
-Node fake-DOM harness where a helper test cannot see a call site. Its classes are
+so it stays dependency-light — and lifts the shipping live modules
+(`live_storage.py`, `live_corrections.py`, `live_jobs.py`, `live_pipeline.py`),
+`gui.py` and `dashboard.html` surfaces with `ast.get_source_segment` and the
+shared Node fake-DOM harness where a helper test cannot see a call site. Its classes are
 `RenderTextTests` (deterministic speaker paragraphs and natural timestamps, empty
 blocks skipped), `ContextTailTests` (bounded context tail keeps the newest speech
 in order), `ReconstructPromptTests` (faithful/no-summary, boundary repair,

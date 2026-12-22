@@ -56,7 +56,7 @@ mem-mcp/
 ├── status_monitor.py      # Ollama status snapshot, change fingerprint, SSE subscribers
 ├── live_notes.py          # Stdlib-only: live-note prompts, budgets, pause tail, audio gate
 ├── live_transcript.py     # Dependency-light: transcript reconstruction prompt, parser, renderer, note adapter
-├── live_manager.py        # Transcript/segment CRUD, reconstruction/note jobs, consumption markers
+├── live_manager.py        # Facade re-exporting the live storage, corrections, jobs and pipeline surface
 ├── live_jobs.py           # Job machinery: registries, locks, lifecycle, scheduling
 ├── live_storage.py        # Live notes Neo4j persistence: transcriptions, segments, blocks, note links
 ├── live_corrections.py    # Live notes correction rules: CRUD, client rules, preview/apply, change summaries
