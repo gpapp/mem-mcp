@@ -143,6 +143,34 @@ class AdapterTests(unittest.TestCase):
         self.assertNotIn("out-1", result)
         self.assertNotIn("out-2", result)
 
+    def test_diary_search_formats_hits_as_markdown(self):
+        hits = [{"id": "d1", "timestamp": "2026-12-01T10:00", "name": "Kickoff",
+                 "content": "Discussed the rollout.\nNext steps.", "clientName": "Acme",
+                 "contextName": "Web"}]
+
+        async def fake_search(**kwargs):
+            return hits
+
+        result = asyncio.run(chat_manager.dispatch_tool(
+            "diary_search_entries", {"query": "rollout"}, chat_manager.Scope(),
+            {"diary_search_entries": fake_search}))
+        # A list of dicts used to reach the model as a Python repr.
+        self.assertIsInstance(result, str)
+        self.assertIn("**2026-12-01T10:00**", result)
+        self.assertIn("Kickoff", result)
+        self.assertIn("`d1`", result)
+        self.assertIn("Acme / Web", result)
+        self.assertIn("Discussed the rollout. Next steps.", result)
+
+    def test_an_empty_diary_search_reads_as_no_matches(self):
+        async def fake_search(**kwargs):
+            return []
+
+        result = asyncio.run(chat_manager.dispatch_tool(
+            "diary_search_entries", {"query": "x"}, chat_manager.Scope(),
+            {"diary_search_entries": fake_search}))
+        self.assertEqual(result, "_No diary entries matched._")
+
     def test_neighborhood_refuses_a_root_outside_the_scope(self):
         async def boom(**kwargs):
             raise AssertionError("neighborhood must not run for an out-of-scope root")
@@ -789,6 +817,13 @@ class FrontendTests(unittest.TestCase):
         self.assertIn("data-step", source)
         self.assertIn("step.open", source)
         self.assertNotIn("<details", source)
+
+    def test_step_results_render_as_markdown(self):
+        # The result goes through the sanitising renderer, not the escaper:
+        # a tool that answers in Markdown must not show its syntax literally.
+        source = _template("chat.js")
+        self.assertIn("renderMarkdown(String(step.result", source)
+        self.assertNotIn("chatEsc(chatStepBody(step))", source)
 
 
 class ScopeMatchTests(unittest.TestCase):

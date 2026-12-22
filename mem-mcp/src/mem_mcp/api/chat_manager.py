@@ -79,10 +79,36 @@ async def _search_facts(args, scope, fns):
         client=scope.client, context=scope.context, person=args.get("person"))
 
 
+def _format_diary_search(entries) -> str:
+    """Search hits as Markdown leads: identity, scope and a body preview.
+
+    A hit is a lead, not a read - the entry body is a preview (see
+    ``SEARCH_PREVIEW_CHARS`` in diary_manager), and the model reads the whole
+    entry with ``get_diary_entry``.
+    """
+    if not entries:
+        return "_No diary entries matched._"
+    lines = []
+    for entry in entries:
+        where = " / ".join(part for part in (
+            entry.get("clientName") or entry.get("client"),
+            entry.get("contextName") or entry.get("context")) if part)
+        line = (f"- **{entry.get('timestamp', '')}** "
+                f"{entry.get('name') or 'Untitled'} `{entry.get('id', '')}`")
+        if where:
+            line += f" ({where})"
+        preview = " ".join((entry.get("content") or "").split())
+        if preview:
+            line += f"\n  {preview}"
+        lines.append(line)
+    return "\n".join(lines)
+
+
 async def _diary_search_entries(args, scope, fns):
-    return await fns["diary_search_entries"](
+    entries = await fns["diary_search_entries"](
         query=args["query"], limit=3, top_p=0.4,
         client=scope.client, context=scope.context, person=args.get("person"))
+    return _format_diary_search(entries)
 
 
 async def _list_diary_entries(args, scope, fns):

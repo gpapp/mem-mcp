@@ -165,9 +165,13 @@
 
   function chatStepBody(step) {
     // Arguments and the result in one block: the tool call is only
-    // understandable when you can see both.
-    return JSON.stringify(step.args || {}, null, 2) + "\n\n" +
-      String(step.result == null ? "" : step.result);
+    // understandable when you can see both. The arguments stay JSON (a
+    // fixed shape), but the result is Markdown from the tool, so it renders
+    // through the same sanitising path as assistant text.
+    return '<pre class="chat-step-args">' +
+      chatEsc(JSON.stringify(step.args || {}, null, 2)) + "</pre>" +
+      '<div class="markdown-body">' +
+      renderMarkdown(String(step.result == null ? "" : step.result)) + "</div>";
   }
 
   function renderMessage(message, index) {
@@ -189,8 +193,8 @@
       '<div class="chat-step' + (step.open ? " open" : "") + '">' +
       '<button type="button" class="chat-step-toggle" data-step="' + stepIndex + '" aria-expanded="' + (!!step.open) + '">🔧 ' +
       chatEsc(step.tool) + stepArgsPreview(step.args) + "</button>" +
-      '<pre class="chat-step-body"' + (step.open ? "" : " hidden") + ">" +
-      chatEsc(chatStepBody(step)) + "</pre></div>").join("");
+      '<div class="chat-step-body"' + (step.open ? "" : " hidden") + ">" +
+      chatStepBody(step) + "</div></div>").join("");
     let body = "";
     if (message.content) {
       body = renderMarkdown(message.content);
