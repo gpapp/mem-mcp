@@ -35,12 +35,20 @@ runs, and the page's ``<script src>`` list must name every file in ``js/``
 exactly once -- a file left on disk but off the page is dead code that the
 coverage check would still count as moved.
 
+The asset whitelist is pinned to the page too: ``DASHBOARD_ASSETS`` in
+``gui.py`` (parsed with AST -- importing it needs fastapi) must name exactly
+the js files the page loads plus ``dashboard.css``, and the page must link
+that stylesheet. A js file loaded by the page but missing from the whitelist
+404s in the browser, leaving a whole tab's functions undefined, while every
+other suite stays green.
+
 The load-time rule this split rests on: only ``core.js`` runs executable
 top-level statements, and its load-time code references only bindings it
 declares itself - a later file's ``let`` read at load time is a TDZ
 ReferenceError that ``node --check`` cannot catch.
 """
 
+import ast
 import os
 import re
 import unittest
@@ -51,6 +59,8 @@ import source_lookup
 HERE = os.path.dirname(os.path.abspath(__file__))
 FIXTURE = os.path.join(HERE, "fixtures", "dashboard_script_base.js")
 JS_DIR = os.path.join(HERE, "..", "templates", "js")
+GUI = os.path.join(HERE, "..", "src", "mem_mcp", "api", "gui.py")
+CSS_LINK = '<link rel="stylesheet" href="{{BASE_URL}}/gui/dashboard.css">'
 
 # <script src="{{BASE_URL}}/gui/js/core.js"></script> - the name is all this
 # suite needs; the URL prefix is the page's wiring, not the coverage fact.
@@ -88,6 +98,23 @@ def original_lines():
 def script_names():
     """The js file names dashboard.html loads, in load order."""
     return source_lookup.dashboard_script_names()
+
+
+def dashboard_assets():
+    """gui.py's DASHBOARD_ASSETS dict, parsed with AST.
+
+    Importing gui would drag in fastapi (and the whole app), so the literal
+    dict is read from the source instead -- the same reason test_env_wiring
+    lifts specific defs out of it.
+    """
+    with open(GUI, encoding="utf-8") as handle:
+        tree = ast.parse(handle.read())
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(
+                isinstance(target, ast.Name) and target.id == "DASHBOARD_ASSETS"
+                for target in node.targets):
+            return ast.literal_eval(node.value)
+    raise AssertionError("DASHBOARD_ASSETS is not defined in gui.py")
 
 
 def inline_lines():
@@ -215,6 +242,30 @@ class DashboardScriptCoverageTests(unittest.TestCase):
                 "is dead code, a file on the page but not on disk is a 404:\n  "
                 f"page only: {sorted(set(names) - set(on_disk))}\n  "
                 f"disk only: {sorted(set(on_disk) - set(names))}")
+
+    def test_the_asset_whitelist_names_every_asset_the_page_loads(self):
+        """The whitelist is the one link between the page and the files it runs.
+
+        A js file the page loads but the whitelist omits 404s in the browser --
+        a whole tab's functions go undefined -- while the page-vs-disk and
+        route-table tests both stay green, so pin the whitelist to the page.
+        """
+        names = set(script_names())
+        self.assertTrue(names,
+                        msg="dashboard.html loads no js/*.js: the check would be vacuous")
+        assets = dashboard_assets()
+        expected = names | {"dashboard.css"}
+        self.assertEqual(
+            set(assets), expected,
+            msg="DASHBOARD_ASSETS and dashboard.html disagree:\n  "
+                f"page only (404 in the browser): {sorted(expected - set(assets))}\n  "
+                f"whitelist only (dead entry): {sorted(set(assets) - expected)}")
+        self.assertEqual(
+            set(assets.values()), {"dashboard.css"} | {"js/" + name for name in names},
+            msg="a whitelist value does not name the template its key names")
+        self.assertIn(
+            CSS_LINK, source_lookup.read("templates/dashboard.html"),
+            msg="dashboard.html no longer links the whitelisted dashboard.css")
 
     def test_every_top_level_function_appears_exactly_once(self):
         """One declaration per original function: none lost, none doubled."""
