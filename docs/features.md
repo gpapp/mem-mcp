@@ -1004,14 +1004,16 @@ is supposed to fail loudly rather than measure a stale copy; when a role's promp
 *gains a part*, add the part to the bench instead of approximating it.
 
 **Sampling is per model, and that is a measured decision, not a preference.**
-The app pins `temperature: 0.0` in `get_llm_response`, which is right for short
-JSON answers and wrong as a benchmark setting: a model whose card specifies
-0.7–1.0 would be measured as the harness rather than as itself.
-`sampling_for()` reads the family out of the tag and sends the values that
-family's own model card states — three of five families disagreed with what the
-harness originally sent. `RoleSamplingTests` pins each family, and
-`ThinkBudgetTests` pins the reasoning allowance: a thinking model given the
-non-thinking output budget truncates mid-JSON and reads as a bad model.
+The app's `get_llm_response` inherits the serving model's recommended sampling
+(GGUF `general.sampling.*` via Ollama `/api/show`; greedy `temperature: 0.0`
+only when a model recommends nothing), but the benchmark still needs an
+explicit per-candidate setting: a model whose card specifies 0.7–1.0 would be
+measured as the harness rather than as itself. `sampling_for()` reads the
+family out of the tag and sends the values that family's own model card states —
+three of five families disagreed with what the harness originally sent.
+`RoleSamplingTests` pins each family, and `ThinkBudgetTests` pins the reasoning
+allowance: a thinking model given the non-thinking output budget truncates
+mid-JSON and reads as a bad model.
 
 **`--num-ctx` exists because the first run was an unequal comparison.** Without
 it each tag loaded with its own default context, so two models were answering
@@ -1659,8 +1661,9 @@ bridge so the in-process MCP tools see the chat's user instead of HTTP headers.
 last 8 turns at 4000 chars each, plus folded tool rounds, under a 12000-char
 total (the browser is untrusted input); tool results are capped at 6000 chars
 with a truncation marker; one message is one `LLMCall` with `max_rounds=4`,
-`temperature=0.2`, `num_predict=1200` and `MEM_LLM_TIMEOUT`, because chat rounds
-can legitimately be long.
+`num_predict=1200` and `MEM_LLM_TIMEOUT`, because chat rounds can legitimately
+be long. No sampling override is sent: the selected model's recommended
+settings apply.
 
 **The clock is primed, not live.** A conversation stores `primedAt` when it is
 created and re-primes it only when it is compacted; the client repeats that
@@ -1684,11 +1687,13 @@ a round header); the answer keeps its 4000-char cap; a whole turn is capped at
 raised: the live loop already fills the 16332-token window with 4 tool rounds of
 6000-char results, so long conversations are compacted instead.
 
-**The window is the server's, per model; the meter is an estimate.**
-The chat sends no `num_ctx`: the serving server owns the context window per
-model — the OpenAI-compatible branch never carried one, and Ollama falls back
-to its configured context when the field is omitted — so a 128K server and a
-64K one each get their own window without a client-side preset.
+**The window and the sampling are the server's, per model; the meter is an estimate.**
+The chat sends no `num_ctx` and no sampling override: the serving server owns
+the context window and applies the model's recommended sampling per model —
+the OpenAI-compatible branch leaves `default_generation_settings` alone, and
+Ollama uses the GGUF's `general.sampling.*` — so a 128K server and a 64K one,
+and a Gemma and a Granite, each get their own window and settings without a
+client-side preset.
 `MEM_CHAT_CONTEXT_TOKENS` (16332) survives as a planning estimate only: it
 budgets the compaction split and tops the meter. `GET /api/chat/models`
 returns it as `contextTokens` plus

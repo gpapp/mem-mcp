@@ -3015,23 +3015,22 @@ class TranscriptJobTests(unittest.TestCase):
 
 
 class LiveCallContextTests(unittest.TestCase):
-    """Every live model call asks for the context the window budget assumes.
+    """Live model calls send no num_ctx: the serving server owns the window.
 
-    `live_output_budget` sizes the answer against `LIVE_CONTEXT_TOKENS`, but
-    Ollama serves its own default unless the request says otherwise (2048 on
-    many builds). A budget computed for 16k and served at 2k is a prompt that
-    silently gets cut, so the request must carry the same number.
+    `live_output_budget` sizes the answer against `LIVE_CONTEXT_TOKENS`, a
+    planning estimate kept at or below the server's configured context. The
+    request must not carry a num_ctx override, so a 128K server and a 64K one
+    each get their own window without a client-side preset.
     """
 
-    def test_note_call_requests_the_live_context(self):
+    def test_note_call_leaves_the_context_to_the_server(self):
         harness = _TranscriptJobHarness([raw("s1", 0, "hello")])
         namespace = harness.namespace()
 
         asyncio.run(namespace["_call_live_llm"](
             {"userId": "alice"}, "prompt", "system", 100))
 
-        self.assertEqual(harness.llm_calls[0]["options"]["num_ctx"],
-                         ln.LIVE_CONTEXT_TOKENS)
+        self.assertNotIn("num_ctx", harness.llm_calls[0]["options"])
 
 
 class LiveToolLoggingTests(unittest.TestCase):

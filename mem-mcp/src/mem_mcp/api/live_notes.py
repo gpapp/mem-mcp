@@ -45,6 +45,9 @@ from prompts import load_prompt
 # unreachable (see test_env_wiring.py).
 
 LIVE_FACT_LIMIT = int(os.getenv("MEM_LIVE_FACT_LIMIT") or 100)
+# Planning estimate for the note budget - NOT a num_ctx sent to the model. The
+# serving server owns the context window per model; keep this at or below the
+# served context so the budget never assumes more room than the model has.
 LIVE_CONTEXT_TOKENS = int(os.getenv("MEM_LIVE_CONTEXT_TOKENS") or 16332)
 LIVE_MIN_NUM_PREDICT = int(os.getenv("MEM_LIVE_MIN_NUM_PREDICT") or 1500)
 LIVE_NOTE_MAX_CHARS = int(os.getenv("MEM_LIVE_NOTE_MAX_CHARS") or 12000)
@@ -175,24 +178,25 @@ class TranscriptReconstructionPending(RuntimeError):
 
 # Sampling for the note rewrite.
 #
-# `temperature: 0.0` is what every other call in the app uses, and for a task
-# that returns JSON out of a short prompt it is right. Rewriting a long Markdown
-# note is a different shape: greedy decoding there re-emits a bullet or a
-# heading until Ollama's own guard aborts the prediction outright --
-# `{"error":"prediction aborted, token repeat limit reached"}`, HTTP 500, which
-# is not a transient failure and does not improve on retry with the same
-# settings. The penalty is what breaks the tie at temperature 0, so the first
-# attempt stays deterministic and only the retry re-rolls.
+# The baseline is the model's own recommended settings (GGUF
+# `general.sampling.*` on Ollama, default_generation_settings on Strata),
+# applied by the server when the request omits them; do not pin a temperature
+# here or it overrides that recommendation. What goes wrong instead is a long
+# Markdown rewrite looping into the same token run until Ollama's own guard
+# aborts the prediction outright -- `{"error":"prediction aborted, token
+# repeat limit reached"}`, HTTP 500, which is not a transient failure and does
+# not improve on retry with the same settings. The penalty is what breaks the
+# loop, so the first attempt keeps the recommended sampling and only the retry
+# changes the decode.
 LIVE_SAMPLING = {
-    "temperature": 0.0,
     "repeat_penalty": 1.15,
     "repeat_last_n": 256,
 }
 
 # The retry: a stronger penalty over a shorter window (so it acts on the run
-# that is actually looping), and a little temperature so a different token wins
-# the tie. Same prompt, different decode -- the only thing that can help when
-# the abort is the decoder and not the input.
+# that is actually looping), and a different temperature/top_p so a different
+# token wins the tie. Same prompt, different decode -- the only thing that can
+# help when the abort is the decoder and not the input.
 LIVE_SAMPLING_RETRY = {
     "temperature": 0.35,
     "repeat_penalty": 1.4,

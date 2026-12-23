@@ -4421,9 +4421,11 @@ class RepeatAbortTests(unittest.TestCase):
                 self.assertFalse(ln.is_repeat_abort(other))
         self.assertFalse(ln.is_repeat_abort(None))
 
-    def test_the_first_attempt_stays_deterministic_and_the_retry_does_not(self):
-        self.assertEqual(ln.LIVE_SAMPLING["temperature"], 0.0,
-                         msg="the normal path must stay reproducible")
+    def test_the_first_attempt_inherits_recommended_sampling_and_the_retry_does_not(self):
+        # The model's own recommended sampling is the baseline; the first
+        # attempt must not override it with a client-side temperature.
+        self.assertNotIn("temperature", ln.LIVE_SAMPLING,
+                         msg="the recommended sampling must not be pinned down")
         self.assertGreater(ln.LIVE_SAMPLING["repeat_penalty"], 1.0,
                            msg="without a penalty a loop just re-runs")
         self.assertGreater(ln.LIVE_SAMPLING_RETRY["repeat_penalty"],
@@ -4437,9 +4439,9 @@ class RepeatAbortTests(unittest.TestCase):
     def test_the_note_call_passes_them_and_retries_only_the_abort(self):
         start = self.source.index("async def _call_live_llm")
         body = self.source[start:self.source.index("async def _compact_note")]
-        self.assertIn('"num_ctx": LIVE_CONTEXT_TOKENS', body,
-                      msg="the served context must match the budget the "
-                          "window sizing assumes")
+        self.assertNotIn("num_ctx", body,
+                         msg="the serving server owns the context window per "
+                             "model; the request must not override it")
         self.assertIn("for attempt, sampling in enumerate((LIVE_SAMPLING, "
                       "LIVE_SAMPLING_RETRY))", body)
         self.assertIn("await call.run(sampling)", body,
@@ -4573,11 +4575,10 @@ class NoteCallRetryTests(unittest.TestCase):
         answer, calls, _ = self.run_call(["", '{"title":"T","text":"Body"}'])
         self.assertEqual(answer, '{"title":"T","text":"Body"}')
         self.assertEqual(len(calls), 2)
-        self.assertEqual(calls[0], {**ln.LIVE_SAMPLING,
-                                    "num_ctx": ln.LIVE_CONTEXT_TOKENS},
-                         msg="the first attempt must be the deterministic one")
-        self.assertEqual(calls[1], {**ln.LIVE_SAMPLING_RETRY,
-                                    "num_ctx": ln.LIVE_CONTEXT_TOKENS},
+        self.assertEqual(calls[0], ln.LIVE_SAMPLING,
+                         msg="the first attempt must inherit the model's "
+                             "recommended sampling plus the loop guard")
+        self.assertEqual(calls[1], ln.LIVE_SAMPLING_RETRY,
                          msg="a retry at the same settings is the same decode")
 
     def test_whitespace_only_is_an_empty_answer(self):
@@ -4729,8 +4730,7 @@ class NoteCallRetryTests(unittest.TestCase):
         self.assertEqual(result, {"text": '{"title":"T","text":"Body"}'})
         self.assertEqual(len(calls), 2,
                          msg="an unparseable answer must get the retry too")
-        self.assertEqual(calls[1], {**ln.LIVE_SAMPLING_RETRY,
-                                    "num_ctx": ln.LIVE_CONTEXT_TOKENS})
+        self.assertEqual(calls[1], ln.LIVE_SAMPLING_RETRY)
 
         # A too-long answer is a GOOD answer to a different problem: the caller
         # compacts it. Retrying would ask the same model for the same length.

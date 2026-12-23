@@ -31,12 +31,14 @@ output for a reader, and the report prints all of it.
 
 Sampling is per model, on purpose
 ---------------------------------
-This app pins `temperature: 0.0` for every call (common.py, `get_llm_response`).
-A model tuned for temperature 0.7-1.0 is being asked to do something it was not
-trained for at 0.0, and running it at 0.0 would measure the harness rather than
-the model.  `sampling_for()` therefore sends each model the sampling it is meant
-to be run at, and the report records which.  That asymmetry is the honest one:
-each model is measured as it would actually be deployed.
+The app inherits a model's recommended sampling when the server advertises it
+(GGUF `general.sampling.*` via Ollama `/api/show`; common.py reads it and keeps
+greedy `temperature: 0.0` only for a model whose card states none).  The bench
+still sends each candidate the sampling its own model card specifies, because a
+model tuned for temperature 0.7-1.0 must not be measured as the harness rather
+than as itself.  `sampling_for()` therefore sends each model the sampling it is
+meant to be run at, and the report records which.  That asymmetry is the honest
+one: each model is measured as it would actually be deployed.
 
 Usage
 -----

@@ -5,6 +5,71 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# LLM inference: model-recommended sampling, server-owned context
+
+**Why.** The chat context fix removed one client-side preset (`num_ctx`) but
+left the rest of the request parameters overriding the models' recommended
+settings: the app defaulted every Ollama call to `temperature: 0.0`, chat
+pinned `0.2`, and the live `.env` set `MEM_LARGE_TEMPERATURE=0.2`/
+`MEM_LARGE_TOP_P=0.95` over Strata's defaults. The QAT model's GGUF metadata
+recommends `general.sampling.temp=1.0`, `top_p=0.95`, `top_k=64`; Strata's
+`/props` `default_generation_settings` recommends `1.0/0.95/20`. The remaining
+`num_ctx` caller (live pipeline) also still overrode the server window. And
+`MEM_LARGE_REASONING_EFFORT` documented the OpenAI-style vocabulary while
+Strata's qwen4 chat template accepts only `xhigh/high/low/off` and raises on
+anything else.
+
+**What shipped.**
+- `common.py`: `_model_sampling_defaults()` reads Ollama `/api/show`
+  `model_info.general.sampling.*` (temperature/top_p/top_k plus penalty keys
+  when present), cached per `(url, model)`; `get_llm_response` sends those as
+  the baseline, and keeps the greedy `temperature: 0.0` fallback only for a
+  model with no recommendation (`granite3.3:2b`). Caller `options` still win
+  (documented retry sampling). On the OpenAI/Strata path, temperature and top_p
+  are omitted unless a caller option or `MEM_LARGE_TEMPERATURE`/
+  `MEM_LARGE_TOP_P` sets them, so the server's recommended defaults apply.
+  `_normalize_reasoning_effort()` maps legacy aliases (`none->off`,
+  `minimal/medium->low`, `max->xhigh`) and drops unknown values so the
+  template cannot 500; comments/docs now list the real vocabulary.
+- `chat_manager.py`: both chat and compact calls drop `options={"temperature":
+  0.2}`; the selected preset's model recommendations apply, and neither sends
+  `num_ctx`.
+- `live_pipeline.py` / `live_notes.py`: live calls drop `options={"num_ctx":
+  LIVE_CONTEXT_TOKENS}`; `LIVE_CONTEXT_TOKENS` is a planning estimate only.
+  `LIVE_SAMPLING` drops its pinned `temperature: 0.0` and keeps the repeat
+  penalty guard; `LIVE_SAMPLING_RETRY` stays as the deliberate different decode.
+  `EXTRACT_SAMPLING` likewise drops its pinned temperature and keeps the
+  penalty; `EXTRACT_SAMPLING_RETRY` is unchanged.
+- `.env`: commented out the explicit `MEM_LARGE_TEMPERATURE=0.2` /
+  `MEM_LARGE_TOP_P=0.95` overrides so Strata's `default_generation_settings`
+  apply. `.env.example`, `docker-compose.yml`, `AGENTS.md`,
+  `docs/critical-config.md`, `docs/features.md`, `docs/live-notes.md`,
+  `docs/chunking-embeddings-and-llm.md`, `docs/gotchas.md` and the
+  `model_bench.py` docstring updated to the new semantics.
+- Tests: `test_llm_reliability.py` got `RecommendedSamplingTests`, OpenAI
+  sampling-default/knob/alias tests, and the fake client now intercepts
+  `/api/show` without polluting `posts`/`client_timeouts`; `test_chat.py`,
+  `test_live_notes.py` and `test_live_transcript.py` pin the absence of
+  `num_ctx`/temperature overrides, and the live sampling contracts were
+  updated.
+
+**Verification.** `python3 -m py_compile` on every edited Python file;
+`git -c core.whitespace=cr-at-eol,-blank-at-eof diff --check` clean; the full
+focused suite ran **2638 tests, OK**, including `test_chat`,
+`test_llm_reliability`, `test_live_notes`, `test_live_transcript`,
+`test_env_wiring`, `test_model_bench` and `test_people_extraction`.
+
+**The thing to rediscover later.** Ollama 0.40+ applies a GGUF's
+`general.sampling.*` metadata when a request omits those fields, and exposes
+the same metadata through `/api/show` (`model_info`); `granite3.3:2b` has no
+such keys, which is why it is the only model kept on greedy `0.0`. Strata's
+qwen4 template only accepts `xhigh/high/low/off` (default `high` when absent) —
+the OpenAI-style `none/minimal/medium/max` names are mapped, not passed
+through. The old `.env` temperature 0.2 was the only reason large calls were
+not already at Strata's recommended 1.0.
+
+---
+
 # Chat: server-owned context window, skill learnings in the prompt
 
 **Why.** Two gaps in the chat tab. First, `chat_manager` sent

@@ -275,12 +275,35 @@ def _opt_int(name):
 LARGE_TEMPERATURE = _opt_float("MEM_LARGE_TEMPERATURE")
 LARGE_TOP_P = _opt_float("MEM_LARGE_TOP_P")
 LARGE_MAX_TOKENS = _opt_int("MEM_LARGE_MAX_TOKENS")
+
+
+def _normalize_reasoning_effort(raw) -> str:
+    """Map MEM_LARGE_REASONING_EFFORT to the values the chat template accepts.
+
+    Strata's qwen4 template accepts only xhigh, high, low and off and raises on
+    anything else, so the OpenAI-style aliases (none, minimal, medium, max) are
+    mapped to the nearest supported value instead of being sent and rejected.
+    Unknown values are omitted so the template's own default (high) applies.
+    """
+    aliases = {
+        "none": "off",
+        "off": "off",
+        "minimal": "low",
+        "low": "low",
+        "medium": "low",
+        "high": "high",
+        "xhigh": "xhigh",
+        "max": "xhigh",
+    }
+    return aliases.get((raw or "").strip().lower(), "")
+
+
 # Thinking budget for OpenAI-compatible large models. llama.cpp-style chat
-# templates map reasoning_effort (none, minimal, low, medium, high, xhigh,
-# max) to a thinking budget and default to near-max thinking when the field
-# is absent -- which spends the answer budget before the answer. Empty sends
+# templates map reasoning_effort (off, low, high, xhigh on Strata) to a
+# thinking budget and default to high when the field is absent. Empty sends
 # nothing (for servers that reject the field).
-LARGE_REASONING_EFFORT = (os.getenv("MEM_LARGE_REASONING_EFFORT", "low") or "").strip()
+LARGE_REASONING_EFFORT = _normalize_reasoning_effort(
+    os.getenv("MEM_LARGE_REASONING_EFFORT", "low"))
 
 EMBED_MODEL = os.getenv("MEM_EMBEDDER_MODEL", "nomic-embed-text")
 # Chat model tiers (see docs/critical-config.md): tiny=extraction,
@@ -1048,6 +1071,49 @@ def _ollama_failure_hint(body) -> str:
     return ""
 
 
+async def _model_sampling_defaults(base_url: str, model: str) -> dict:
+    """The model's own recommended sampling settings, if the server exposes them.
+
+    Ollama reads author-recommended sampling from GGUF `general.sampling.*`
+    metadata when a request omits those fields, and /api/show returns the same
+    metadata under `model_info`. Sending the recommended values keeps the app
+    from overriding them with a contradictory preset (the QAT small model asks
+    for temperature 1.0, top_p 0.95 and top_k 64). A model whose card gives no
+    recommendation (granite3.3:2b) returns {}, and the caller keeps its greedy
+    default -- an app decision, not a vendor claim.
+    """
+    cache = getattr(_model_sampling_defaults, "_cache", None)
+    if cache is None:
+        cache = _model_sampling_defaults._cache = {}
+    key = (base_url, model)
+    if key in cache:
+        return dict(cache[key])
+    found: dict = {}
+    try:
+        async with httpx.AsyncClient(
+                timeout=httpx.Timeout(5.0, connect=LLM_CONNECT_TIMEOUT)) as client:
+            resp = await client.post(f"{base_url}/api/show", json={"model": model})
+        if not resp.is_error:
+            info = (resp.json() or {}).get("model_info") or {}
+            for meta_key, option, cast in (
+                ("general.sampling.temp", "temperature", float),
+                ("general.sampling.top_p", "top_p", float),
+                ("general.sampling.top_k", "top_k", int),
+                ("general.sampling.penalty_repeat", "repeat_penalty", float),
+                ("general.sampling.penalty_last_n", "repeat_last_n", int),
+            ):
+                value = info.get(meta_key)
+                if value is not None:
+                    try:
+                        found[option] = cast(value)
+                    except (TypeError, ValueError):
+                        pass
+    except Exception:
+        found = {}
+    cache[key] = found
+    return dict(found)
+
+
 async def get_llm_response(prompt: str, system: str = "", model: str = "",
                            num_predict: int = 0, timeout: float = 0.0,
                            options: Optional[dict] = None,
@@ -1103,11 +1169,18 @@ async def get_llm_response(prompt: str, system: str = "", model: str = "",
         if system:
             messages.append({"role": "system", "content": system})
         messages.append({"role": "user", "content": prompt})
-    body_options: dict = {"temperature": 0.0}
+    body_options: dict = {}
+    if resolved_provider != "openai":
+        # Inherit the model's recommended sampling (GGUF general.sampling.* via
+        # Ollama) instead of overriding it with a client-side preset. Models
+        # that recommend nothing keep the app's greedy default.
+        body_options = await _model_sampling_defaults(resolved_url, resolved_model)
+        if not body_options:
+            body_options = {"temperature": 0.0}
     if options:
         # Caller-supplied keys win, including temperature: a caller that names a
-        # sampling setting has a reason to, and silently keeping 0.0 would make
-        # the retry below a retry of the same greedy decode.
+        # sampling setting has a reason to, and silently keeping the model
+        # default would make the retry below a retry of the same decode.
         body_options.update({k: v for k, v in options.items() if v is not None})
     if num_predict > 0:
         body_options["num_predict"] = num_predict
@@ -1171,19 +1244,24 @@ async def get_llm_response(prompt: str, system: str = "", model: str = "",
         log_llm_stats(**fields)
 
     if resolved_provider == "openai":
-        # Apply tier defaults for OpenAI-compatible large model when caller
-        # didn't specify them explicitly.
-        temp = body_options.get("temperature", 0.0)
-        if "temperature" not in (options or {}) and LARGE_TEMPERATURE is not None:
+        # Sampling is the server's unless the caller or an explicit knob names
+        # it: an omitted temperature/top_p lets llama.cpp apply the model's
+        # default_generation_settings (the recommended settings for Strata's
+        # model are temperature 1.0, top_p 0.95, top_k 20). Sending 0.0 here
+        # used to override them silently.
+        caller = options or {}
+        temp = caller.get("temperature")
+        if temp is None:
             temp = LARGE_TEMPERATURE
         openai_body = {
             "model": resolved_model,
             "messages": messages,
             "stream": False,
-            "temperature": temp,
         }
-        top_p = body_options.get("top_p", LARGE_TOP_P)
-        if "top_p" not in (options or {}) and LARGE_TOP_P is not None:
+        if temp is not None:
+            openai_body["temperature"] = temp
+        top_p = caller.get("top_p")
+        if top_p is None:
             top_p = LARGE_TOP_P
         if top_p is not None:
             openai_body["top_p"] = top_p
@@ -1402,10 +1480,12 @@ async def get_llm_response(prompt: str, system: str = "", model: str = "",
 # Extraction decode guard
 # ---------------------------------------------------------------------------
 # Extraction calls ask a small model for a short answer out of a long prompt --
-# the people extractor is the one that matters, one call per window. Greedy
-# decoding (`temperature: 0.0`, the app's default) is the right choice for that
-# shape and is also the decode that can lock into a token loop: on 2026-10-28
-# `granite3.3:2b` answered a named-entity window with
+# the people extractor is the one that matters, one call per window. The
+# sampling baseline is the model's own recommended settings (GGUF
+# `general.sampling.*`, applied by Ollama when the request omits them), and
+# a model whose card recommends nothing keeps the app's greedy default. That
+# default decode can lock into a token loop: on 2026-10-28 `granite3.3:2b`
+# answered a named-entity window with
 # `" A A A A A A ..."` to `done_reason: "length"`, answered another with `""`
 # and `done_reason: "stop"` after a single token, and aborted two more with
 # `{"error":"prediction aborted, token repeat limit reached"}` (HTTP 500).
@@ -1413,11 +1493,10 @@ async def get_llm_response(prompt: str, system: str = "", model: str = "",
 # None of that is the model being "unresponsive" -- it answered every time, in
 # 15-70 s. What made it *look* dead is that each failure produced an empty
 # window, and the extractor swallowed the exception at DEBUG. So the guard here
-# is two things: a repeat penalty that breaks the loop at temperature 0, and one
-# retry with different sampling, which is the only remedy that has a chance when
-# the fault is the decoder rather than the input.
+# is two things: a repeat penalty that breaks the loop at any temperature, and
+# one retry with different sampling, which is the only remedy that has a chance
+# when the fault is the decoder rather than the input.
 EXTRACT_SAMPLING = {
-    "temperature": 0.0,
     "repeat_penalty": 1.15,
     "repeat_last_n": 256,
 }

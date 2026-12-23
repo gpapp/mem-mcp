@@ -74,6 +74,9 @@ services:
       - MEM_TINY_API_KEY=${MEM_TINY_API_KEY:-}
       - MEM_SMALL_API_KEY=${MEM_SMALL_API_KEY:-}
       - MEM_LARGE_API_KEY=${MEM_LARGE_API_KEY:-}
+      # Sampling is the serving model's own unless named here: leave
+      # TEMPERATURE/TOP_P empty to inherit the model's recommended settings
+      # (general.sampling.* on Ollama, default_generation_settings on Strata).
       - MEM_LARGE_TEMPERATURE=${MEM_LARGE_TEMPERATURE:-}
       - MEM_LARGE_TOP_P=${MEM_LARGE_TOP_P:-}
       - MEM_LARGE_MAX_TOKENS=${MEM_LARGE_MAX_TOKENS:-}
@@ -149,7 +152,9 @@ services:
       # surfaced as an unexplained 502 -- or wastefully large for the smallest.
       # MIN_NUM_PREDICT is the refusal floor, not the budget: below it a draft
       # cannot complete, so the request is refused with a 400 instead of 502.
-      # CONTEXT_TOKENS must stay in step with OLLAMA_CONTEXT_LENGTH in docker-compose.ollama.yml.
+      # CONTEXT_TOKENS is the planning estimate for the answer budget, not a
+      # num_ctx sent on the request; keep it at or below the serving model's
+      # context window.
       # MAX_CLUSTER is measured, not guessed: at 12 records the prompt is 8,801
       # tokens, leaving 7,531 to write with against a measured 5,657.
       - MEM_MERGE_MIN_NUM_PREDICT=${MEM_MERGE_MIN_NUM_PREDICT:-3000}
@@ -164,9 +169,9 @@ services:
       # call may run while a recording socket is open unless
       # MEM_LIVE_BACKGROUND_SUMMARIZE=1, which permits continuous transcript
       # reconstruction (never recording-time note updates); pause/stop runs
-      # reconstruction then the incremental note. CONTEXT_TOKENS must stay in
-      # step with OLLAMA_CONTEXT_LENGTH in docker-compose.ollama.yml, exactly
-      # like MEM_MERGE_CONTEXT_TOKENS.
+      # reconstruction then the incremental note. CONTEXT_TOKENS is the planning
+      # estimate for the note budget, not a num_ctx sent on the request; keep it
+      # at or below the serving model's context window.
       # ASR_WS_URL points at asr-mcp's published port: the two services are on
       # different compose networks, hence host.docker.internal and extra_hosts
       # above. A public wss://.../asr-mcp/api/asr/ws/stream also works.

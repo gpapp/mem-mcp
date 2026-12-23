@@ -35,7 +35,8 @@ GUI_PY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))
 
 _FUNCTION = "get_llm_response"
 _HELPERS = ("_llm_excerpt", "_ollama_timing", "_ollama_failure_hint", "log_llm_stats",
-            "_opt_float", "_opt_int")
+            "_opt_float", "_opt_int", "_model_sampling_defaults",
+            "_normalize_reasoning_effort")
 _ASSIGNMENTS = (
     "LLM_TIMEOUT", "LLM_CONNECT_TIMEOUT", "SEARCH_LLM_TIMEOUT", "LLM_LOG_CHARS",
     "TINY_LLM_URL", "SMALL_LLM_URL", "LARGE_LLM_URL",
@@ -100,6 +101,9 @@ class Recorder:
         self.errors = []
         self.infos = []
         self.stats = []
+        # What /api/show returns; empty by default (a model with no
+        # author-recommended sampling, so the greedy fallback applies).
+        self.model_info = {}
 
 
 class FakeLogger:
@@ -170,7 +174,6 @@ def _load(recorder, responder, extra=(), **overrides):
     class FakeClient:
         def __init__(self, *a, **kw):
             self._timeout = kw.get("timeout")
-            recorder.client_timeouts.append(self._timeout)
 
         async def __aenter__(self):
             return self
@@ -179,6 +182,12 @@ def _load(recorder, responder, extra=(), **overrides):
             return False
 
         async def post(self, url, json=None, headers=None):
+            if url.endswith("/api/show"):
+                # Metadata probe: not a chat request, so it stays out of
+                # recorder.posts (every caller indexes posts[0] as the chat)
+                # and out of the timeout budget list.
+                return FakeResponse(200, {"model_info": dict(recorder.model_info)})
+            recorder.client_timeouts.append(self._timeout)
             recorder.posts.append((url, dict(json) if json else json))
             result = responder(url, json, len(recorder.posts))
             if isinstance(result, Exception):
@@ -489,27 +498,72 @@ def _openai_ok(content="ok"):
     )
 
 
-class OpenAIReasoningEffortTests(unittest.TestCase):
-    """The large model is a reasoning model behind an OpenAI-compatible server.
+class RecommendedSamplingTests(unittest.TestCase):
+    """A model with author-recommended sampling gets those settings, not 0.0.
 
-    Its chat template maps `reasoning_effort` (none, minimal, low, medium,
-    high, xhigh, max) to a thinking budget and defaults to 0.9 -- near-max
-    thinking -- when the field is absent. The app used to send no reasoning
-    control on this path at all (`think: False` only exists on the Ollama
-    body), so every large call thought at near-max effort and spent most of
-    its answer budget before writing anything.
+    Ollama reads GGUF `general.sampling.*` metadata when the request omits the
+    fields, and /api/show returns the same metadata. Sending the recommended
+    values keeps the app from silently overriding them with its greedy default.
     """
 
     def setUp(self):
         self.rec = Recorder()
-        self._saved = os.environ.pop("MEM_LARGE_REASONING_EFFORT", None)
+
+    def test_the_model_recommended_sampling_replaces_the_greedy_default(self):
+        self.rec.model_info = {
+            "general.sampling.temp": 1,
+            "general.sampling.top_p": 0.95,
+            "general.sampling.top_k": 64,
+        }
+        ns = _load(self.rec, _ok("x"))
+        asyncio.run(ns[_FUNCTION]("p"))
+        _, body = self.rec.posts[0]
+        self.assertEqual(body["options"],
+                         {"temperature": 1.0, "top_p": 0.95, "top_k": 64})
+
+    def test_a_caller_setting_still_wins_over_the_recommendation(self):
+        self.rec.model_info = {
+            "general.sampling.temp": 1,
+            "general.sampling.top_p": 0.95,
+            "general.sampling.top_k": 64,
+        }
+        ns = _load(self.rec, _ok("x"))
+        asyncio.run(ns[_FUNCTION]("p", options={"temperature": 0.35}))
+        _, body = self.rec.posts[0]
+        self.assertEqual(body["options"],
+                         {"temperature": 0.35, "top_p": 0.95, "top_k": 64})
+
+    def test_a_model_without_a_recommendation_keeps_the_greedy_default(self):
+        ns = _load(self.rec, _ok("x"))
+        asyncio.run(ns[_FUNCTION]("p"))
+        _, body = self.rec.posts[0]
+        self.assertEqual(body["options"], {"temperature": 0.0})
+
+
+class OpenAIReasoningEffortTests(unittest.TestCase):
+    """The large model is a reasoning model behind an OpenAI-compatible server.
+
+    Its chat template accepts only xhigh, high, low and off and defaults to
+    high when the field is absent. The app used to send no reasoning control on
+    this path at all (`think: False` only exists on the Ollama body), so every
+    large call thought at high effort and spent most of its answer budget
+    before writing anything. The knob's legacy OpenAI-style aliases are
+    normalised to the template's vocabulary before they reach the body.
+    """
+
+    def setUp(self):
+        self.rec = Recorder()
+        self._saved = {}
+        for name in ("MEM_LARGE_REASONING_EFFORT", "MEM_LARGE_TEMPERATURE",
+                     "MEM_LARGE_TOP_P"):
+            self._saved[name] = os.environ.pop(name, None)
 
     def tearDown(self):
-        if self._saved is not None:
-            os.environ["MEM_LARGE_REASONING_EFFORT"] = self._saved
+        for name, value in self._saved.items():
+            if value is not None:
+                os.environ[name] = value
 
-    def _run(self, effort=None):
-        overrides = {}
+    def _run(self, effort=None, **overrides):
         if effort is not None:
             overrides["LARGE_REASONING_EFFORT"] = effort
         ns = _load(self.rec, _openai_ok(), **overrides)
@@ -532,6 +586,38 @@ class OpenAIReasoningEffortTests(unittest.TestCase):
         """The off switch: an operator can omit the field entirely."""
         _, body = self._run(effort="")
         self.assertNotIn("reasoning_effort", body)
+
+    def test_the_templates_vocabulary_is_enforced(self):
+        ns = _load(self.rec, _openai_ok())
+        normalize = ns["_normalize_reasoning_effort"]
+        for raw, expected in (
+            ("none", "off"), ("off", "off"), ("minimal", "low"),
+            ("low", "low"), ("medium", "low"), ("high", "high"),
+            ("xhigh", "xhigh"), ("max", "xhigh"), ("bogus", ""),
+            ("", ""), (None, ""),
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(normalize(raw), expected)
+
+    def test_sampling_is_left_to_the_server_when_no_knob_is_set(self):
+        """Strata applies the model's default_generation_settings (temperature
+        1.0, top_p 0.95, top_k 20); sending a default 0.0 overrode them."""
+        _, body = self._run()
+        self.assertNotIn("temperature", body)
+        self.assertNotIn("top_p", body)
+
+    def test_explicit_sampling_knobs_are_sent(self):
+        _, body = self._run(LARGE_TEMPERATURE=0.2, LARGE_TOP_P=0.9)
+        self.assertEqual(body["temperature"], 0.2)
+        self.assertEqual(body["top_p"], 0.9)
+
+    def test_a_caller_sampling_option_wins_over_the_knob(self):
+        ns = _load(self.rec, _openai_ok(), LARGE_TEMPERATURE=0.2)
+        asyncio.run(ns[_FUNCTION]("p", provider="openai",
+                                 base_url="http://strata:8091/v1",
+                                 options={"temperature": 0.35}))
+        _, body = self.rec.posts[0]
+        self.assertEqual(body["temperature"], 0.35)
 
 
 class LlmStatsLogTests(unittest.TestCase):
@@ -1073,14 +1159,19 @@ class ExtractionDecodeGuardTests(unittest.TestCase):
                          msg="a good answer must not be reported as a loop")
 
     def test_the_first_attempt_carries_a_repeat_penalty(self):
-        """Temperature 0 alone is what looped. The penalty is the fix, so it has
-        to be on the first attempt rather than only on the retry."""
+        """The penalty is the fix for the looping decode, so it has to be on
+        the first attempt rather than only on the retry; no temperature is
+        pinned, so the model's recommended baseline (or the greedy fallback
+        when it has none) stays in force."""
         ns = _guard_ns(self.rec, _ok('["Anna Weber"]'))
         asyncio.run(ns["get_extraction_response"]("text", model="m"))
         options = self.rec.posts[0][1]["options"]
-        self.assertEqual(options["temperature"], 0.0)
+        self.assertEqual(options["temperature"], 0.0,
+                         msg="no recommendation here, so the greedy fallback")
         self.assertGreater(options["repeat_penalty"], 1.0)
         self.assertGreater(options["repeat_last_n"], 0)
+        self.assertNotIn("temperature", ns["EXTRACT_SAMPLING"],
+                         msg="the guard must not pin a temperature")
 
     # -- the three degenerate shapes production produced ------------------
     def test_an_empty_answer_is_retried(self):

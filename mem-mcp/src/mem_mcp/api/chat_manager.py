@@ -674,7 +674,6 @@ async def run_chat_job(job, *, user, message, preset, scope, history,
             system=build_system_prompt(scope, context_time),
             model=model,
             base_url=base_url,
-            options={"temperature": 0.2},
             num_predict=1200,
             timeout=_llm_timeout(),
             tools=tool_schemas(),
@@ -741,7 +740,7 @@ async def run_compact_job(job, *, user, preset, messages, gate=None, llm_factory
             job.emit({"type": "compact-progress", "part": index, "parts": len(parts)})
             call = factory(prompt=build_compact_prompt(part, summary),
                            system=COMPACT_SYSTEM_PROMPT, model=model, base_url=base_url,
-                           options={"temperature": 0.2}, num_predict=1200,
+                           num_predict=1200,
                            timeout=_llm_timeout(), label="chat-compact")
             new = (await call.run() or "").strip()
             # An empty answer from one part must not discard what earlier parts

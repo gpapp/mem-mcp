@@ -670,11 +670,14 @@ with the microphone.
 `granite3.3:2b` answered a note update with `{"error":"prediction aborted, token
 repeat limit reached"}` — HTTP 500, and the job died with it: *"Ollama returned
 HTTP 500 ..."* in the log and no note at all. That message is Ollama's own guard
-stopping a prediction that degenerated into the same token run, and the app's
-default sampling is what invites it. **Every chat call here passes
-`temperature: 0.0`**, which is right for the short JSON answers the classifier and
-the extractors want, and wrong for the one call that rewrites a long Markdown
-document: greedy decoding re-emits a heading or a bullet until the guard fires.
+stopping a prediction that degenerated into the same token run, and a greedy
+decode is what invites it. **No call site pins a temperature any more**:
+`get_llm_response` inherits the model's recommended sampling (GGUF
+`general.sampling.*` via Ollama, `default_generation_settings` on Strata) and
+falls back to greedy `temperature: 0.0` only for a model whose card recommends
+nothing (`granite3.3:2b`). Rewriting a long Markdown document is still the
+shape that loops when the decode is greedy: it re-emits a heading or a bullet
+until the guard fires.
 
 The same call then failed a second way, and it is the same diagnosis one step
 further: `content:"" done_reason:"stop" eval_count:1` after **85 s** of prompt
@@ -695,14 +698,16 @@ and must not send every operator to the deploy.
 
 Three parts, and none of them replaces the others:
 
-- **`get_llm_response` takes an `options` dict** merged over the default
-  `{"temperature": 0.0}`, caller keys winning — including temperature, or a retry
-  would be the same decode again. Every other caller is unchanged.
-- **`LIVE_SAMPLING` sends `repeat_penalty: 1.15` / `repeat_last_n: 256`** with
-  temperature left at 0, so the normal path stays reproducible and the penalty
-  only breaks the tie the loop needs broken. `LIVE_SAMPLING_RETRY` is *stronger
-  and narrower* — penalty 1.4 over 64 tokens, temperature 0.35, `top_p: 0.9` —
-  because a retry at the same settings is not a retry.
+- **`get_llm_response` takes an `options` dict** merged over the model's
+  recommended sampling (or the greedy `temperature: 0.0` fallback when the
+  model advertises none), caller keys winning — including temperature, or a
+  retry would be the same decode again. Every other caller is unchanged.
+- **`LIVE_SAMPLING` sends `repeat_penalty: 1.15` / `repeat_last_n: 256`** and
+  leaves temperature to the model's recommended settings, so the normal path
+  follows the model card and the penalty only breaks a run the decoder is
+  looping on. `LIVE_SAMPLING_RETRY` is *stronger and narrower* — penalty 1.4
+  over 64 tokens, temperature 0.35, `top_p: 0.9` — because a retry at the same
+  settings is not a retry.
 - **Exactly one retry, and only for these degenerate outcomes.** `if attempt
   or not is_repeat_abort(exc): raise` handles the abort, `if attempt: break`
   handles a second empty answer, and everything else (timeout, missing model,
@@ -1020,9 +1025,10 @@ the estimated prompt — with `MEM_LIVE_MIN_NUM_PREDICT` as a **refusal floor**,
 not a fixed budget. A selection below the floor is refused with a 400 naming the
 segment count and the estimate; the request is not attempted.
 
-Every live call sends `num_ctx = MEM_LIVE_CONTEXT_TOKENS`, so the window the
-budget is computed against is the window Ollama actually serves. The note
-endpoint was verified to accept tools and the JSON response format together
+Live calls send no `num_ctx`: the serving server owns the context window per
+model. `MEM_LIVE_CONTEXT_TOKENS` is the planning estimate the budget is computed
+against (keep it at or below the server's window), not a request parameter. The
+note endpoint was verified to accept tools and the JSON response format together
 (probe: HTTP 200 with a valid JSON answer), so the format is always passed
 rather than gated on whether tools are in use.
 

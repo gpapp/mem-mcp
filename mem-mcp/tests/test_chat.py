@@ -604,11 +604,11 @@ class JobTests(unittest.TestCase):
         kwargs = FakeCall.instances[0].kwargs
         self.assertEqual(kwargs["max_rounds"], 4)
         self.assertEqual(kwargs["label"], "chat")
-        # The window is the serving server's per-model setting: the chat sends
-        # no num_ctx (a 128K server and a 64K one each get their own window),
-        # it only asks for the sampling temperature.
-        self.assertEqual(kwargs["options"], {"temperature": 0.2})
-        self.assertNotIn("num_ctx", kwargs["options"])
+        # The serving server owns the window and the model's recommended
+        # sampling: the chat sends neither num_ctx nor a temperature override,
+        # so a 128K server and a 64K one each get their own window and their
+        # own model defaults.
+        self.assertNotIn("options", kwargs)
         self.assertEqual(kwargs["num_predict"], 1200)
         self.assertEqual(len(kwargs["tools"]), 8)
         self.assertEqual(kwargs["history_seed"], [{"role": "user", "content": "earlier"}])
@@ -755,10 +755,10 @@ class JobTests(unittest.TestCase):
 
         with mock.patch.object(chat_manager, "resolve_preset", return_value=("m", "http://m")):
             self._run_compact([{"role": "user", "content": "q" * 2000}], SummaryCall)
-        # Same rule as the chat call: the server owns the window, so the
-        # summariser must not override it with a client-side preset either.
-        self.assertEqual(captured["options"], {"temperature": 0.2})
-        self.assertNotIn("num_ctx", captured["options"])
+        # Same rule as the chat call: the server owns the window and the
+        # model's recommended sampling, so the summariser must not override
+        # either with a client-side preset.
+        self.assertNotIn("options", captured)
 
     def test_the_part_budget_reserves_the_running_summary(self):
         budgets = []
