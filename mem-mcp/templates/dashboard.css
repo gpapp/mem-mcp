@@ -604,13 +604,13 @@
     .add-fact-form { display: flex; flex-direction: column; gap: .65rem; }
     .tag-badge { display: inline-block; background: var(--primary-light); color: var(--primary); font-size: .7rem; font-weight: 600;
                 padding: .1rem .4rem; border-radius: 4px; margin-right: .3rem; margin-top: .4rem; }
-.link-badge { display: inline-flex; align-items: center; gap: 2px; background: var(--surface-2); color: var(--warning); border: 1px solid var(--warning); font-size: .7rem; font-weight: 600;
+    .link-badge { display: inline-flex; align-items: center; gap: 2px; background: var(--primary-light); color: var(--primary); border: 1px solid var(--primary); font-size: .7rem; font-weight: 600;
                   padding: .1rem .3rem; border-radius: 4px; margin-right: .3rem; margin-top: .4rem; }
     .link-badge .link-content { margin-right: 2px; }
     .link-action-btn { background: none; border: none; cursor: pointer; padding: 0; font-size: .7rem; opacity: 0.6; }
     .link-action-btn:hover { opacity: 1; }
-    .link-edit-form { display: inline-flex; align-items: center; gap: 4px; background: var(--surface-2); border: 1px solid var(--warning); padding: .2rem .4rem; border-radius: 4px; margin-right: .3rem; margin-top: .4rem; }
-    .link-edit-form input { padding: .15rem .3rem; border: 1px solid var(--warning); border-radius: 3px; font-size: .7rem; width: 100px; }
+    .link-edit-form { display: inline-flex; align-items: center; gap: 4px; background: var(--primary-light); border: 1px solid var(--primary); padding: .2rem .4rem; border-radius: 4px; margin-right: .3rem; margin-top: .4rem; }
+    .link-edit-form input { padding: .15rem .3rem; border: 1px solid var(--border-strong); border-radius: 3px; font-size: .7rem; width: 100px; }
     .link-edit-form button { background: none; border: none; cursor: pointer; padding: 0; font-size: .7rem; }
 
     /* ── Diary scope chips (inline click-to-edit) ── */
