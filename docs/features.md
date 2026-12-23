@@ -1420,6 +1420,10 @@ else in the suite notices when a sentence that carries a rule is softened or
 deleted. The tests `assertTrue(needle in text, msg=...)` rather than
 `assertIn(text)` so a failure names the rule instead of echoing the file.
 
+The chat tab cannot load any of these — skills are exposed only to MCP clients —
+so the read-side rules are distilled into its system prompt instead; see
+"Chat with your data" below for what the distillation covers.
+
 ### Diary Keyword Extraction
 Every diary save/update triggers automatic keyword extraction via the query LLM (`qwen3.5:0.8b`).
 
@@ -1613,6 +1617,24 @@ its client is refused rather than guessed. Enforcement is the agreed hybrid:
 - `stakeholder_roster` / `client_timeline` **need a client**; with none selected
   they return a note telling the user to pick one, and the model relays it.
 
+**The system prompt carries the read-side skills' learnings.** The chat has no
+skill tools — the skills are exposed only to MCP clients — so the prompt is its
+only learnable surface, and the read-side rules from
+`skills/search-and-recall.md` and `skills/vault-orientation.md` are distilled
+into it: query the index in short terms, not sentences (and shorten a weak query
+rather than rephrasing it); the record kinds and that a recording's raw
+transcript is never searchable; an empty result is a wrong query, not an empty
+vault (retry without the selected scope); a weak person search falls back to the
+first name alone plus `get_fact_neighborhood`; hits are leads — read the whole
+record before quoting it; say when nothing was found, say when the vault
+contradicts the user, and never fill a gap from general knowledge in a way that
+reads as vault content; and the gather orders (engagement questions:
+timeline → roster → targeted searches, leading with what changed; whole-vault
+questions: by question, one page). The write-side skills
+(`memory-deduplication`, `process-transcription`, `process-directory`) are
+MCP-agent workflows and stay out of the chat prompt. `test_chat.py` pins the
+additions by substring, and the clock line still appends last.
+
 **Presets, not model names.** The selector offers `tiny` / `small` / `large`,
 resolved server-side to the configured `TINY` / `SMALL` / `LARGE` model and LLM
 URL; `small` is the default, only configured presets are listed, and the browser
@@ -1662,9 +1684,14 @@ a round header); the answer keeps its 4000-char cap; a whole turn is capped at
 raised: the live loop already fills the 16332-token window with 4 tool rounds of
 6000-char results, so long conversations are compacted instead.
 
-**The meter is an estimate; the actuals come from the server.**
-`MEM_CHAT_CONTEXT_TOKENS` (16332, tracking `OLLAMA_CONTEXT_LENGTH`) is the
-window. `GET /api/chat/models` returns it as `contextTokens` plus
+**The window is the server's, per model; the meter is an estimate.**
+The chat sends no `num_ctx`: the serving server owns the context window per
+model — the OpenAI-compatible branch never carried one, and Ollama falls back
+to its configured context when the field is omitted — so a 128K server and a
+64K one each get their own window without a client-side preset.
+`MEM_CHAT_CONTEXT_TOKENS` (16332) survives as a planning estimate only: it
+budgets the compaction split and tops the meter. `GET /api/chat/models`
+returns it as `contextTokens` plus
 `overheadTokens` (system prompt and tool schemas at chars/3). The client
 estimates `overheadTokens + chars/3` over everything that would be sent -
 messages from the last marker on, content plus steps JSON - and redraws it on

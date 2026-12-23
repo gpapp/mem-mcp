@@ -416,6 +416,18 @@ class PromptAndLimitsTests(unittest.TestCase):
         empty = chat_manager.build_system_prompt(chat_manager.Scope())
         self.assertIn("whole vault", empty)
 
+    def test_system_prompt_carries_the_vault_reading_rules(self):
+        # The read-side skills' learnings, distilled into the prompt: query
+        # style, record kinds, empty-result recovery, and the no-invention
+        # reporting rule. The clock line stays last either way.
+        prompt = chat_manager.build_system_prompt(chat_manager.Scope())
+        self.assertIn("short terms, not sentences", prompt)
+        self.assertIn("raw transcript is never searchable", prompt)
+        self.assertIn("retry without the selected scope", prompt)
+        self.assertIn("first name alone", prompt)
+        self.assertIn("general knowledge", prompt)
+        self.assertIn("gather by question", prompt)
+
     def test_the_clock_line_is_appended_last_only_when_it_parses(self):
         prompt = chat_manager.build_system_prompt(
             chat_manager.Scope(), "2026-12-21T13:05:00+01:00")
@@ -592,8 +604,11 @@ class JobTests(unittest.TestCase):
         kwargs = FakeCall.instances[0].kwargs
         self.assertEqual(kwargs["max_rounds"], 4)
         self.assertEqual(kwargs["label"], "chat")
-        self.assertEqual(kwargs["options"],
-                         {"temperature": 0.2, "num_ctx": chat_manager.CHAT_CONTEXT_TOKENS})
+        # The window is the serving server's per-model setting: the chat sends
+        # no num_ctx (a 128K server and a 64K one each get their own window),
+        # it only asks for the sampling temperature.
+        self.assertEqual(kwargs["options"], {"temperature": 0.2})
+        self.assertNotIn("num_ctx", kwargs["options"])
         self.assertEqual(kwargs["num_predict"], 1200)
         self.assertEqual(len(kwargs["tools"]), 8)
         self.assertEqual(kwargs["history_seed"], [{"role": "user", "content": "earlier"}])
@@ -727,6 +742,23 @@ class JobTests(unittest.TestCase):
         self.assertIn("conversation so far:\nfirst", prompts[2])
         events = [e for e in _drain(job) if e]
         self.assertEqual(events[-2], {"type": "summary", "markdown": "last"})
+
+    def test_the_compact_call_asks_for_no_window_of_its_own(self):
+        captured = {}
+
+        class SummaryCall:
+            def __init__(self, **kwargs):
+                captured.update(kwargs)
+
+            async def run(self):
+                return "summary"
+
+        with mock.patch.object(chat_manager, "resolve_preset", return_value=("m", "http://m")):
+            self._run_compact([{"role": "user", "content": "q" * 2000}], SummaryCall)
+        # Same rule as the chat call: the server owns the window, so the
+        # summariser must not override it with a client-side preset either.
+        self.assertEqual(captured["options"], {"temperature": 0.2})
+        self.assertNotIn("num_ctx", captured["options"])
 
     def test_the_part_budget_reserves_the_running_summary(self):
         budgets = []

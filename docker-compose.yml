@@ -154,6 +154,9 @@ services:
       # tokens, leaving 7,531 to write with against a measured 5,657.
       - MEM_MERGE_MIN_NUM_PREDICT=${MEM_MERGE_MIN_NUM_PREDICT:-3000}
       - MEM_MERGE_CONTEXT_TOKENS=${MEM_MERGE_CONTEXT_TOKENS:-16332}
+      # Chat sends no num_ctx: the serving server owns the window per model
+      # (strata 128K, the Ollama QAT 64K). This is only the client-side
+      # planning estimate for the compaction split and the meter ceiling.
       - MEM_CHAT_CONTEXT_TOKENS=${MEM_CHAT_CONTEXT_TOKENS:-16332}
       - MEM_MERGE_MAX_CLUSTER=${MEM_MERGE_MAX_CLUSTER:-12}
 
