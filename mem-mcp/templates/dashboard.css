@@ -4,19 +4,19 @@
       /* Semantic color tokens, light values. Component rules below read
          colors from these names only; the dark block redefines the same
          set, so a token added to one block must be added to both. */
-      --bg: #f8fafc;
+      --bg: #f7f9f9;
       --surface: #ffffff;
-      --surface-2: #f1f5f9;
-      --border: #e5e7eb;
-      --border-strong: #cbd5e1;
-      --text: #111827;
-      --muted: #6b7280;
-      --primary: #4f46e5;
-      --primary-soft: #eef2ff;
+      --surface-2: #f1f5f4;
+      --border: #e2e8e7;
+      --border-strong: #c9d5d3;
+      --text: #16201f;
+      --muted: #5f706e;
+      --primary: #0f766e;
+      --primary-soft: #edf9f7;
       --on-primary: #ffffff;
       --on-primary-soft: rgba(255,255,255,.15);
-      --accent: #6366f1;
-      --accent-soft: rgba(99,102,241,.12);
+      --accent: #0f766e;
+      --accent-soft: rgba(15,118,110,.10);
       --danger: #ef4444;
       --danger-soft: #fef2f2;
       --success: #10b981;
@@ -26,7 +26,7 @@
          sit at ~2.3:1/~2.9:1. These clear 4.5:1. */
       --success-ink: #047857;
       --warning-ink: #92400e;
-      --focus-ring: rgba(79,70,229,.4);
+      --focus-ring: rgba(15,118,110,.35);
       --overlay: rgba(0,0,0,.45);
       --inverse-bg: #1f2937;
       --inverse-text: #f3f4f6;
@@ -34,8 +34,8 @@
          graph.js reads these back through getComputedStyle. Edges read
          --muted and labels --text (both readable on --surface in either
          theme); diary nodes need their own pair. */
-      --graph-diary-bg: #fbbf24;
-      --graph-diary-border: #b45309;
+      --graph-diary-bg: #ccfbf1;
+      --graph-diary-border: #0f766e;
 
       /* Shape and motion. */
       --radius-sm: 6px;
@@ -49,7 +49,7 @@
       /* Aliases kept for styles that predate the token set (chat.css
          reuses these names); new rules use the tokens above. */
       --primary-light: var(--primary-soft);
-      --primary-dark: #3730a3;
+      --primary-dark: #115e59;
       --danger-light: var(--danger-soft);
       --radius: var(--radius-md);
     }
@@ -57,34 +57,34 @@
     [data-theme="dark"] {
       color-scheme: dark;
 
-      --bg: #141418;
-      --surface: #1d1d24;
-      --surface-2: #26262f;
-      --border: #34343f;
-      --border-strong: #4b4b58;
-      --text: #ece9e2;
-      --muted: #a1a1aa;
-      --primary: #818cf8;
-      --primary-soft: #2a2a45;
-      --on-primary: #14142b;
+      --bg: #121717;
+      --surface: #1a2120;
+      --surface-2: #232c2b;
+      --border: #334141;
+      --border-strong: #4a5c5b;
+      --text: #e8eeee;
+      --muted: #9aaaa8;
+      --primary: #2dd4bf;
+      --primary-soft: #16302d;
+      --on-primary: #04201d;
       --on-primary-soft: rgba(255,255,255,.15);
-      --accent: #a5b4fc;
-      --accent-soft: rgba(165,180,252,.16);
+      --accent: #2dd4bf;
+      --accent-soft: rgba(45,212,191,.14);
       --danger: #f87171;
       --danger-soft: #3a2020;
       --success: #34d399;
       --warning: #fbbf24;
       --success-ink: #34d399;
       --warning-ink: #fbbf24;
-      --focus-ring: rgba(129,140,248,.55);
+      --focus-ring: rgba(45,212,191,.45);
       --overlay: rgba(0,0,0,.62);
       /* The toast is the page inverted, and in dark that means a surface
          *lifted* off the charcoal page, not a darker one: #0b0b10 sat below
          --bg and the toast sank into the background. */
       --inverse-bg: #3f3f4a;
       --inverse-text: #e5e7eb;
-      --graph-diary-bg: #fbbf24;
-      --graph-diary-border: #f59e0b;
+      --graph-diary-bg: #134e4a;
+      --graph-diary-border: #5eead4;
 
       --radius-sm: 6px;
       --radius-md: 8px;
@@ -95,7 +95,7 @@
       --dur: .12s;
 
       --primary-light: var(--primary-soft);
-      --primary-dark: #6366f1;
+      --primary-dark: #14b8a6;
       --danger-light: var(--danger-soft);
       --radius: var(--radius-md);
     }
