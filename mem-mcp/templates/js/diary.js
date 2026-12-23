@@ -9,6 +9,7 @@
         diaryMonthYear = null; // reset to current month only if not loaded from state
       }
       document.getElementById('diary-search-input').value = diarySearchQuery;
+      _applyDiaryPanelState();
       renderDiaryMonthPager();
       renderDiarySidebar();
       renderGraphCategorySidebar();
@@ -23,9 +24,31 @@
 
   let diarySearchTimer = null;
 
+  function _diaryPanelSearching() {
+    const input = document.getElementById('diary-search-input');
+    return !!(input && input.value.trim());
+  }
+
+  function _applyDiaryPanelState() {
+    const page = document.getElementById('page-diary');
+    if (!page) return;
+    if (diaryPanelOpen === null) diaryPanelOpen = !_navIsMobile();
+    page.classList.toggle('panel-collapsed', !diaryPanelOpen);
+    page.classList.toggle('search-active', _diaryPanelSearching());
+    const toggle = document.getElementById('diary-panel-toggle');
+    if (toggle) toggle.setAttribute('aria-expanded', diaryPanelOpen ? 'true' : 'false');
+  }
+
+  function toggleDiaryPanel() {
+    if (diaryPanelOpen === null) diaryPanelOpen = !_navIsMobile();
+    diaryPanelOpen = !diaryPanelOpen;
+    _applyDiaryPanelState();
+  }
+
   function onDiarySearch(q) {
     clearTimeout(diarySearchTimer);
     diarySearchQuery = q.trim();
+    _applyDiaryPanelState();
     saveSessionState();
     if (!diarySearchQuery) {
       renderDiaryMonthPager();

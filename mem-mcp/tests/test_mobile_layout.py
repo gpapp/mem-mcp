@@ -2244,5 +2244,72 @@ class MobilePolishTests(unittest.TestCase):
                                 "a short landscape phone undercuts the textarea's inline floor")
 
 
+class CollapsiblePanelsTests(unittest.TestCase):
+    """The memories and diary filter panels collapse behind a twistie.
+
+    On a phone the stacked filters and calendar take most of the screen, so
+    the twistie leaves just the search box; a live search still shows its
+    results list. On desktop the panels start open.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cls.base = _declarations(_base_css())
+
+    def test_memories_search_has_the_native_clear(self):
+        tag = re.search(r'<input[^>]*id="search-query"[^>]*>', SOURCE)
+        self.assertIsNotNone(tag)
+        self.assertIn('type="search"', tag.group(0),
+                      "memories search needs type=search like diary for the clear button")
+
+    def test_both_panels_have_a_twistie_toggle(self):
+        for control, handler in (("memories-panel-toggle", "toggleMemoriesPanel()"),
+                                 ("diary-panel-toggle", "toggleDiaryPanel()")):
+            with self.subTest(control=control):
+                found = re.search(r'<button[^>]*id="' + control + r'"[^>]*>', SOURCE)
+                self.assertIsNotNone(found, f"no twistie button {control}")
+                tag = found.group(0)
+                self.assertIn('class="twistie"', tag)
+                self.assertIn('aria-expanded="true"', tag)
+                self.assertIn('onclick="' + handler + '"', tag)
+        header = re.search(r'class="diary-sidebar-header".*?</div>', SOURCE, re.S)
+        self.assertIsNotNone(header)
+        self.assertIn("diary-panel-toggle", header.group(0),
+                      "the diary twistie belongs in the Calendar header")
+
+    def test_collapsed_memories_hides_filters_and_list_but_not_search(self):
+        for selector in ("#page-memories.panel-collapsed .memories-sidebar",
+                         "#page-memories.panel-collapsed #sort-order",
+                         "#page-memories.panel-collapsed #alphabet-filter",
+                         "#page-memories.panel-collapsed #memories-list"):
+            with self.subTest(selector=selector):
+                self.assertIn("display: none", _decls(self.base, selector))
+        self.assertIn("display: block", _decls(
+            self.base, "#page-memories.panel-collapsed.search-active #memories-list"))
+
+    def test_collapsed_diary_hides_calendar_and_list_but_not_search(self):
+        for selector in ("#page-diary.panel-collapsed .diary-month-pager",
+                         "#page-diary.panel-collapsed .diary-month-dates",
+                         "#page-diary.panel-collapsed .diary-list-col"):
+            with self.subTest(selector=selector):
+                self.assertIn("display: none", _decls(self.base, selector))
+        self.assertIn("display: flex", _decls(
+            self.base, "#page-diary.panel-collapsed.search-active .diary-list-col"))
+
+    def test_the_twistie_turns_when_expanded(self):
+        merged = _decls(self.base, '.twistie[aria-expanded="true"] .twistie-arrow')
+        self.assertIn("rotate(90deg)", merged)
+
+    def test_the_panel_toggles_and_default_are_wired(self):
+        fact_pane = source_lookup.read("templates/js/fact_pane.js")
+        diary = source_lookup.read("templates/js/diary.js")
+        self.assertIn("function toggleMemoriesPanel(", fact_pane)
+        self.assertIn("function toggleDiaryPanel(", diary)
+        self.assertIn("panel-collapsed", fact_pane)
+        self.assertIn("panel-collapsed", diary)
+        self.assertIn("_navIsMobile()", fact_pane)
+        self.assertIn("_navIsMobile()", diary)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -266,6 +266,10 @@
   }
   let lastSortOrder = 'alphabetical';
   let lastSearchQuery = '';
+  // Filter-panel twisties: null means "use the device default" (collapsed on
+  // a phone, open on desktop), applied lazily by the panel's own script.
+  let memoriesPanelOpen = null;
+  let diaryPanelOpen = null;
   let activeTab = 'memories';
   // Which Service sub-tab is open. Persisted alongside activeTab for the same
   // reason: an admin who is mid-repair when the browser closes should come back
@@ -846,6 +850,8 @@
 
   function init() {
     initSidebar();
+    _applyMemoriesPanelState();
+    _applyDiaryPanelState();
     loadMemories();
     loadDiary();
     loadWhoami();

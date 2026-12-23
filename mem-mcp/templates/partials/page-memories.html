@@ -11,7 +11,7 @@
     <div class="memories-list-col">
       <div class="search-row" style="margin-bottom:0;">
         <div class="search-input-wrapper" style="flex:1;">
-          <input type="text" id="search-query" class="search-input" placeholder="Search…" oninput="renderMemories()">
+          <input type="search" id="search-query" class="search-input" placeholder="Search…" oninput="renderMemories()" autocomplete="off">
         </div>
         <select id="sort-order" class="sort-select" onchange="renderMemories()">
           <option value="newest">Newest</option>
@@ -20,7 +20,12 @@
           <option value="category">Category</option>
         </select>
       </div>
-      <div id="alphabet-filter" class="alphabet-filter" style="margin:.4rem 0;"></div>
+      <div class="alphabet-row">
+        <button type="button" id="memories-panel-toggle" class="twistie" aria-expanded="true"
+                aria-controls="sort-order alphabet-filter memories-list"
+                onclick="toggleMemoriesPanel()"><span class="twistie-arrow" aria-hidden="true">▸</span><span>abc</span></button>
+        <div id="alphabet-filter" class="alphabet-filter" style="margin:.4rem 0;"></div>
+      </div>
       <div id="memories-list" class="memories-list-scroll"></div>
     </div>
 

@@ -854,9 +854,35 @@
     .search-input-wrapper i { position: absolute; left: .7rem; top: 50%; transform: translateY(-50%); color: var(--muted); }
     .search-input { padding-left: 1.2rem; }
 
+    .alphabet-row { display: flex; align-items: flex-start; gap: .4rem; }
+    .alphabet-row .alphabet-filter { flex: 1; min-width: 0; }
     .alphabet-filter {
       display: flex; flex-wrap: wrap; gap: 4px; margin: 0.75rem 0;
     }
+    /* Twisties: the caret that opens/closes a panel's filters. The arrow is
+       text so it inherits the button ink; rotating it on aria-expanded keeps
+       the open state visible without swapping glyphs. */
+    .twistie { display: inline-flex; align-items: center; gap: .3rem;
+      padding: .15rem .3rem; border: none; background: none;
+      color: var(--muted); font: inherit; font-size: .72rem; font-weight: 700;
+      text-transform: uppercase; letter-spacing: .03em; cursor: pointer;
+      border-radius: var(--radius-sm); white-space: nowrap; }
+    .twistie:hover { color: var(--text); background: var(--bg); }
+    .twistie:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+    .twistie-arrow { display: inline-block; transition: transform var(--dur) var(--ease); }
+    .twistie[aria-expanded="true"] .twistie-arrow { transform: rotate(90deg); }
+    .diary-sidebar-header .twistie { padding: 0; }
+    /* Collapsed panels leave the search box as the whole working area; a
+       live search still shows its results list so hits remain reachable. */
+    #page-memories.panel-collapsed .memories-sidebar,
+    #page-memories.panel-collapsed #sort-order,
+    #page-memories.panel-collapsed #alphabet-filter,
+    #page-memories.panel-collapsed #memories-list { display: none; }
+    #page-memories.panel-collapsed.search-active #memories-list { display: block; }
+    #page-diary.panel-collapsed .diary-month-pager,
+    #page-diary.panel-collapsed .diary-month-dates,
+    #page-diary.panel-collapsed .diary-list-col { display: none; }
+    #page-diary.panel-collapsed.search-active .diary-list-col { display: flex; }
     .alpha-btn {
       width: 28px; height: 28px; border: 1px solid var(--border);
       border-radius: 4px; background: var(--bg); color: var(--muted);
