@@ -2195,6 +2195,29 @@ class MobilePolishTests(unittest.TestCase):
         self.assertIn("margin-left: auto", _decls(block, "#chat-send"),
                       "Send must sit at the end of the button row")
 
+    def test_the_mobile_bottom_bar_items_can_shrink(self):
+        # The tabs are nowrap flex children with no min-width, so their
+        # min-content width can push the fixed bar wider than the viewport.
+        block = _declarations(_media_block(900))
+        _assert_declares(self, block, ".bottombar .nav-item", "min-width: 0",
+                         "a nowrap tab without min-width widens the fixed bar")
+
+    def test_the_search_row_input_can_shrink(self):
+        # A flex child's automatic minimum width is its min-content width;
+        # without min-width: 0 the search input and sort select overflow on
+        # a narrow phone and widen the layout viewport.
+        base = _declarations(_base_css())
+        _assert_declares(self, base, ".search-input-wrapper", "min-width: 0",
+                         "the search row overflows when the wrapper cannot shrink")
+
+    def test_the_actions_register_scrolls_sideways(self):
+        # The register is a real table with nowrap cells and no scroll
+        # wrapper, so it widens the page on a phone unless its own list box
+        # absorbs the overflow.
+        base = _declarations(_base_css())
+        _assert_declares(self, base, ".actions-list", "overflow-x: auto",
+                         "the wide register table widens the layout viewport")
+
     def test_the_diary_editor_gets_the_width_on_a_phone(self):
         # 1.5rem of card padding on a 360px phone leaves the editor narrower
         # than the list it was opened from, and the 250px inline textarea is

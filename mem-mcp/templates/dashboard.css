@@ -708,7 +708,7 @@
     /* The register table (Actions tab) and the compact register rows (client
        panel) are rendered by briefing_actions.js; these classes are the
        renderer's whole visual contract, so no inline style is needed there. */
-    .actions-list { min-width: 0; }
+    .actions-list { min-width: 0; overflow-x: auto; }
     .actions-register { width: 100%; border-collapse: collapse; font-size: .85rem; }
     .actions-register th, .actions-register td { padding: .4rem .5rem; }
     .actions-register th { color: var(--muted); font-size: .7rem; font-weight: 700;
@@ -850,7 +850,7 @@
     .chip.active { background: var(--primary-soft); color: var(--primary); border-color: var(--primary); }
 
     .search-row { display: flex; gap: .75rem; margin-bottom: 1rem; align-items: center; }
-    .search-input-wrapper { position: relative; flex: 1; }
+    .search-input-wrapper { position: relative; flex: 1; min-width: 0; }
     .search-input-wrapper i { position: absolute; left: .7rem; top: 50%; transform: translateY(-50%); color: var(--muted); }
     .search-input { padding-left: 1.2rem; }
 
@@ -1312,7 +1312,7 @@
       /* Four tabs plus More share the width: each is an equal column with a
          stacked label, never a wrapping two-line target. */
       .bottombar .nav-item {
-        flex: 1 1 0; flex-direction: column; gap: .1rem;
+        flex: 1 1 0; min-width: 0; flex-direction: column; gap: .1rem;
         justify-content: center; text-align: center;
         font-size: .68rem; min-height: 44px; margin: 0; padding: .3rem .15rem;
         white-space: nowrap;
