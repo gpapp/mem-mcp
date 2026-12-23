@@ -1349,6 +1349,9 @@
       }
       .setup-index-link { flex-shrink: 0; white-space: nowrap; }
       .setup-section { scroll-margin-top: 4.5rem; }
+      /* The MCP command line is far wider than a phone: wrap it inside the
+         block instead of making the reader scroll sideways. */
+      pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 
       .memories-layout, .diary-layout, .graph-layout,
       .clients-layout, .actions-layout {

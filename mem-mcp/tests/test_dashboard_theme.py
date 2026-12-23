@@ -1324,6 +1324,11 @@ class StandalonePagesTest(unittest.TestCase):
                 self.assertNotIn("🧠", page,
                                  f"{rel} still contains the brain emoji")
 
+    def test_landing_command_lines_wrap_on_a_narrow_screen(self):
+        landing = source_lookup.read("templates/landing.html")
+        self.assertIn("white-space: pre-wrap", landing)
+        self.assertIn("overflow-wrap: anywhere", landing)
+
     def test_the_favicon_matches_the_teal_theme(self):
         favicon = source_lookup.read("templates/favicon.svg")
         self.assertIn("#0f766e", favicon.lower())

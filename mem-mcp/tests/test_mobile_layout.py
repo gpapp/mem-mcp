@@ -2210,6 +2210,16 @@ class MobilePolishTests(unittest.TestCase):
         _assert_declares(self, base, ".search-input-wrapper", "min-width: 0",
                          "the search row overflows when the wrapper cannot shrink")
 
+    def test_setup_command_lines_wrap_on_a_phone(self):
+        # The MCP command line is far wider than a phone screen. The <pre>
+        # must wrap its own content rather than leave the reader scrolling
+        # sideways inside the block (or, worse, the page).
+        block = _declarations(_media_block(900))
+        _assert_declares(self, block, "pre", "white-space: pre-wrap",
+                         "a long command line must wrap inside the block")
+        _assert_declares(self, block, "pre", "overflow-wrap: anywhere",
+                         "an unbroken token must still break inside the block")
+
     def test_the_actions_register_scrolls_sideways(self):
         # The register is a real table with nowrap cells and no scroll
         # wrapper, so it widens the page on a phone unless its own list box
