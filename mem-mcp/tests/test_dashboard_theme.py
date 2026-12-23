@@ -1297,5 +1297,43 @@ class EmptyStateTest(unittest.TestCase):
             "the empty state is still copied ad hoc instead of shared")
 
 
+class StandalonePagesTest(unittest.TestCase):
+    """The landing and share pages carry their own inline palette.
+
+    They are exempt from the token checks (they predate the theme), which is
+    exactly why their indigo drifted unnoticed when the dashboard went teal.
+    """
+
+    STANDALONE = ("templates/landing.html", "templates/share.html")
+
+    def test_standalone_pages_use_the_teal_primary(self):
+        for rel in self.STANDALONE:
+            with self.subTest(page=rel):
+                page = source_lookup.read(rel)
+                self.assertIn("#0f766e", page.lower(),
+                              f"{rel} is still on the old indigo palette")
+                self.assertNotIn("#4f46e5", page.lower(),
+                                 f"{rel} still declares the old indigo primary")
+
+    def test_standalone_pages_use_the_vault_mark(self):
+        for rel in self.STANDALONE:
+            with self.subTest(page=rel):
+                page = source_lookup.read(rel)
+                self.assertIn('class="brand-mark"', page,
+                              f"{rel} still shows the brain emoji instead of the mark")
+                self.assertNotIn("🧠", page,
+                                 f"{rel} still contains the brain emoji")
+
+    def test_the_favicon_matches_the_teal_theme(self):
+        favicon = source_lookup.read("templates/favicon.svg")
+        self.assertIn("#0f766e", favicon.lower())
+        self.assertNotIn("#4f46e5", favicon.lower())
+
+    def test_the_dashboard_brand_drops_the_brain_emoji(self):
+        self.assertNotIn("🧠", PAGE)
+        self.assertEqual(PAGE.count('class="brand-mark"'), 2,
+                         "sidebar and topbar brand links must both carry the mark")
+
+
 if __name__ == "__main__":
     unittest.main()

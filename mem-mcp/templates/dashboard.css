@@ -122,10 +122,12 @@
     }
     .sidebar-head { display: flex; align-items: center; gap: .5rem;
                     padding: .9rem 1rem; border-bottom: 1px solid var(--border); }
-    .brand { flex: 1; min-width: 0; font-size: 1.05rem; font-weight: 700;
+    .brand { flex: 1; min-width: 0; display: inline-flex; align-items: center;
+             gap: .45rem; font-size: 1.05rem; font-weight: 700;
              letter-spacing: -.3px; color: var(--text); text-decoration: none;
              white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .brand:hover { color: var(--primary); }
+    .brand-mark { width: 1.35em; height: 1.35em; flex: none; color: var(--primary); }
     .icon-btn { display: inline-flex; align-items: center; justify-content: center;
                 min-width: 2rem; min-height: 2rem;
                 border: none; background: none; color: var(--muted); cursor: pointer;
