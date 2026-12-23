@@ -19,10 +19,15 @@ every result carries fields that decide whether you may act on it.
 |---|---|
 | a fact — a person, a technology, a tool, a client, a project | `search_facts` |
 | a meeting — what was discussed, decided, promised | `diary_search_entries` |
+| the full content of a known fact | `get_fact` |
+| the full content/body of a known diary entry | `get_diary_entry` |
+| what is connected to a fact | `get_fact_neighborhood` |
 
-Neither is a search engine over prose. Facts are short, named statements. Diary
-entries are meeting write-ups keyed by date. Choose by *what kind of thing you
-are looking for*, not by which tool sounds more general.
+Search tools find records; the `get_*` tools fetch one record by its `id` when
+you need the full details. Neither search tool is a search engine over prose.
+Facts are short, named statements. Diary entries are meeting write-ups keyed by
+date. Choose by *what kind of thing you are looking for*, not by which tool
+sounds more general.
 
 ## Query the Index, Not the Conversation
 
@@ -109,9 +114,29 @@ chunk, all sharing the record's own id. **A hit is always the whole record**, no
 the fragment that matched — the text you get back is complete, so do not assume
 you are reading an excerpt, and do not join two hits that share an id.
 
-Diary results carry `mentions` (people linked to the entry), `keywords`, and the
-resolved `clientName`/`contextName`. Those fields are the entry's own links, not
-inferences drawn from the query.
+`diary_search_entries` returns a capped content **preview** (a lead, not the
+full body) so you can judge relevance without flooding context. `list_diary_entries`
+returns identity/metadata only. Diary results carry `mentions` (people linked to
+the entry), `keywords`, and the resolved `clientName`/`contextName`. Those fields
+are the entry's own links, not inferences drawn from the query.
+
+## Fetch Full Details by Id
+
+When you have a record id and need the actual content, use the get tools — do
+not re-search and hope the same hit comes back:
+
+- `get_fact(factId, ...)` — full fact text plus metadata. Use it when you have
+  a fact id from `get_fact_neighborhood`, a link, or any other source;
+  `search_facts` already returns full fact text, so re-fetching a search hit is
+  only needed when you want to page through a very long fact.
+- `get_diary_entry(entryId, ...)` — full diary body plus metadata. Use it after
+  `diary_search_entries` (preview only) or `list_diary_entries` (no body)
+  whenever you need the actual entry.
+
+Both get tools window long content by character offset (MCP: `from_char`/`to_char`;
+chat: `from`/`to`; default 4000 chars). When a result includes `next_from` (or
+the continuation note names a next offset), read on from that offset until there
+is no more.
 
 ## Reporting What You Found
 

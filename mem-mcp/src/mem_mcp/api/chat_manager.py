@@ -278,7 +278,8 @@ CHAT_TOOLS = {
     "search_facts": ChatTool(
         name="search_facts",
         description=("Search memory records (facts) by meaning. The server applies the "
-                     "selected client and project: they are prioritised, never excluded."),
+                     "selected client and project: they are prioritised, never excluded. "
+                     "Use get_fact(id) to fetch a known fact's full details by id."),
         parameters={
             "type": "object",
             "properties": {
@@ -308,7 +309,8 @@ CHAT_TOOLS = {
     "list_diary_entries": ChatTool(
         name="list_diary_entries",
         description=("List diary entries in a time range (default: the last 30 days), newest first. "
-                     "Only entries inside the selected scope are returned when a scope is selected."),
+                     "Only entries inside the selected scope are returned when a scope is selected. "
+                     "Returns ids/metadata, not bodies - use get_diary_entry(id) to fetch an entry's full details."),
         parameters={
             "type": "object",
             "properties": {
@@ -334,7 +336,8 @@ CHAT_TOOLS = {
     ),
     "get_fact": ChatTool(
         name="get_fact",
-        description=("Read one fact by id: its content and metadata as Markdown. "
+        description=("Fetch one fact by id for full details: its content and metadata as Markdown. "
+                     "Use this when you have a fact id (from search_facts or get_fact_neighborhood). "
                      "Long content is windowed with from/to character offsets."),
         parameters={
             "type": "object",
@@ -349,7 +352,8 @@ CHAT_TOOLS = {
     ),
     "get_diary_entry": ChatTool(
         name="get_diary_entry",
-        description=("Read one diary entry by id: content and metadata as Markdown. "
+        description=("Fetch one diary entry by id for full details: content and metadata as Markdown. "
+                     "Use this when you have an entry id (from diary_search_entries or list_diary_entries). "
                      "Long content is windowed with from/to character offsets."),
         parameters={
             "type": "object",

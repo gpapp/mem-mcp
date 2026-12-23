@@ -201,7 +201,7 @@ async def search_facts(query: str, category: Optional[str] = None, limit: int = 
         after/before: inclusive ISO date/datetime bounds; date-only covers whole day; records with no date are outside any window.
         person: mention filter; resolves to stored People record first, else literal string.
 
-    Returns: Markdown results; scope tier shown as assigned/relevant/inferred. If nothing confirmed for a name, add the fact rather than editing an unconfirmed match. Call `list_clients` for exact spellings."""
+    Returns: Markdown results; scope tier shown as assigned/relevant/inferred. If nothing confirmed for a name, add the fact rather than editing an unconfirmed match. Call `list_clients` for exact spellings. To fetch a known fact by id for full details (or page through a very long one), use `get_fact`."""
     facts = await mem.db_search_memories(query, _current_user(), limit, category, top_p, client, context, after=after, before=before, person=person)
     if names_only:
         return "\n".join(f.get("name", "") or f.get("text", "")[:50] for f in facts if f.get("name") and not f.get("weak"))
@@ -290,10 +290,10 @@ def _window_content(content: str, from_char: Optional[int], to_char: Optional[in
 @mcp.tool()
 @monitor_mcp_tool("get_fact", context_provider=_current_user)
 async def get_fact(factId: str, from_char: Optional[int] = None, to_char: Optional[int] = None):
-    """Read one fact by id, including its full text.
+    """Fetch one fact by id for full details, including its full text.
 
-    Use this when you already know the fact id (from search_facts or a link) and
-    need the actual content. Metadata is returned in full; the text is windowed.
+    Use this when you already know the fact id (from search_facts, get_fact_neighborhood,
+    or a link) and need the actual content. Metadata is returned in full; the text is windowed.
 
     Args:
         factId: fact id.
@@ -474,14 +474,14 @@ async def diary_search_entries(query: str, limit: int = 3, top_p: float = 0.4, c
         after/before: inclusive ISO date/datetime; date-only covers whole day.
         person: mention filter by person name.
 
-    Returns: entries with id, timestamp, date, name, content (a preview - the body is capped, never returned whole), score, mentions, keywords, clientName, clientId, contextName, contextId, metadata, scopeStrength, scope. Use `id` with diary_delete_entry or diary_save_entry."""
+    Returns: entries with id, timestamp, date, name, content (a preview - the body is capped, never returned whole), score, mentions, keywords, clientName, clientId, contextName, contextId, metadata, scopeStrength, scope. Use `get_diary_entry(id)` to fetch the full body by id; use `id` with diary_delete_entry or diary_save_entry."""
     return await mem.db_search_diary(query, _current_user(), limit, top_p, client, context, after=after, before=before, person=person)
 
 
 @mcp.tool()
 @monitor_mcp_tool("get_diary_entry", context_provider=_current_user)
 async def get_diary_entry(entryId: str, from_char: Optional[int] = None, to_char: Optional[int] = None):
-    """Read one diary entry by id, including its full content.
+    """Fetch one diary entry by id for full details, including its full content/body.
 
     Use this when you already know the entry id (from diary_search_entries or
     list_diary_entries) and need the actual body. Metadata is returned in full;
@@ -518,7 +518,7 @@ async def list_diary_entries(fromTs: Optional[str] = None, toTs: Optional[str] =
         fromTs: ISO-8601 start (default 30 days ago).
         toTs: ISO-8601 end (default now).
 
-    Returns: list of {id, timestamp, name, original_file, client, context}. `client`/`context` are stored spellings (null when unclassified/generic - a real outcome) and can be passed back to diary_save_entry. Entries are keyed by timestamp, not filename."""
+    Returns: list of {id, timestamp, name, original_file, client, context} (no body). `client`/`context` are stored spellings (null when unclassified/generic - a real outcome) and can be passed back to diary_save_entry. Entries are keyed by timestamp, not filename. Use `get_diary_entry(id)` to fetch an entry's full body by id."""
     return mem.db_list_diary_entries(_current_user(), fromTs, toTs)
 
 @mcp.tool()
