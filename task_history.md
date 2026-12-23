@@ -5,6 +5,66 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Chat: server-owned context window, skill learnings in the prompt
+
+**Why.** Two gaps in the chat tab. First, `chat_manager` sent
+`num_ctx=MEM_CHAT_CONTEXT_TOKENS` on every chat and compact call — one
+client-side preset for every model, wrong for at least one server: the strata
+endpoint (the `large` preset, OpenAI-compatible) runs 128K and the Ollama QAT
+model (`small`, the default) runs 64K. Second, the chat could not learn any of
+the eight exposed skills: skills are reachable only by MCP clients
+(`find_skills` / `get_skill_workflow` / `skill://` resources), and the chat's
+system prompt was the only surface it could learn from.
+
+**What shipped.** The window is the server's now: neither `run_chat_job` nor
+`run_compact_job` sends `num_ctx` (options are `{"temperature": 0.2}` only).
+The OpenAI-compatible branch never carried `options` through at all, and
+Ollama falls back to its own configured context when the field is omitted — so
+a 128K server and a 64K one each get their own window without a client-side
+preset. `CHAT_CONTEXT_TOKENS` survives as a planning estimate only: it budgets
+the compaction split and tops the meter, and its comment (and the `.env.example`
+/ `docker-compose.yml` comments) now say so. `MEM_MERGE_CONTEXT_TOKENS` and
+`MEM_LIVE_CONTEXT_TOKENS` still send `num_ctx` — their call sites are
+unchanged, and the "must stay in step with `OLLAMA_CONTEXT_LENGTH`" comment
+applies to those, not to chat.
+
+The read-side skills' learnings are distilled into the system prompt as a
+"The vault's records, and how to read them" block: the record kinds (facts,
+diary `##` sections, live notes are ordinary `Notes` facts, a recording's raw
+transcript is never searchable); query the index in short terms, not sentences,
+and shorten a weak query rather than rephrasing it; an empty result is a wrong
+query, not an empty vault — retry without the selected scope; a weak person
+search falls back to the first name alone plus `get_fact_neighborhood`; hits
+are leads — read the whole record before quoting it; say when nothing was
+found, say when the vault contradicts the user, and never fill a gap from
+general knowledge in a way that reads as vault content; and the gather orders
+(engagement questions: timeline → roster → targeted searches, leading with
+what changed; whole-vault questions: by question, one page). The write-side
+skills (`memory-deduplication`, `process-transcription`, `process-directory`)
+are MCP-agent workflows and stay out of the chat prompt. The clock line still
+appends last.
+
+Tests pin both contracts: the options assertion now requires the absence of
+`num_ctx`, a new test pins the compact call the same way, and a new test pins
+the prompt additions by substring. Docs updated: `docs/features.md` carries
+"The window is the server's, per model; the meter is an estimate." plus a
+distillation paragraph in "Chat with your data" and a cross-reference at the
+end of "Skills System".
+
+Verification: the full focused suite ran clean — 2631 tests, OK — including
+`tests.test_chat` (88) and `tests.test_env_wiring`; `py_compile` on both
+edited Python files; whitespace diff check clean. The code commit is `3b97bc8`
+and this entry moved in the finishing commit.
+
+The rediscovery-worthy detail: Ollama's `/api/show` `model_info`
+`context_length` is the **trained** maximum (131072 for the QAT model), not
+the configured runtime window — the runtime config is not queryable through
+the Ollama API at all. That is why the fix omits `num_ctx` instead of reading
+the server's setting: strata's `/v1/models` does expose `meta.n_ctx`, but
+Ollama does not, so no universal per-model query exists.
+
+---
+
 # Dashboard redesign: shell, dark mode and the page IA
 
 **Why.** The dashboard was still the tab-rail layout: eight tabs in one

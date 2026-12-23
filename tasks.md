@@ -5,8 +5,6 @@ Only open work lives here. Completed tasks move to `task_history.md` (see
 
 ---
 
-## Nothing open
-
 The consultant-facing queue written 2026-11-08 against `0d372d1` is fully
 shipped — tasks 1 to 11, each named in `task_history.md` with the commit that
 delivered it. It covered skill discovery, the read-side skill, date- and
