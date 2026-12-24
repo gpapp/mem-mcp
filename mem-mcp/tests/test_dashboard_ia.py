@@ -287,12 +287,26 @@ class ClientsMasterDetailTests(unittest.TestCase):
                 self.assertIn(name + "(", _CLIENTS_JS,
                               f"the Clients page no longer calls {name}")
 
-    def test_the_detail_renders_the_four_sections(self):
+    def test_the_detail_renders_the_tabbed_content(self):
         body = _js_function(_CLIENTS_JS, "_renderClientCard")
-        for title in ("Projects & contexts", "Sharing", "Corrections",
-                      "Danger zone"):
-            with self.subTest(title=title):
-                self.assertIn(f"<h3>{title}</h3>", body)
+        for marker in ('class="client-tabs"', 'data-tab="items"', 'data-tab="sharing"', 'data-tab="corrections"'):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, body)
+        self.assertIn("function renderClientDetail(", _CLIENTS_JS)
+
+    def test_sidebar_renders_project_rows_and_selects_them(self):
+        row = _js_function(_CLIENTS_JS, "_renderClientRow")
+        self.assertIn("client-tree-project", row)
+        self.assertIn("selectContext(", row)
+        self.assertIn("function selectContext(", _CLIENTS_JS)
+        self.assertIn("renderClientDetail(", _js_function(_CLIENTS_JS, "selectContext"))
+
+    def test_project_detail_renders_items_and_sharing_tabs(self):
+        body = _js_function(_CLIENTS_JS, "_renderContextCard")
+        for marker in ('data-tab="items"', 'data-tab="sharing"'):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, body)
+        self.assertNotIn('data-tab="corrections"', body)
 
     def test_the_detail_has_a_single_entry_point(self):
         self.assertIn("function renderClientDetail(", _CLIENTS_JS)
