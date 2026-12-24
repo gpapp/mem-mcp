@@ -311,6 +311,127 @@ EMBED_MODEL = os.getenv("MEM_EMBEDDER_MODEL", "nomic-embed-text")
 TINY_MODEL  = os.getenv("MEM_TINY_MODEL")  or "granite3.3:2b"
 SMALL_MODEL = os.getenv("MEM_SMALL_MODEL") or TINY_MODEL
 LARGE_MODEL = os.getenv("MEM_LARGE_MODEL") or SMALL_MODEL
+
+# Local LLM server directives (the server host owns the full document):
+#   input <= ~2K tokens AND closed-label classification / normalization
+#       -> Granite 3.3 2B (temperature 0.2, strict schema, validate + escalate)
+#   short context AND speed matters AND factual fidelity is not critical
+#       -> Gemma 4 E2B (temperature 1.0 / top_p 0.95 / top_k 64)
+#   long document (>8K tokens), exact numbers/names, restructuring,
+#   multi-turn conversation, or any tool use
+#       -> Qwen4-35B-A3B Compact (Strata, 128K ctx,
+#          temperature 1.0 / top_p 0.95 / top_k 20)
+#   any validation failure or low confidence
+#       -> escalate one tier up (tiny -> small -> large)
+#   irreversible actions
+#       -> always Qwen4, plus human or tool verification
+# The wrapper uses the server's own model card sampling first, then this table
+# as the fallback when a card recommends nothing (Granite 3.3 is silent), and
+# routes any tool/multi-turn/long/exact/irreversible call to the large model.
+LLM_DIRECTIVE_TIERS = ("tiny", "small", "large")
+LLM_DIRECTIVE_TINY_MAX_TOKENS = 2000
+LLM_DIRECTIVE_LARGE_MIN_TOKENS = 8000
+LLM_DIRECTIVE_CHARS_PER_TOKEN = 3
+LLM_DIRECTIVE_SAMPLING = (
+    (("granite3.3", "granite-3.3", "granite3_3"), {"temperature": 0.2}),
+    (("gemma-4-e2b", "gemma4:e2b", "gemma4-e2b"),
+     {"temperature": 1.0, "top_p": 0.95, "top_k": 64}),
+    (("qwen4", "qwen-4"), {"temperature": 1.0, "top_p": 0.95, "top_k": 20}),
+)
+
+
+def _llm_directive_sampling(model):
+    """The server directive's sampling for a model family, if it names one."""
+    name = str(model or "").lower()
+    for needles, options in LLM_DIRECTIVE_SAMPLING:
+        if any(needle in name for needle in needles):
+            return dict(options)
+    if "gemma" in name and "e2b" in name:
+        return {"temperature": 1.0, "top_p": 0.95, "top_k": 64}
+    return {}
+
+
+def estimate_llm_tokens(prompt, system="", history=None):
+    """Rough token count from characters (~3 chars/token, the merge ratio)."""
+    total = len(str(prompt or "")) + len(str(system or ""))
+    for msg in history or []:
+        if isinstance(msg, dict):
+            content = msg.get("content")
+            if isinstance(content, list):
+                for part in content:
+                    if isinstance(part, dict):
+                        total += len(str(part.get("text") or part.get("content") or ""))
+                    else:
+                        total += len(str(part))
+            else:
+                total += len(str(content or ""))
+        else:
+            total += len(str(msg))
+    if total <= 0:
+        return 0
+    return max(1, (total + LLM_DIRECTIVE_CHARS_PER_TOKEN - 1) // LLM_DIRECTIVE_CHARS_PER_TOKEN)
+
+
+def plan_llm_tier(prompt, system="", history=None, tools=None, closed_label=False,
+                  speed=False, exact=False, irreversible=False, task=""):
+    """Choose tiny/small/large for a call according to the server directives."""
+    task_name = str(task or "").strip().lower().replace("-", "_")
+    if irreversible or tools or exact or task_name in {
+        "tool", "tools", "tool_use", "restructure", "restructuring",
+        "exact", "exact_names",
+    }:
+        return "large"
+    user_turns = 0
+    for msg in history or []:
+        if isinstance(msg, dict):
+            role = str(msg.get("role") or "").lower()
+            if role in ("assistant", "tool"):
+                return "large"
+            if role == "user":
+                user_turns += 1
+    if user_turns > 1:
+        return "large"
+    tokens = estimate_llm_tokens(prompt, system, history)
+    if tokens > LLM_DIRECTIVE_LARGE_MIN_TOKENS:
+        return "large"
+    closed_task = task_name in {
+        "classification", "normalization", "normalise", "normalize",
+        "closed_label",
+    }
+    if tokens <= LLM_DIRECTIVE_TINY_MAX_TOKENS and (closed_label or closed_task):
+        return "tiny"
+    return "small"
+
+
+def next_llm_tier(tier):
+    tier = str(tier or "").strip().lower()
+    if tier == "tiny":
+        return "small"
+    if tier == "small":
+        return "large"
+    return ""
+
+
+def _llm_tier_route(tier):
+    tier = str(tier or "").strip().lower()
+    if tier == "tiny":
+        return TINY_MODEL, TINY_LLM_URL, TINY_PROVIDER, TINY_API_KEY
+    if tier == "small":
+        return SMALL_MODEL, SMALL_LLM_URL, SMALL_PROVIDER, SMALL_API_KEY
+    if tier == "large":
+        return LARGE_MODEL, LARGE_LLM_URL, LARGE_PROVIDER, LARGE_API_KEY
+    return "", "", "", ""
+
+
+def _llm_tier_of_model(model):
+    name = str(model or "")
+    if not name:
+        return ""
+    for tier, known in (("tiny", TINY_MODEL), ("small", SMALL_MODEL),
+                        ("large", LARGE_MODEL)):
+        if name == known:
+            return tier
+    return ""
 # The 4 GB card is shared with asr-mcp. Evicting the live model when recording
 # starts is what keeps the transcriber resident; the cost is a cold load at the
 # next pause. Set to 0 when the host has enough VRAM for both.
@@ -1125,10 +1246,18 @@ async def get_llm_response(prompt: str, system: str = "", model: str = "",
                            base_url: str = "",
                            provider: str = "",
                            api_key: str = "",
-                           conversation_id: str = ""):
+                           conversation_id: str = "",
+                           closed_label: bool = False,
+                           speed: bool = False,
+                           exact: bool = False,
+                           irreversible: bool = False,
+                           task: str = ""):
     """Call Ollama /api/chat and return the assistant's text response.
 
-    Uses SMALL_MODEL by default unless overridden by `model`. `base_url`
+    Uses SMALL_MODEL by default unless overridden by `model`, and applies the
+    local LLM server directives: short closed-label calls route to tiny,
+    tool/multi-turn/long/exact/irreversible calls route to large, and a model
+    whose card has no sampling uses its directive sampling fallback. `base_url`
     selects the Ollama-compatible endpoint (defaults to OLLAMA_URL / MEM_LLM_URL).
     Read timeout is LLM_TIMEOUT (MEM_LLM_TIMEOUT, default 300 s); pass `timeout`
     to shorten it for a call that sits in front of a user waiting on it.
@@ -1146,10 +1275,35 @@ async def get_llm_response(prompt: str, system: str = "", model: str = "",
     gap. An *empty* answer is logged but still returned, because callers have
     deliberate fallbacks for it.
     """
-    resolved_model = model or SMALL_MODEL
-    resolved_url = (base_url or OLLAMA_URL).rstrip("/")
-    resolved_provider = (provider or "ollama").strip().lower()
-    resolved_key = api_key or ""
+    planned_tier = plan_llm_tier(
+        prompt, system=system, history=history, tools=tools,
+        closed_label=closed_label, speed=speed, exact=exact,
+        irreversible=irreversible, task=task,
+    )
+    if model:
+        resolved_model = model
+        resolved_url = (base_url or OLLAMA_URL).rstrip("/")
+        resolved_provider = (provider or "ollama").strip().lower()
+        resolved_key = api_key or ""
+        # Hard directives win over a lower-tier explicit model, but never over
+        # a custom/unknown model id (benchmarks and tests pass those).
+        if planned_tier == "large" and resolved_model in (TINY_MODEL, SMALL_MODEL):
+            _m, _u, _p, _k = _llm_tier_route("large")
+            if _m and _m != resolved_model:
+                resolved_model = _m
+                if not base_url or base_url.rstrip("/") in {
+                    TINY_LLM_URL.rstrip("/"), SMALL_LLM_URL.rstrip("/"),
+                }:
+                    resolved_url = (_u or OLLAMA_URL).rstrip("/")
+                if not provider:
+                    resolved_provider = (_p or "ollama").strip().lower()
+                    resolved_key = resolved_key or _k
+    else:
+        _m, _u, _p, _k = _llm_tier_route(planned_tier)
+        resolved_model = _m or SMALL_MODEL
+        resolved_url = (base_url or _u or OLLAMA_URL).rstrip("/")
+        resolved_provider = (provider or _p or "ollama").strip().lower()
+        resolved_key = api_key or _k or ""
     if not provider:
         for _prov, _url, _key in ((TINY_PROVIDER, TINY_LLM_URL, TINY_API_KEY),
                                   (SMALL_PROVIDER, SMALL_LLM_URL, SMALL_API_KEY),
@@ -1175,6 +1329,8 @@ async def get_llm_response(prompt: str, system: str = "", model: str = "",
         # Ollama) instead of overriding it with a client-side preset. Models
         # that recommend nothing keep the app's greedy default.
         body_options = await _model_sampling_defaults(resolved_url, resolved_model)
+        if not body_options:
+            body_options = _llm_directive_sampling(resolved_model)
         if not body_options:
             body_options = {"temperature": 0.0}
     if options:
@@ -1265,6 +1421,9 @@ async def get_llm_response(prompt: str, system: str = "", model: str = "",
             top_p = LARGE_TOP_P
         if top_p is not None:
             openai_body["top_p"] = top_p
+        top_k = caller.get("top_k")
+        if top_k is not None:
+            openai_body["top_k"] = top_k
         max_tok = num_predict if num_predict > 0 else LARGE_MAX_TOKENS
         if max_tok and max_tok > 0:
             openai_body["max_tokens"] = max_tok
@@ -1608,6 +1767,36 @@ async def get_extraction_response(prompt: str, system: str = "", model: str = ""
             f"({len(str(answer))} chars, prompt {len(prompt)} chars) — "
             f"retrying with different sampling"
         )
+    current_model = model or SMALL_MODEL
+    tier = _llm_tier_of_model(current_model)
+    next_tier = next_llm_tier(tier)
+    if next_tier:
+        next_model, next_url, next_provider, next_key = _llm_tier_route(next_tier)
+        if next_model and next_model != current_model:
+            logger.warning(
+                f"[{tag}] validation failed after a retry on {current_model} "
+                f"({tier}) — escalating one tier to {next_model} ({next_tier})"
+            )
+            try:
+                escalated = await get_llm_response(
+                    prompt, system=system, model=next_model,
+                    num_predict=num_predict, timeout=timeout,
+                    options=EXTRACT_SAMPLING, label=tag, format=format,
+                    base_url=next_url, provider=next_provider,
+                    api_key=next_key,
+                )
+            except Exception as exc:
+                logger.warning(
+                    f"[{tag}] escalation to {next_model} failed: "
+                    f"{type(exc).__name__}: {exc}"
+                )
+            else:
+                answer = escalated
+                if acceptable(answer):
+                    logger.warning(
+                        f"[{tag}] escalation to {next_model} recovered a usable answer"
+                    )
+                    return answer
     logger.warning(
         f"[{tag}] no usable answer after a retry — this window yields nothing. "
         f"A repeated `A A A` run or an empty answer here is the decode looping, "

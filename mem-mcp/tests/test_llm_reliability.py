@@ -36,9 +36,14 @@ GUI_PY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))
 _FUNCTION = "get_llm_response"
 _HELPERS = ("_llm_excerpt", "_ollama_timing", "_ollama_failure_hint", "log_llm_stats",
             "_opt_float", "_opt_int", "_model_sampling_defaults",
-            "_normalize_reasoning_effort")
+            "_normalize_reasoning_effort", "_llm_directive_sampling",
+            "estimate_llm_tokens", "plan_llm_tier", "next_llm_tier",
+            "_llm_tier_route", "_llm_tier_of_model")
 _ASSIGNMENTS = (
     "LLM_TIMEOUT", "LLM_CONNECT_TIMEOUT", "SEARCH_LLM_TIMEOUT", "LLM_LOG_CHARS",
+    "LLM_DIRECTIVE_TIERS", "LLM_DIRECTIVE_TINY_MAX_TOKENS",
+    "LLM_DIRECTIVE_LARGE_MIN_TOKENS", "LLM_DIRECTIVE_CHARS_PER_TOKEN",
+    "LLM_DIRECTIVE_SAMPLING",
     "TINY_LLM_URL", "SMALL_LLM_URL", "LARGE_LLM_URL",
     "TINY_PROVIDER", "SMALL_PROVIDER", "LARGE_PROVIDER",
     "TINY_API_KEY", "SMALL_API_KEY", "LARGE_API_KEY",
@@ -220,7 +225,9 @@ def _load(recorder, responder, extra=(), **overrides):
         "asyncio": asyncio,
         "json": json,
         "time": _time,
+        "TINY_MODEL": "granite3.3:2b",
         "SMALL_MODEL": "qwen3.5:0.8b",
+        "LARGE_MODEL": "qwen4-35b-a3b-compact",
         "OLLAMA_URL": "http://ollama:11434",
     }
     # Defaults are not seeded here: the lifted assignments below are real
@@ -538,6 +545,151 @@ class RecommendedSamplingTests(unittest.TestCase):
         asyncio.run(ns[_FUNCTION]("p"))
         _, body = self.rec.posts[0]
         self.assertEqual(body["options"], {"temperature": 0.0})
+
+
+class LocalLlmDirectiveTests(unittest.TestCase):
+    """The server's model-routing directives, encoded in the wrapper.
+
+    Tiny Granite is for short closed-label work (temp 0.2, schema, validate and
+    escalate); small Gemma for fast short context; large Qwen4 (Strata, 128K) for
+    long documents, exact names, restructuring, multi-turn or any tool use; and
+    every validation failure escalates one tier up. Irreversible actions stay on
+    Qwen4 and need human/tool verification.
+    """
+
+    def setUp(self):
+        self.rec = Recorder()
+
+    def _ns(self, responder, **overrides):
+        return _load(self.rec, responder, **overrides)
+
+    def test_directive_sampling_is_used_when_the_card_is_silent(self):
+        cases = (
+            ("granite3.3:2b", {"temperature": 0.2}),
+            ("hf.co/google/gemma-4-E2B-it-qat-q4_0-gguf:latest",
+             {"temperature": 1.0, "top_p": 0.95, "top_k": 64}),
+            ("qwen4-35b-a3b-compact",
+             {"temperature": 1.0, "top_p": 0.95, "top_k": 20}),
+        )
+        for model, expected in cases:
+            with self.subTest(model=model):
+                self.rec = Recorder()
+                ns = self._ns(_ok("x"))
+                asyncio.run(ns[_FUNCTION]("p", model=model,
+                                         base_url="http://ollama:11434"))
+                _, body = self.rec.posts[0]
+                self.assertEqual(body["options"], expected)
+
+    def test_server_recommendation_still_wins_over_the_directive(self):
+        self.rec.model_info = {"general.sampling.temp": 0.7}
+        ns = self._ns(_ok("x"))
+        asyncio.run(ns[_FUNCTION]("p", model="granite3.3:2b"))
+        _, body = self.rec.posts[0]
+        self.assertEqual(body["options"]["temperature"], 0.7)
+
+    def test_the_routing_plan_follows_the_directives(self):
+        ns = self._ns(_ok("x"))
+        short = "Client: Acme. Project: Apollo."
+        long_text = "word " * 24000  # ~40K tokens > 8K
+        history = [{"role": "user", "content": "hi"},
+                   {"role": "assistant", "content": "hello"},
+                   {"role": "user", "content": "again"}]
+        cases = (
+            ("short closed-label classification", dict(prompt=short, closed_label=True), "tiny"),
+            ("short normalization task", dict(prompt=short, task="normalization"), "tiny"),
+            ("short speed matters", dict(prompt=short, speed=True), "small"),
+            ("short default", dict(prompt=short), "small"),
+            ("long document", dict(prompt=long_text), "large"),
+            ("exact numbers", dict(prompt=short, exact=True), "large"),
+            ("any tool use", dict(prompt=short, tools=[{"type": "function"}]), "large"),
+            ("multi-turn", dict(prompt=short, history=history), "large"),
+            ("irreversible", dict(prompt=short, irreversible=True), "large"),
+            ("long closed-label does not use tiny",
+             dict(prompt="word " * 1500, closed_label=True), "small"),
+        )
+        for name, kwargs, expected in cases:
+            with self.subTest(case=name):
+                self.assertEqual(ns["plan_llm_tier"](**kwargs), expected)
+
+    def test_escalation_is_one_tier_up(self):
+        ns = self._ns(_ok("x"))
+        self.assertEqual(ns["next_llm_tier"]("tiny"), "small")
+        self.assertEqual(ns["next_llm_tier"]("small"), "large")
+        self.assertEqual(ns["next_llm_tier"]("large"), "")
+
+    def test_a_short_closed_label_call_auto_routes_to_granite(self):
+        ns = self._ns(_ok("x"), SMALL_MODEL="gemma-4-e2b",
+                      TINY_MODEL="granite3.3:2b",
+                      LARGE_MODEL="qwen4-35b-a3b-compact",
+                      LARGE_LLM_URL="http://ollama:11434",
+                      LARGE_PROVIDER="ollama")
+        asyncio.run(ns[_FUNCTION]("Client: Acme", closed_label=True))
+        _, body = self.rec.posts[0]
+        self.assertEqual(body["model"], "granite3.3:2b")
+
+    def test_tool_use_forces_qwen4_even_from_a_small_explicit_tier(self):
+        ns = self._ns(_ok("x"), SMALL_MODEL="gemma-4-e2b",
+                      TINY_MODEL="granite3.3:2b",
+                      LARGE_MODEL="qwen4-35b-a3b-compact",
+                      LARGE_LLM_URL="http://ollama:11434",
+                      LARGE_PROVIDER="ollama")
+        asyncio.run(ns[_FUNCTION]("p", model="gemma-4-e2b",
+                                 tools=[{"type": "function", "function": {"name": "x"}}]))
+        _, body = self.rec.posts[0]
+        self.assertEqual(body["model"], "qwen4-35b-a3b-compact")
+        self.assertIn("tools", body)
+
+    def test_multi_turn_and_long_prompts_force_qwen4(self):
+        ns = self._ns(_ok("x"), SMALL_MODEL="gemma-4-e2b",
+                      TINY_MODEL="granite3.3:2b",
+                      LARGE_MODEL="qwen4-35b-a3b-compact",
+                      LARGE_LLM_URL="http://ollama:11434",
+                      LARGE_PROVIDER="ollama")
+        history = [{"role": "user", "content": "a"},
+                   {"role": "assistant", "content": "b"},
+                   {"role": "user", "content": "c"}]
+        asyncio.run(ns[_FUNCTION]("p", model="gemma-4-e2b", history=history))
+        self.assertEqual(self.rec.posts[0][1]["model"], "qwen4-35b-a3b-compact")
+        self.rec.posts.clear()
+        asyncio.run(ns[_FUNCTION]("word " * 24000, model="gemma-4-e2b"))
+        self.assertEqual(self.rec.posts[0][1]["model"], "qwen4-35b-a3b-compact")
+
+    def test_irreversible_actions_force_qwen4(self):
+        ns = self._ns(_ok("x"), SMALL_MODEL="gemma-4-e2b",
+                      TINY_MODEL="granite3.3:2b",
+                      LARGE_MODEL="qwen4-35b-a3b-compact",
+                      LARGE_LLM_URL="http://ollama:11434",
+                      LARGE_PROVIDER="ollama")
+        asyncio.run(ns[_FUNCTION]("p", model="granite3.3:2b", irreversible=True))
+        self.assertEqual(self.rec.posts[0][1]["model"], "qwen4-35b-a3b-compact")
+
+    def test_validation_failure_escalates_extraction_one_tier(self):
+        def responder(url, body, n):
+            if n < 3:
+                return FakeResponse(200, {"message": {"content": " A" * 40}})
+            return FakeResponse(200, {"message": {"content": '["Anna Weber"]'}})
+
+        ns = _guard_ns(self.rec, responder, TINY_MODEL="granite3.3:2b",
+                       SMALL_MODEL="gemma-4-e2b",
+                       LARGE_MODEL="qwen4-35b-a3b-compact",
+                       SMALL_LLM_URL="http://ollama:11434",
+                       LARGE_LLM_URL="http://ollama:11434",
+                       LARGE_PROVIDER="ollama")
+        answer = asyncio.run(ns["get_extraction_response"]("text", model="granite3.3:2b"))
+        self.assertEqual(answer, '["Anna Weber"]')
+        self.assertEqual(len(self.rec.posts), 3)
+        self.assertEqual(self.rec.posts[0][1]["model"], "granite3.3:2b")
+        self.assertEqual(self.rec.posts[-1][1]["model"], "gemma-4-e2b")
+        self.assertIn("escalat", " ".join(self.rec.warnings).lower())
+
+    def test_openai_top_k_is_passed_through_when_the_caller_sets_it(self):
+        ns = self._ns(_openai_ok())
+        asyncio.run(ns[_FUNCTION]("p", provider="openai",
+                                 base_url="http://strata:8091/v1",
+                                 model="qwen4-35b-a3b-compact",
+                                 options={"top_k": 20}))
+        _, body = self.rec.posts[0]
+        self.assertEqual(body["top_k"], 20)
 
 
 class OpenAIReasoningEffortTests(unittest.TestCase):
