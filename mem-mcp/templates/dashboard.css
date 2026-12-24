@@ -747,6 +747,13 @@
       white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .client-row-badges { display: flex; gap: .2rem; flex-shrink: 0; }
     .client-row-badges .badge { font-size: .62rem; padding: .05rem .25rem; }
+    .client-tree-projects { display: flex; flex-direction: column; gap: .05rem; padding-left: .35rem; }
+    .client-tree-project { display: flex; align-items: center; gap: .45rem;
+      padding: .35rem .5rem .35rem 1.4rem; border: 1px solid transparent;
+      border-radius: var(--radius-sm); cursor: pointer; font-size: .82rem; }
+    .client-tree-project:hover { background: var(--surface-2); }
+    .client-tree-project.selected { background: var(--primary-soft); border-color: var(--primary); }
+    .client-tree-project .client-dot { width: .45rem; height: .45rem; }
     .clients-shared { border-top: 1px solid var(--border); max-height: 32%; overflow-y: auto; }
     .clients-shared-head { display: flex; align-items: center; gap: .3rem;
       padding: .5rem .75rem .15rem; font-weight: 700; font-size: .7rem;

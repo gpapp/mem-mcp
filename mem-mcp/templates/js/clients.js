@@ -171,9 +171,19 @@
   // shows one pane at a time: selecting a row adds .detail-open, the back
   // button removes it.
   let selectedClientId = null;
+  let selectedContextId = null;
 
   function _clientById(id) {
     return (clientListCache || []).find(x => x.id === id) || null;
+  }
+
+  function _contextById(id) {
+    for (const c of (clientListCache || [])) {
+      for (const x of (c.contexts || [])) {
+        if (x.id === id) return { client: c, context: x };
+      }
+    }
+    return null;
   }
 
   function _filterClientList() {
@@ -216,12 +226,22 @@
 
   function _renderClientRow(c) {
     const on = c.effectiveActive !== false;
-    const selected = c.id === selectedClientId;
+    const selected = c.id === selectedClientId && !selectedContextId;
     const badges = [
       c.statusPinned ? '<span class="badge badge-accent" title="Status pinned">📌</span>' : '',
       c.crossClient ? '<span class="badge" title="Cross-client">cross</span>' : '',
       c.shared ? `<span class="badge badge-success" title="Shared by ${escHtml(c.owner || '')}">🔗</span>` : '',
     ].join('');
+    const ctxRows = (c.contexts || []).map(x => {
+      const xon = x.effectiveActive !== false;
+      const xselected = selectedContextId === x.id;
+      return `<div class="client-tree-project${xselected ? ' selected' : ''}"
+     data-context-id="${x.id}" data-client-id="${c.id}"
+     onclick="selectContext('${x.id}', '${c.id}')">
+  <span class="client-dot ${xon ? 'on' : 'off'}" aria-hidden="true"></span>
+  <span class="client-row-name">${escHtml(x.name)}</span>
+</div>`;
+    }).join('');
     return `<div class="client-row-group" data-name="${escHtml((c.name || '').toLowerCase())}">
       <div class="client-row${selected ? ' selected' : ''}" data-client-id="${c.id}" onclick="selectClient('${c.id}')">
         <span class="client-dot ${on ? 'on' : 'off'}" aria-hidden="true"></span>
@@ -231,6 +251,7 @@
                 onclick="event.stopPropagation(); _toggleClientMenu(this, 'client-menu-${c.id}')">${icon('menu')}</button>
       </div>
       <div class="menu" id="client-menu-${c.id}" hidden>${_clientMenuItems(c)}</div>
+      <div class="client-tree-projects">${ctxRows}</div>
     </div>`;
   }
 
@@ -464,12 +485,32 @@
     if (!c.shared) loadInlineCorrections();
   }
 
+  function selectContext(contextId, clientId) {
+    const found = _contextById(contextId);
+    if (!found) return;
+    selectedClientId = clientId || (found.client && found.client.id) || null;
+    selectedContextId = contextId;
+    document.querySelectorAll('#client-list .client-row').forEach(r => {
+      r.classList.toggle('selected', r.dataset.clientId === selectedClientId && !selectedContextId);
+    });
+    document.querySelectorAll('#client-list .client-tree-project').forEach(r => {
+      r.classList.toggle('selected', r.dataset.contextId === contextId);
+    });
+    renderClientDetail(found.client ? found.client.name : selectedClientId);
+    const layout = document.querySelector('.clients-layout');
+    if (layout) layout.classList.add('detail-open');
+  }
+
   function selectClient(id) {
     const c = _clientById(id);
     if (!c) return;
     selectedClientId = id;
+    selectedContextId = null;
     document.querySelectorAll('#client-list .client-row').forEach(r => {
       r.classList.toggle('selected', r.dataset.clientId === id);
+    });
+    document.querySelectorAll('#client-list .client-tree-project').forEach(r => {
+      r.classList.toggle('selected', false);
     });
     renderClientDetail(c.name);
     const layout = document.querySelector('.clients-layout');
