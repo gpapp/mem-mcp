@@ -1562,7 +1562,7 @@ _REWRITE = "rewrite_search_query"
 # returned something unusable" and the tests keep passing against the heuristic
 # fallback. That is how the first version of this list shipped wrong.
 _REWRITE_CONSTANTS = ("REWRITE_FILTER_ECHO_STEMS", "REWRITE_LLM_TIMEOUT_CAP_S",
-                      "SEARCH_REWRITE_SYSTEM")
+                      "SEARCH_REWRITE_SYSTEM", "SEARCH_REWRITE_JSON_SCHEMA")
 _REWRITE_HELPERS = ("_expand_query", "_is_filter_echo")
 
 
@@ -1649,11 +1649,16 @@ class RewriteSearchQueryCallSiteTests(unittest.TestCase):
         self.calls = []
         self.models = []
         self.timeouts = []
+        self.formats = []
+        self.closed_labels = []
 
-        async def _r(prompt, system="", model="", num_predict=0, timeout=0.0, base_url=""):
+        async def _r(prompt, system="", model="", num_predict=0, timeout=0.0,
+                     base_url="", format=None, closed_label=False, **kw):
             self.calls.append(prompt)
             self.models.append(model)
             self.timeouts.append(timeout)
+            self.formats.append(format)
+            self.closed_labels.append(closed_label)
             if raises is not None:
                 raise raises
             return self.ANSWER if answer is None else answer
@@ -1686,6 +1691,17 @@ class RewriteSearchQueryCallSiteTests(unittest.TestCase):
         responder = self._responder()
         self._run(cache, responder, "who is running the ai adoption wave two")
         self.assertEqual(self.models, ["stub-extract-model"])
+
+    def test_the_rewrite_passes_the_keywords_schema_and_closed_label_hint(self):
+        cache = TTLCache(ttl=900.0, max_entries=8)
+        responder = self._responder()
+        self._run(cache, responder, "who is running the ai adoption wave two")
+        schema = self.formats[0]
+        self.assertEqual(schema["type"], "object")
+        self.assertEqual(schema["required"], ["keywords"])
+        self.assertEqual(schema["properties"]["keywords"]["items"]["type"], "string")
+        self.assertTrue(self.closed_labels[0],
+                        "short keyword rewriting is closed-label work (tiny tier)")
 
     def test_the_returned_list_is_a_copy_of_the_cached_one(self):
         # Callers weight and slice the result. A shared list would let one

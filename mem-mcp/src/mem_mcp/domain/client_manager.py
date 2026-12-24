@@ -1077,6 +1077,19 @@ def db_resolve_context(name: str, client_id: str, user_id: str) -> Optional[dict
 
 _SCOPE_MATCH_SYSTEM = load_prompt("scope/match-system")
 
+# Strict closed-label schema for mapping a requested client/project to one of
+# the existing candidate names (or null when unsure). The caller still checks
+# the picked string against the candidate list: the schema constrains type,
+# not membership.
+SCOPE_MATCH_JSON_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "match": {"type": ["string", "null"]},
+    },
+    "required": ["match"],
+    "additionalProperties": False,
+}
+
 
 def _scope_match_payload(requested: str, candidates: list) -> str:
     return json.dumps({
@@ -1102,6 +1115,9 @@ async def _llm_pick_scope_name(requested: str, candidates: list, label: str) -> 
         raw = await get_llm_response(
             _scope_match_payload(requested, candidates),
             system=_SCOPE_MATCH_SYSTEM,
+            format=SCOPE_MATCH_JSON_SCHEMA,
+            closed_label=True,
+            task="classification",
         )
     except Exception as exc:  # noqa: BLE001 - a failed guess must not become a new node
         logger.warning(f"scope match for {label} {requested!r} failed: {exc}")

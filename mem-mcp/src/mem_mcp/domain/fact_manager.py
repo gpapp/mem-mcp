@@ -1189,6 +1189,19 @@ REWRITE_LLM_TIMEOUT_CAP_S = 15.0
 # site because it depends on whether a real time filter is already applied.
 SEARCH_REWRITE_SYSTEM = load_prompt("search/rewrite-system")
 
+# Ollama native JSON-schema mode for the keyword rewrite. The prompt asks for
+# {"keywords": [...]} and the parser below accepts that object only; the schema
+# makes structural drift unrepresentable (get_llm_response falls back once
+# without it if a model's sampler rejects `format`).
+SEARCH_REWRITE_JSON_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "keywords": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["keywords"],
+    "additionalProperties": False,
+}
+
 
 def _is_filter_echo(keyword: str) -> bool:
     """Whether a rewritten keyword is just the filter line read back.
@@ -1269,7 +1282,9 @@ async def rewrite_search_query(query: str, category: Optional[str] = None,
         raw = await get_llm_response(prompt, system=system, model=TINY_MODEL,
                                    base_url=TINY_LLM_URL,
                                    timeout=min(SEARCH_LLM_TIMEOUT,
-                                               REWRITE_LLM_TIMEOUT_CAP_S))
+                                               REWRITE_LLM_TIMEOUT_CAP_S),
+                                   format=SEARCH_REWRITE_JSON_SCHEMA,
+                                   closed_label=True)
         # Strip optional markdown code fences
         raw = re.sub(r"```[a-z]*\n?", "", raw).strip()
         json_match = re.search(r'\{[^{}]*"keywords"[^{}]*\}', raw, re.DOTALL)

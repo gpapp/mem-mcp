@@ -1929,10 +1929,12 @@ def _lift_scope_resolver(**stubs):
         namespace[name] = value
     for node in tree.body:
         if isinstance(node, ast.Assign) and any(
-                isinstance(t, ast.Name) and t.id == "_SCOPE_MATCH_SYSTEM"
+                isinstance(t, ast.Name) and t.id in (
+                    "_SCOPE_MATCH_SYSTEM", "SCOPE_MATCH_JSON_SCHEMA")
                 for t in node.targets):
             exec(compile(ast.get_source_segment(source, node),
-                         "client_manager.py:_SCOPE_MATCH_SYSTEM", "exec"), namespace)
+                         "client_manager.py:" + ast.unparse(node.targets[0]), "exec"),
+                 namespace)
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in (
                 "_scope_match_payload", "_llm_pick_scope_name", "resolve_write_scope"):
             exec(compile(ast.get_source_segment(source, node),
@@ -1959,9 +1961,11 @@ class _FakeLLM:
         self.answer = answer
         self.fail = fail
         self.prompts = []
+        self.kwargs = []
 
     async def __call__(self, prompt, system="", model="", **kw):
         self.prompts.append((prompt, system))
+        self.kwargs.append(dict(kw))
         if self.fail:
             raise RuntimeError("ollama is down")
         return json.dumps({"match": self.answer})
@@ -2022,6 +2026,18 @@ class WriteScopeResolutionTests(unittest.TestCase):
         out = asyncio.run(resolve("EPAM Systems", None, "alice"))
         self.assertEqual(out["clientName"], "EPAM")
         self.assertEqual(out["clientId"], "c-epam")
+
+    def test_scope_match_uses_the_strict_schema_and_closed_label_hint(self):
+        llm = _FakeLLM("EPAM")
+        resolve, _, _ = self._resolver(llm=llm)
+        asyncio.run(resolve("EPAM Systems", None, "alice"))
+        kw = llm.kwargs[0]
+        schema = kw["format"]
+        self.assertEqual(schema["type"], "object")
+        self.assertEqual(schema["required"], ["match"])
+        self.assertEqual(schema["properties"]["match"]["type"], ["string", "null"])
+        self.assertTrue(kw["closed_label"])
+        self.assertEqual(kw["task"], "classification")
 
     def test_the_llm_may_only_echo_a_name_that_already_exists(self):
         # The whole point of routing through the model is to pick among existing
