@@ -213,10 +213,14 @@
       // open detail so it never shows the previous name or status; a deleted
       // selection falls back to the list.
       const selected = selectedClientId ? _clientById(selectedClientId) : null;
+      if (selectedContextId && !_contextById(selectedContextId)) {
+        selectedContextId = null;
+      }
       if (selected) {
         renderClientDetail(selected.name);
       } else {
         selectedClientId = null;
+        selectedContextId = null;
         renderClientDetail(null);
         const layout = document.querySelector('.clients-layout');
         if (layout) layout.classList.remove('detail-open');
@@ -397,6 +401,88 @@
     if (c.shared) return '<p class="client-muted">Corrections belong to the client\'s owner.</p>';
     return `<div id="client-corrections-body" data-client-id="${c.id}">
         ${renderClientCorrections(c)}
+      </div>`;
+  }
+
+  function _contextMenuItems(ctx, c) {
+    if (ctx.shared || c.shared) {
+      return `<div class="menu-label">Shared by ${escHtml(ctx.owner || c.owner || '')}</div>
+        <div class="menu-label">${escHtml((ctx.permission || c.permission) === 'write' ? 'Read & write' : 'Read only')}</div>`;
+    }
+    const on = ctx.effectiveActive !== false;
+    return `
+      <button class="menu-item" onclick="renameContext('${ctx.id}')">${icon('edit')} Rename project</button>
+      <button class="menu-item" onclick="toggleContext('${ctx.id}', ${on ? 'false' : 'true'})">${on ? 'Deactivate project' : 'Activate project'}</button>
+      ${SHARING_ENABLED ? `<button class="menu-item" onclick="openShareDialog('context','${ctx.id}','${escHtml(ctx.name)}')">🔗 Share project</button>` : ''}
+      <div class="menu-sep"></div>
+      <button class="menu-item danger" onclick="deleteContext('${ctx.id}')">${icon('trash')} Delete project</button>`;
+  }
+
+  function _renderContextSharingSection(ctx, c) {
+    if (!SHARING_ENABLED) return '<p class="client-muted">Sharing is disabled on this server.</p>';
+    const head = (ctx.shared || c.shared)
+      ? `<p class="client-muted">Shared by ${escHtml(ctx.owner || c.owner || '')} (${escHtml((ctx.permission || c.permission) === 'write' ? 'read & write' : 'read only')}).</p>`
+      : `<div class="client-section-tools">
+        <button class="btn btn-sm btn-ghost" onclick="openShareDialog('context','${ctx.id}','${escHtml(ctx.name)}')">🔗 Share this project</button>
+      </div>`;
+    return `${head}
+      <div id="context-sharing-grants" data-context-id="${ctx.id}"><p class="client-muted">Loading grants…</p></div>`;
+  }
+
+  async function loadContextSharing(ctx, c) {
+    const el = document.getElementById('context-sharing-grants');
+    if (!el || !SHARING_ENABLED) return;
+    try {
+      const r = (ctx.shared || c.shared) ? await api.get('share/mine') : await api.get('share/grants');
+      const grants = ((r && r.grants) ? r.grants : []).filter(g => g.target_id === ctx.id);
+      const canEdit = !(ctx.shared || c.shared);
+      if (!grants.length) {
+        el.innerHTML = `<p class="client-muted">${canEdit ? 'Nobody has access yet.' : 'No grants to show.'}</p>`;
+        return;
+      }
+      el.innerHTML = `<div class="grant-table-wrap"><table class="grant-table">
+        <thead><tr><th>Target</th><th>Shared with</th><th>Permission</th></tr></thead>
+        <tbody>${grants.map(g => `<tr${g.status === 'revoked' ? ' class="revoked"' : ''}>
+          <td>${escHtml(_sharedTargetName(g.target_type, g.target_id))}</td>
+          <td>${escHtml(g.grantee_user_id || '')}</td>
+          <td>${_grantPermissionCell(g, canEdit)}</td>
+        </tr>`).join('')}</tbody>
+      </table></div>`;
+    } catch (e) {
+      el.innerHTML = '<p class="client-muted">⚠️ Could not load grants.</p>';
+    }
+  }
+
+  function _renderContextCard(ctx, c) {
+    const on = ctx.effectiveActive !== false;
+    const chips = [
+      `<span class="badge ${on ? 'badge-success' : ''}">${on ? '🟢 Active' : '⚪ Inactive'}</span>`,
+      `<span class="badge">Project</span>`,
+      (ctx.shared || c.shared) ? `<span class="badge badge-success" title="Shared">🔗 shared by ${escHtml(ctx.owner || c.owner || '')} (${escHtml(ctx.permission || c.permission || 'read')})</span>` : '',
+    ].join('');
+    return `
+      <div class="client-detail-head">
+        <div class="client-detail-title">
+          <span class="client-dot ${on ? 'on' : 'off'}" aria-hidden="true"></span>
+          <h2>${escHtml(ctx.name)}</h2>
+        </div>
+        <div class="client-detail-chips">${chips}</div>
+        <div class="client-detail-actions">
+          <button class="menu-btn" type="button" aria-label="Project actions"
+                  onclick="_toggleClientMenu(this, 'detail-context-menu')">${icon('menu')}</button>
+          <div class="menu" id="detail-context-menu" hidden>${_contextMenuItems(ctx, c)}</div>
+        </div>
+      </div>
+      <div class="client-muted" style="margin:-.25rem 0 .5rem;">Client: ${escHtml(c.name || '')}</div>
+      <div class="client-tabs">
+        <button class="client-tab-btn active" data-tab="items" data-client-tab-btn="items" onclick="_switchClientTab('items')">Items</button>
+        <button class="client-tab-btn" data-tab="sharing" data-client-tab-btn="sharing" onclick="_switchClientTab('sharing')">Sharing</button>
+      </div>
+      <div class="client-tab-panel" data-tab="items" data-client-tab-panel="items">
+        <div class="scope-items-panel" id="scope-items-ctx-${ctx.id}"></div>
+      </div>
+      <div class="client-tab-panel" data-tab="sharing" data-client-tab-panel="sharing" hidden>
+        ${_renderContextSharingSection(ctx, c)}
       </div>`;
   }
 
