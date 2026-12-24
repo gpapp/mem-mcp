@@ -41,11 +41,20 @@ class LLMCall:
                  num_predict=0, timeout=None, tools=None, run_tool=None,
                  refresh_prompt=None, parse=None, response_format=None,
                  history_seed=None, label="", max_rounds=0,
-                 raise_tool_errors=(), conversation_id="", on_tool=None):
+                 raise_tool_errors=(), conversation_id="", on_tool=None,
+                 provider="", api_key="", closed_label=False, speed=False,
+                 exact=False, irreversible=False, task=""):
         self.prompt = prompt
         self.system = system
         self.model = model
         self.base_url = base_url
+        self.provider = provider
+        self.api_key = api_key
+        self.closed_label = closed_label
+        self.speed = speed
+        self.exact = exact
+        self.irreversible = irreversible
+        self.task = task
         self.options = dict(options or {})
         self.num_predict = num_predict
         self.timeout = timeout
@@ -92,6 +101,13 @@ class LLMCall:
                 **({"format": self.response_format}
                    if self.response_format is not None else {}),
                 **({"tools": self.tools} if self.tools else {}),
+                **({"provider": self.provider} if self.provider else {}),
+                **({"api_key": self.api_key} if self.api_key else {}),
+                **({"closed_label": True} if self.closed_label else {}),
+                **({"speed": True} if self.speed else {}),
+                **({"exact": True} if self.exact else {}),
+                **({"irreversible": True} if self.irreversible else {}),
+                **({"task": self.task} if self.task else {}),
             )
             usage = message.get("usage") if isinstance(message, dict) else None
             if usage:

@@ -103,6 +103,34 @@ class LLMCallCoreTests(unittest.TestCase):
         self.assertNotIn("format", sent)
         self.assertNotIn("tools", sent)
 
+    def test_provider_and_directive_settings_are_forwarded(self):
+        transport = _FakeTransport([_answer("done")])
+        call = llm_harness.LLMCall(
+            "q", provider="openai", api_key="k", closed_label=True,
+            speed=True, exact=True, irreversible=True, task="classification")
+
+        self._run(call, transport)
+
+        sent = transport.calls[0]
+        self.assertEqual(sent["provider"], "openai")
+        self.assertEqual(sent["api_key"], "k")
+        self.assertTrue(sent["closed_label"])
+        self.assertTrue(sent["speed"])
+        self.assertTrue(sent["exact"])
+        self.assertTrue(sent["irreversible"])
+        self.assertEqual(sent["task"], "classification")
+
+    def test_unset_route_and_directive_settings_are_not_forwarded(self):
+        transport = _FakeTransport([_answer("done")])
+        call = llm_harness.LLMCall("q")
+
+        self._run(call, transport)
+
+        sent = transport.calls[0]
+        for key in ("provider", "api_key", "closed_label", "speed", "exact",
+                    "irreversible", "task"):
+            self.assertNotIn(key, sent)
+
     def test_the_timeout_is_forwarded_when_set(self):
         transport = _FakeTransport([_answer("done")])
         call = llm_harness.LLMCall("q", timeout=12.5)

@@ -1275,8 +1275,22 @@ async def get_llm_response(prompt: str, system: str = "", model: str = "",
     gap. An *empty* answer is logged but still returned, because callers have
     deliberate fallbacks for it.
     """
+    if history is not None:
+        # The caller already holds the conversation -- the live note's tool loop
+        # is the only caller that does -- and rebuilding it here would drop the
+        # assistant turns that carry the tool calls, which is exactly the part
+        # the model needs to see its own request answered.
+        messages: list = list(history)
+    else:
+        messages = []
+        if system:
+            messages.append({"role": "system", "content": system})
+        messages.append({"role": "user", "content": prompt})
+    # Estimate the conversation actually sent. Counting both the prompt and a
+    # history that already contains it double-counts the whole prompt and can
+    # force the large model on a mid-sized conversation.
     planned_tier = plan_llm_tier(
-        prompt, system=system, history=history, tools=tools,
+        "", history=messages, tools=tools,
         closed_label=closed_label, speed=speed, exact=exact,
         irreversible=irreversible, task=task,
     )
@@ -1312,17 +1326,6 @@ async def get_llm_response(prompt: str, system: str = "", model: str = "",
                 resolved_provider = _prov
                 resolved_key = resolved_key or _key
                 break
-    if history is not None:
-        # The caller already holds the conversation -- the live note's tool loop
-        # is the only caller that does -- and rebuilding it here would drop the
-        # assistant turns that carry the tool calls, which is exactly the part
-        # the model needs to see its own request answered.
-        messages: list = list(history)
-    else:
-        messages = []
-        if system:
-            messages.append({"role": "system", "content": system})
-        messages.append({"role": "user", "content": prompt})
     body_options: dict = {}
     if resolved_provider != "openai":
         # Inherit the model's recommended sampling (GGUF general.sampling.* via

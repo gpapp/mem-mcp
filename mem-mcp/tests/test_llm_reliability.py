@@ -682,6 +682,20 @@ class LocalLlmDirectiveTests(unittest.TestCase):
         self.assertEqual(self.rec.posts[-1][1]["model"], "gemma-4-e2b")
         self.assertIn("escalat", " ".join(self.rec.warnings).lower())
 
+    def test_history_is_not_double_counted_in_the_token_estimate(self):
+        """The harness passes both the prompt and a messages list that already
+        contains it. Counting both made a 5K-token conversation look like 10K
+        and force Qwen4 with no reason."""
+        ns = self._ns(_ok("x"), SMALL_MODEL="gemma-4-e2b",
+                      TINY_MODEL="granite3.3:2b",
+                      LARGE_MODEL="qwen4-35b-a3b-compact",
+                      LARGE_LLM_URL="http://ollama:11434",
+                      LARGE_PROVIDER="ollama")
+        text = "x" * 15000  # ~5K tokens once, ~10K if the prompt is added twice
+        history = [{"role": "user", "content": text}]
+        asyncio.run(ns[_FUNCTION](text, history=history))
+        self.assertEqual(self.rec.posts[0][1]["model"], "gemma-4-e2b")
+
     def test_openai_top_k_is_passed_through_when_the_caller_sets_it(self):
         ns = self._ns(_openai_ok())
         asyncio.run(ns[_FUNCTION]("p", provider="openai",

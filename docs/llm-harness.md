@@ -17,6 +17,8 @@ Construction takes the whole call surface:
 | `prompt` | the initial user prompt (always the last seed message) |
 | `system` | the system message, omitted from the seed when empty |
 | `model`, `base_url` | the endpoint for this call |
+| `provider`, `api_key` | optional OpenAI-compatible provider/key; forwarded only when set (otherwise the wrapper's URL auto-detection applies) |
+| `closed_label`, `speed`, `exact`, `irreversible`, `task` | per-call wrapper routing directives; forwarded only when set/truthy. Tools, multi-turn history and long prompts are detected by the wrapper automatically |
 | `options` | per-call Ollama options; `run(sampling)` merges over them, sampling winning |
 | `num_predict` | output cap (`0` = the model's own limit) |
 | `timeout` | optional read budget; forwarded only when not `None` |
