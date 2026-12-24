@@ -328,10 +328,12 @@ class ModelRoleRoutingTests(unittest.TestCase):
                 any("model=TINY_MODEL" in c for c in calls),
                 msg=f"{label}: no call passes model=TINY_MODEL\ncalls:\n" + "\n".join(calls))
 
-    def test_scope_classification_uses_small_model(self):
+    def test_scope_classification_uses_large_model_as_irreversible(self):
         calls = self._call_sites("src/mem_mcp/domain/migrate_client_context.py")
-        self.assertTrue(any("model=SMALL_MODEL" in c for c in calls),
-                        msg="scope classification must use SMALL_MODEL")
+        self.assertTrue(
+            any("model=LARGE_MODEL" in c and "irreversible=True" in c for c in calls),
+            msg="scope classification must use LARGE_MODEL with irreversible=True",
+        )
 
     def test_merge_uses_large_and_live_uses_small_model(self):
         gui = self._call_sites("src/mem_mcp/api/routes_memories.py")

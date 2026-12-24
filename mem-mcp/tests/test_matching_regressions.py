@@ -2384,6 +2384,8 @@ class ScopeFormatWiringTests(unittest.TestCase):
         segment = " ".join(_top_level_segment(
             "src/mem_mcp/domain/migrate_client_context.py", "_classify_scope").split())
         self.assertIn("format=SCOPE_JSON_SCHEMA", segment)
+        self.assertIn("model=LARGE_MODEL", segment)
+        self.assertIn("irreversible=True", segment)
 
     def test_no_shadow_scope_model_is_loaded_in_production(self):
         here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
