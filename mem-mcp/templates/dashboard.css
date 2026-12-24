@@ -769,6 +769,11 @@
       text-overflow: ellipsis; white-space: nowrap; }
     .client-detail-chips { display: flex; flex-wrap: wrap; gap: .3rem; }
     .client-detail-actions { margin-left: auto; }
+    .client-tabs { display: flex; gap: .25rem; border-bottom: 1px solid var(--border); margin: .25rem 0 .75rem; }
+    .client-tab-btn { padding: .55rem .8rem; border: none; border-bottom: 2px solid transparent; background: none; color: var(--muted); cursor: pointer; font: inherit; font-size: .84rem; }
+    .client-tab-btn:hover { color: var(--text); }
+    .client-tab-btn.active { color: var(--primary); border-bottom-color: var(--primary); font-weight: 600; }
+    .client-tab-panel[hidden] { display: none; }
     .client-section { background: var(--surface); border: 1px solid var(--border);
       border-radius: var(--radius); padding: .9rem 1rem; }
     .client-section h3 { margin: 0 0 .6rem; font-size: .72rem; text-transform: uppercase;

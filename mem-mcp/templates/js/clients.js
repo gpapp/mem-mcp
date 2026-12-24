@@ -264,9 +264,11 @@
     }
     const on = c.effectiveActive !== false;
     const clientActions = c.shared ? '' : `
+      <button class="menu-item" onclick="createProjectFor('${c.id}')">${icon('plus')} Add project</button>
+      <div class="menu-sep"></div>
+      <button class="menu-item" onclick="renameClient('${c.id}')">${icon('edit')} Rename client</button>
       <button class="menu-item" onclick="toggleClient('${c.id}', ${on ? 'false' : 'true'})">${on ? 'Deactivate client' : 'Activate client'}</button>
       <button class="menu-item" onclick="toggleCrossClient('${c.id}', ${c.crossClient ? 'false' : 'true'})">${c.crossClient ? 'Un-cross client' : 'Mark cross-client'}</button>
-      <button class="menu-item" onclick="renameClient('${c.id}')">${icon('edit')} Rename client</button>
       <button class="menu-item" onclick="openClientCorrections('${c.id}')">📖 Corrections</button>
       ${SHARING_ENABLED ? `<button class="menu-item" onclick="openShareDialog('client','${c.id}','${escHtml(c.name)}')">🔗 Share client</button>` : ''}
       <div class="menu-sep"></div>
@@ -409,6 +411,13 @@
       </div>`;
   }
 
+  function _switchClientTab(tab, rootId) {
+    const root = document.getElementById(rootId || 'client-detail');
+    if (!root) return;
+    root.querySelectorAll('[data-client-tab-btn]').forEach(b => b.classList.toggle('active', b.dataset.clientTabBtn === tab));
+    root.querySelectorAll('[data-client-tab-panel]').forEach(p => { p.hidden = p.dataset.clientTabPanel !== tab; });
+  }
+
   // The detail body for one client. Driven directly by the sharing tests, so
   // it stays a pure string renderer: no DOM reads, no state writes.
   function _renderClientCard(c) {
@@ -419,17 +428,6 @@
       c.crossClient ? '<span class="badge">Cross-client</span>' : '',
       c.shared ? `<span class="badge badge-success" title="Shared by ${escHtml(c.owner || '')}">🔗 shared by ${escHtml(c.owner || '')} (${escHtml(c.permission || 'read')})</span>` : '',
     ].join('');
-    const ctxRows = (c.contexts || []).map(x => _renderContextRow(x, c)).join('');
-    // A shared client is somebody else's - creating a project under it would
-    // write into their vault and the server refuses it - so the add row goes
-    // with the other gated controls. The input id carries the client id so
-    // two clients never share one.
-    const addProject = c.shared ? '' : `
-      <div class="client-add-project">
-        <input id="new-project-name-${c.id}" type="text" placeholder="New project name…"
-               onkeydown="if(event.key==='Enter') createProjectFor('${c.id}')">
-        <button class="btn btn-sm btn-ghost" onclick="createProjectFor('${c.id}')">${icon('plus')} Project</button>
-      </div>`;
     return `
       <div class="client-detail-head">
         <div class="client-detail-title">
@@ -440,30 +438,23 @@
         <div class="client-detail-actions">
           <button class="menu-btn" type="button" aria-label="Client actions"
                   onclick="_toggleClientMenu(this, 'detail-client-menu')">${icon('menu')}</button>
-          <div class="menu" id="detail-client-menu" hidden>${_clientMenuItems(c)}
-            <div class="menu-sep"></div>
-            <button class="menu-item" onclick="toggleScopeItems('cli-${c.id}', 'client', '${c.id}')">📚 Browse client items</button>
-          </div>
+          <div class="menu" id="detail-client-menu" hidden>${_clientMenuItems(c)}</div>
         </div>
       </div>
-      <div class="scope-items-panel" id="scope-items-cli-${c.id}"></div>
-      <section class="client-section">
-        <h3>Projects & contexts</h3>
-        ${ctxRows || '<p class="client-muted">No projects yet.</p>'}
-        ${addProject}
-      </section>
-      <section class="client-section">
-        <h3>Sharing</h3>
+      <div class="client-tabs">
+        <button class="client-tab-btn active" data-tab="items" data-client-tab-btn="items" onclick="_switchClientTab('items')">Items</button>
+        <button class="client-tab-btn" data-tab="sharing" data-client-tab-btn="sharing" onclick="_switchClientTab('sharing')">Sharing</button>
+        <button class="client-tab-btn" data-tab="corrections" data-client-tab-btn="corrections" onclick="_switchClientTab('corrections')">Corrections</button>
+      </div>
+      <div class="client-tab-panel" data-tab="items" data-client-tab-panel="items">
+        <div class="scope-items-panel" id="scope-items-cli-${c.id}"></div>
+      </div>
+      <div class="client-tab-panel" data-tab="sharing" data-client-tab-panel="sharing" hidden>
         ${_renderSharingSection(c)}
-      </section>
-      <section class="client-section">
-        <h3>Corrections</h3>
+      </div>
+      <div class="client-tab-panel" data-tab="corrections" data-client-tab-panel="corrections" hidden>
         ${_renderCorrectionsSection(c)}
-      </section>
-      <section class="client-section client-danger">
-        <h3>Danger zone</h3>
-        ${_renderDangerSection(c)}
-      </section>`;
+      </div>`;
   }
 
   // The one entry point for the detail pane. Accepts the client name (the
@@ -473,6 +464,18 @@
     const el = document.getElementById('client-detail');
     if (!el) return;
     const clients = clientListCache || [];
+    // Project selection takes precedence when a context is selected.
+    if (selectedContextId && typeof _renderContextCard === 'function') {
+      const found = _contextById(selectedContextId);
+      if (found) {
+        el.innerHTML = _renderContextCard(found.context, found.client);
+        if (SHARING_ENABLED) loadContextSharing(found.context, found.client);
+        const panel = document.getElementById('scope-items-ctx-' + found.context.id);
+        if (panel && !panel.dataset.loaded) toggleScopeItems('ctx-' + found.context.id, 'context', found.context.id);
+        return;
+      }
+      selectedContextId = null;
+    }
     const c = !clientName ? null
       : (clients.find(x => x.name === clientName) || clients.find(x => x.id === clientName));
     el.innerHTML = c ? _renderClientCard(c)
@@ -483,6 +486,8 @@
     // client reads the grants they hold and has no corrections to edit.
     if (SHARING_ENABLED) loadClientSharing(c);
     if (!c.shared) loadInlineCorrections();
+    const itemsPanel = document.getElementById('scope-items-cli-' + c.id);
+    if (itemsPanel && !itemsPanel.dataset.loaded) toggleScopeItems('cli-' + c.id, 'client', c.id);
   }
 
   function selectContext(contextId, clientId) {
@@ -680,9 +685,11 @@
   // surface for the same rows was one more place to get the gating wrong.
   async function createProjectFor(clientId) {
     const inp = document.getElementById('new-project-name-' + clientId);
-    const name = (inp ? inp.value : '').trim();
+    let name = inp ? inp.value : '';
+    if (!name) name = prompt('New project name:') || '';
+    name = name.trim();
     if (!clientId) { toast('Select a client first'); return; }
-    if (!name) { toast('Enter a project name first'); return; }
+    if (!name) { return; }
     try {
       await api.post('contexts', {name, clientId});
       toast('✅ Project created');
