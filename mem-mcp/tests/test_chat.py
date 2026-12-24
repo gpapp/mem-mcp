@@ -19,12 +19,21 @@ class PresetTests(unittest.TestCase):
              mock.patch.object(common, "SMALL_LLM_URL", "http://s"), \
              mock.patch.object(common, "LARGE_MODEL", "large-a"), \
              mock.patch.object(common, "LARGE_LLM_URL", "http://l"):
-            self.assertEqual([m["id"] for m in chat_manager.chat_models()], ["tiny", "large"])
+            self.assertEqual(chat_manager.chat_models(), [{
+                "id": "large", "label": "Large - Qwen4 tool chat",
+                "model": "large-a"}])
 
     def test_resolve_preset_returns_model_and_url(self):
         with mock.patch.object(common, "SMALL_MODEL", "small-a"), \
              mock.patch.object(common, "SMALL_LLM_URL", "http://s"):
             self.assertEqual(chat_manager.resolve_preset("small"), ("small-a", "http://s"))
+
+    def test_tool_chat_presets_are_honestly_labelled(self):
+        self.assertEqual(dict(chat_manager.PRESETS), {
+            "tiny": "Tiny - compact summaries",
+            "small": "Small - compact summaries",
+            "large": "Large - Qwen4 tool chat",
+        })
 
     def test_unknown_preset_is_a_value_error(self):
         with self.assertRaises(ValueError):
@@ -614,6 +623,12 @@ class JobTests(unittest.TestCase):
         self.assertEqual(kwargs["history_seed"], [{"role": "user", "content": "earlier"}])
         self.assertEqual(FakeCall.seen_user, "alice")
 
+    def test_tool_chat_resolves_the_large_route_even_for_tiny_preset(self):
+        with mock.patch.object(chat_manager, "resolve_preset", return_value=("large-m", "http://large")) as resolve, \
+             mock.patch.object(chat_manager, "_llm_timeout", return_value=300):
+            self._run()
+        resolve.assert_called_once_with("large")
+
     def test_cancel_emits_error_and_done(self):
         class CancelledCall(FakeCall):
             async def run(self, sampling=None):
@@ -703,6 +718,27 @@ class JobTests(unittest.TestCase):
                 job, user="alice", preset="small", messages=messages,
                 gate=FakeGate(), llm_factory=factory))
         return job
+
+    def test_compact_keeps_the_requested_small_preset(self):
+        captured = {}
+
+        class SummaryCall:
+            def __init__(self, **kwargs):
+                captured.update(kwargs)
+
+            async def run(self):
+                return "summary"
+
+        job = self._job()
+        with mock.patch.object(chat_manager, "resolve_preset", return_value=("small-m", "http://small")) as resolve, \
+             mock.patch.object(chat_manager, "_llm_timeout", return_value=300):
+            asyncio.run(chat_manager.run_compact_job(
+                job, user="alice", preset="small",
+                messages=[{"role": "user", "content": "q"}],
+                gate=FakeGate(), llm_factory=SummaryCall))
+        resolve.assert_called_once_with("small")
+        self.assertEqual(captured["model"], "small-m")
+        self.assertEqual(captured["base_url"], "http://small")
 
     def test_the_compact_job_folds_parts_and_streams_them(self):
         prompts = []
@@ -926,7 +962,7 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {
             "models": [{"id": "small"}],
-            "default": "small",
+            "default": "large",
             "contextTokens": chat_manager.CHAT_CONTEXT_TOKENS,
             "overheadTokens": chat_manager.overhead_tokens(),
         })

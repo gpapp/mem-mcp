@@ -21,9 +21,9 @@ from sse_starlette.sse import EventSourceResponse
 logger = logging.getLogger("memory-vault")
 
 PRESETS = (
-    ("tiny", "Tiny - fastest"),
-    ("small", "Small - balanced"),
-    ("large", "Large - most capable"),
+    ("tiny", "Tiny - compact summaries"),
+    ("small", "Small - compact summaries"),
+    ("large", "Large - Qwen4 tool chat"),
 )
 
 NO_CLIENT_GUIDANCE = ("No client is selected for this chat. Tell the user to pick a "
@@ -40,11 +40,17 @@ def _preset_config() -> dict:
 
 
 def chat_models() -> list[dict]:
+    """The selector offers only the large tool chat; tiny/small cannot call tools.
+
+    The local server directive sends any tool-carrying conversation to Qwen4,
+    so listing tiny/small here would advertise a model the chat never uses.
+    They remain valid compact-preset values on the API for summary jobs.
+    """
     config = _preset_config()
     return [
         {"id": preset, "label": label, "model": config[preset][0]}
         for preset, label in PRESETS
-        if config[preset][0] and config[preset][1]
+        if preset == "large" and config[preset][0] and config[preset][1]
     ]
 
 
@@ -659,7 +665,9 @@ async def run_chat_job(job, *, user, message, preset, scope, history,
             job.task.cancel()
 
     try:
-        model, base_url = resolve_preset(preset)
+        # Tool chat always runs on the large tier (wrapper directive: any tool
+        # use -> Qwen4); the requested preset is kept for API compatibility.
+        model, base_url = resolve_preset("large")
         if gate.blocks_work(user):
             job.emit({"type": "blocked",
                       "message": "Live notes is recording; chat waits until it stops."})
@@ -886,7 +894,7 @@ def register_chat_routes(web_app, require_user, current_user, list_clients=None)
     @web_app.get("/api/chat/models")
     async def get_chat_models(request: Request):
         require_user(request)
-        return JSONResponse({"models": chat_models(), "default": "small",
+        return JSONResponse({"models": chat_models(), "default": "large",
                              "contextTokens": CHAT_CONTEXT_TOKENS,
                              "overheadTokens": overhead_tokens()})
 
