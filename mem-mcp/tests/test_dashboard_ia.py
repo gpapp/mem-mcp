@@ -373,6 +373,18 @@ class ClientsMasterDetailTests(unittest.TestCase):
                       _js_function(_CLIENTS_JS, "clientBack"))
 
 
+
+    def test_project_grant_reload_refreshes_the_active_project_panel(self):
+        body = _js_function(_CLIENTS_JS, "_reloadClientSharing")
+        self.assertIn("selectedContextId", body,
+                      "project grant edits/revokes reload only the client panel")
+        self.assertIn("loadContextSharing(", body)
+
+    def test_render_preserves_active_tab_on_rerender(self):
+        body = _js_function(_CLIENTS_JS, "renderClientDetail")
+        self.assertIn("data-client-tab-btn", body)
+        self.assertIn("activeTab", body,
+                      "rerender always resets to Items and drops the user's tab")
 class ClientDetailSectionsTests(unittest.TestCase):
     """The detail's Sharing and Corrections sections are working panels.
 

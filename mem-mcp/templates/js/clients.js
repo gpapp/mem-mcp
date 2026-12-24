@@ -372,6 +372,10 @@
   }
 
   async function _reloadClientSharing() {
+    if (selectedContextId) {
+      const found = _contextById(selectedContextId);
+      if (found) { await loadContextSharing(found.context, found.client); return; }
+    }
     const c = selectedClientId ? _clientById(selectedClientId) : null;
     if (c) await loadClientSharing(c);
   }
@@ -502,6 +506,13 @@
     if (!root) return;
     root.querySelectorAll('[data-client-tab-btn]').forEach(b => b.classList.toggle('active', b.dataset.clientTabBtn === tab));
     root.querySelectorAll('[data-client-tab-panel]').forEach(p => { p.hidden = p.dataset.clientTabPanel !== tab; });
+    if (tab === 'items') {
+      const panel = root.querySelector('.scope-items-panel:not([data-loaded])');
+      if (panel && panel.id) {
+        const m = panel.id.match(/^scope-items-(cli|ctx)-(.+)$/);
+        if (m) toggleScopeItems(m[1] === 'cli' ? 'cli-' + m[2] : 'ctx-' + m[2], m[1] === 'cli' ? 'client' : 'context', m[2]);
+      }
+    }
   }
 
   // The detail body for one client. Driven directly by the sharing tests, so
@@ -550,30 +561,37 @@
     const el = document.getElementById('client-detail');
     if (!el) return;
     const clients = clientListCache || [];
+    const activeTabBtn = el.querySelector('[data-client-tab-btn].active');
+    const prevKey = el.dataset.detailKey || '';
+    const prevTab = activeTabBtn ? activeTabBtn.dataset.clientTabBtn : 'items';
     // Project selection takes precedence when a context is selected.
     if (selectedContextId && typeof _renderContextCard === 'function') {
       const found = _contextById(selectedContextId);
       if (found) {
+        const detailKey = 'context:' + found.context.id;
+        const activeTab = (prevKey === detailKey && prevTab) ? prevTab : 'items';
         el.innerHTML = _renderContextCard(found.context, found.client);
+        el.dataset.detailKey = detailKey;
+        _switchClientTab(activeTab);
         if (SHARING_ENABLED) loadContextSharing(found.context, found.client);
-        const panel = document.getElementById('scope-items-ctx-' + found.context.id);
-        if (panel && !panel.dataset.loaded) toggleScopeItems('ctx-' + found.context.id, 'context', found.context.id);
         return;
       }
       selectedContextId = null;
     }
     const c = !clientName ? null
       : (clients.find(x => x.name === clientName) || clients.find(x => x.id === clientName));
+    const detailKey = c ? ('client:' + c.id) : '';
+    const activeTab = (c && prevKey === detailKey && prevTab) ? prevTab : 'items';
     el.innerHTML = c ? _renderClientCard(c)
       : '<p class="empty">Select a client to see its details.</p>';
+    el.dataset.detailKey = detailKey;
     if (!c) return;
+    _switchClientTab(activeTab);
     // The sections paint their shell synchronously; the rows come from the
     // existing read routes, one request each, after the paint. A shared
     // client reads the grants they hold and has no corrections to edit.
     if (SHARING_ENABLED) loadClientSharing(c);
     if (!c.shared) loadInlineCorrections();
-    const itemsPanel = document.getElementById('scope-items-cli-' + c.id);
-    if (itemsPanel && !itemsPanel.dataset.loaded) toggleScopeItems('cli-' + c.id, 'client', c.id);
   }
 
   function selectContext(contextId, clientId) {
