@@ -48,7 +48,7 @@ _ASSIGNMENTS = (
     "TINY_PROVIDER", "SMALL_PROVIDER", "LARGE_PROVIDER",
     "TINY_API_KEY", "SMALL_API_KEY", "LARGE_API_KEY",
     "LARGE_TEMPERATURE", "LARGE_TOP_P", "LARGE_MAX_TOKENS",
-    "LARGE_REASONING_EFFORT",
+    "LARGE_REASONING_EFFORT", "LLM_KEEP_ALIVE",
 )
 
 
@@ -784,6 +784,31 @@ class OpenAIReasoningEffortTests(unittest.TestCase):
                                  options={"temperature": 0.35}))
         _, body = self.rec.posts[0]
         self.assertEqual(body["temperature"], 0.35)
+
+
+class KeepAliveTests(unittest.TestCase):
+    """Ollama requests pin model residency so tiny/small stay warm."""
+
+    def setUp(self):
+        self.rec = Recorder()
+
+    def test_default_requests_carry_a_thirty_minute_keep_alive(self):
+        ns = _load(self.rec, _ok("x"))
+        asyncio.run(ns[_FUNCTION]("p"))
+        _, body = self.rec.posts[0]
+        self.assertEqual(body["keep_alive"], "30m")
+
+    def test_a_custom_keep_alive_is_sent(self):
+        ns = _load(self.rec, _ok("x"), LLM_KEEP_ALIVE="1h")
+        asyncio.run(ns[_FUNCTION]("p"))
+        _, body = self.rec.posts[0]
+        self.assertEqual(body["keep_alive"], "1h")
+
+    def test_an_empty_keep_alive_omits_the_field(self):
+        ns = _load(self.rec, _ok("x"), LLM_KEEP_ALIVE="")
+        asyncio.run(ns[_FUNCTION]("p"))
+        _, body = self.rec.posts[0]
+        self.assertNotIn("keep_alive", body)
 
 
 class LlmStatsLogTests(unittest.TestCase):

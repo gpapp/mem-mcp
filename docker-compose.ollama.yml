@@ -53,7 +53,7 @@ services:
       # after any idle gap. 30m keeps it warm for a working session and still
       # releases it overnight -- the card is 4 GB shared with ASR (1.25 GB), so
       # holding a 3.3 GB model resident indefinitely starves the transcriber.
-      - OLLAMA_KEEP_ALIVE=5m
+      - OLLAMA_KEEP_ALIVE=${OLLAMA_KEEP_ALIVE:-30m}
       # Two knobs that exist because of a crash, not a preference. On
       # 2026-10-27 a note rewrite (2422-token prompt) died with
       # `ggml_vulkan: device lost on Vulkan0`, Ollama fell back to its CPU

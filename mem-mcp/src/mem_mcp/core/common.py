@@ -469,6 +469,11 @@ LLM_TIMEOUT    = float(os.getenv("MEM_LLM_TIMEOUT", "300.0"))
 # the query is already good enough to search with. The background passes
 # (classification, extraction, merge drafts) get the full LLM_TIMEOUT instead.
 SEARCH_LLM_TIMEOUT = float(os.getenv("MEM_SEARCH_LLM_TIMEOUT", "45.0"))
+# Per-request Ollama residency hint. Every chat call refreshes how long its model
+# stays loaded, so the tiny/small models stay warm for simple follow-up tasks
+# instead of paying a cold load (9-20s) after each idle gap. Empty omits the
+# field (server default); "-1" keeps the model resident indefinitely.
+LLM_KEEP_ALIVE = os.getenv("MEM_LLM_KEEP_ALIVE", "30m").strip()
 # How much of each prompt and answer is written to the chat log line. The whole
 # request and the whole answer used to be unrecoverable -- only the character
 # *counts* were logged, so a mis-scoped or hallucinating answer could not be
@@ -1350,6 +1355,8 @@ async def get_llm_response(prompt: str, system: str = "", model: str = "",
         "think": False,
         "options": body_options,
     }
+    if LLM_KEEP_ALIVE:
+        request_body["keep_alive"] = LLM_KEEP_ALIVE
     if tools:
         # Ollama's /api/chat takes OpenAI-shaped function schemas. Whether a
         # given model *uses* them is the model's business; sending them is what
