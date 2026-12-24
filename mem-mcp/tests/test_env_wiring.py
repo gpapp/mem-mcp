@@ -562,6 +562,12 @@ class EnvWiringTests(unittest.TestCase):
                            msg=f"docker-compose.yml yielded only {self.reachable} -- "
                                f"the environment-block pattern no longer matches the file")
 
+    def test_live_save_audio_is_documented_as_off_by_default(self):
+        with open(os.path.join(_ROOT, ".env.example"), encoding="utf-8") as handle:
+            sample = handle.read()
+        self.assertIn("MEM_LIVE_SAVE_AUDIO=0", sample,
+                      msg="live WAV capture is a debug aid and must default off")
+
     def test_every_documented_variable_reaches_the_container(self):
         unreachable = sorted(self.declared - self.reachable)
         self.assertEqual(
