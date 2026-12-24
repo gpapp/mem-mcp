@@ -8,7 +8,7 @@ import sessions as vault_sessions
 from common import (
     ASR_WS_URL,
     LARGE_MODEL, LARGE_LLM_URL, LIVE_BACKGROUND_SUMMARIZE,
-    SMALL_MODEL, SMALL_LLM_URL,
+    SMALL_MODEL, SMALL_LLM_URL, TINY_MODEL,
     logger, publish_db_event,
 )
 from live_notes import (
@@ -645,18 +645,22 @@ async def _call_live_llm(job: dict, prompt: str, system: str,
             await _unload_asr()
         # Built inside the try: the cancel hook is already registered, so a
         # constructor failure must still reach the finally that clears it.
-        call = LLMCall(
-            prompt, system=system, model=model or SMALL_MODEL,
-            base_url=SMALL_LLM_URL if base_url is None else base_url,
-            num_predict=max(1, int(num_predict)),
-            tools=tools or None, run_tool=run_tool,
-            refresh_prompt=refresh_prompt,
-            response_format=response_format,
-            history_seed=history_seed, label=label,
-            on_tool=on_tool,
-            max_rounds=max(0, LIVE_TOOL_ROUNDS),
-            raise_tool_errors=(NoteJobDeferred, LiveNoteError),
-        )
+        def _make_call(call_model, call_url):
+            return LLMCall(
+                prompt, system=system, model=call_model,
+                base_url=call_url,
+                num_predict=max(1, int(num_predict)),
+                tools=tools or None, run_tool=run_tool,
+                refresh_prompt=refresh_prompt,
+                response_format=response_format,
+                history_seed=history_seed, label=label,
+                on_tool=on_tool,
+                max_rounds=max(0, LIVE_TOOL_ROUNDS),
+                raise_tool_errors=(NoteJobDeferred, LiveNoteError),
+            )
+
+        call = _make_call(model or SMALL_MODEL,
+                          SMALL_LLM_URL if base_url is None else base_url)
         # One retry, and only for the failures that are the DECODER rather than
         # the prompt:
         #
@@ -714,8 +718,40 @@ async def _call_live_llm(job: dict, prompt: str, system: str,
                     f"usable ({exc}) on attempt 1; retrying with temperature "
                     f"{LIVE_SAMPLING_RETRY['temperature']}"
                 )
+        # Validation failed twice on a small/tiny model: the local server
+        # directive says escalate one tier up rather than abandon the window.
+        # One fresh call on the large tier with the first-attempt sampling;
+        # the retry conversation/tool turns from the failed model are not
+        # reused, matching the harness reset above.
+        model_label = label_model
+        if (label_model in (SMALL_MODEL, TINY_MODEL)
+                and LARGE_MODEL and LARGE_MODEL != label_model):
+            logger.warning(
+                f"live notes: validation failed after a retry on {label_model} "
+                f"for the {subject}; escalating one tier to {LARGE_MODEL}"
+            )
+            model_label = LARGE_MODEL
+            try:
+                large_call = _make_call(LARGE_MODEL, LARGE_LLM_URL)
+                answer = await large_call.run(LIVE_SAMPLING)
+                if not answer or not answer.strip():
+                    last_error = LiveNoteError("the model returned an empty answer")
+                elif parse is None:
+                    return answer
+                else:
+                    return parse(answer)
+            except LiveNoteTooLong:
+                raise
+            except RuntimeError as exc:
+                last_error = LiveNoteError(str(exc))
+                logger.warning(
+                    f"live notes: escalation to {LARGE_MODEL} failed for the "
+                    f"{subject}: {exc}"
+                )
+            except LiveNoteError as exc:
+                last_error = exc
         raise LiveNoteError(
-            f"{label_model} did not produce a usable answer twice. The last "
+            f"{model_label} did not produce a usable answer twice. The last "
             f"reason: {last_error or 'no answer'}. The {subject} was not changed. "
             "Retry the update; the timing lines above say whether the model was "
             "slow (a prompt rate in the tens of tok/s is CPU inference: "

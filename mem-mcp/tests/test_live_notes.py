@@ -4475,7 +4475,9 @@ class NoteCallRetryTests(unittest.TestCase):
 
     PATH = "mem-mcp/src/mem_mcp/api/live_pipeline.py"
 
-    def _exec_with_fake(self, fake_llm, warnings=None):
+    def _exec_with_fake(self, fake_llm, warnings=None,
+                        large_model="granite3.3:2b",
+                        large_url="http://ollama:11434"):
         """Lift `_call_live_llm` with the given `get_llm_response` fake."""
         import ast
         import asyncio
@@ -4496,8 +4498,9 @@ class NoteCallRetryTests(unittest.TestCase):
         namespace = {
             "asyncio": asyncio,
             "json": json,
-            "LARGE_MODEL": "granite3.3:2b", "LARGE_LLM_URL": "http://ollama:11434",
-            "SMALL_MODEL": "granite3.3:2b", "SMALL_LLM_URL": "http://ollama:11434",
+            "LARGE_MODEL": large_model, "LARGE_LLM_URL": large_url,
+            "SMALL_MODEL": "granite3.3:2b", "TINY_MODEL": "granite3.3:2b",
+            "SMALL_LLM_URL": "http://ollama:11434",
             "LIVE_BACKGROUND_SUMMARIZE": False,
             "LIVE_SAMPLING": ln.LIVE_SAMPLING,
             "LIVE_SAMPLING_RETRY": ln.LIVE_SAMPLING_RETRY,
@@ -4521,7 +4524,7 @@ class NoteCallRetryTests(unittest.TestCase):
         exec(compile(module, self.PATH, "exec"), namespace)
         return namespace["_call_live_llm"]
 
-    def _lift(self, replies, warnings=None):
+    def _lift(self, replies, warnings=None, **kwargs):
         """`_call_live_llm` with a scripted `get_llm_response`."""
         scripted = list(replies)
 
@@ -4532,15 +4535,21 @@ class NoteCallRetryTests(unittest.TestCase):
         calls.histories = []
         calls.labels = []
         calls.conversation_ids = []
+        calls.models = []
+        calls.urls = []
+        calls.tools = []
 
         async def fake_llm(prompt, system="", model="", num_predict=0,
                            timeout=0.0, options=None, tools=None,
                            history=None, return_message=False,
-                           label="", **kwargs):
+                           label="", **kw):
             calls.append(dict(options or {}))
             calls.histories.append([dict(message) for message in (history or [])])
             calls.labels.append(label)
-            calls.conversation_ids.append(kwargs.get("conversation_id"))
+            calls.conversation_ids.append(kw.get("conversation_id"))
+            calls.models.append(model)
+            calls.urls.append(kw.get("base_url"))
+            calls.tools.append(tools)
             if not scripted:
                 # A missing retry must read as the property under test, not as
                 # an IndexError from the harness.
@@ -4561,7 +4570,7 @@ class NoteCallRetryTests(unittest.TestCase):
                         "tool_calls": []}
             return value
 
-        return self._exec_with_fake(fake_llm, warnings), calls
+        return self._exec_with_fake(fake_llm, warnings, **kwargs), calls
 
     def run_call(self, replies, parse=None):
         import asyncio
@@ -4704,7 +4713,8 @@ class NoteCallRetryTests(unittest.TestCase):
             "asyncio": asyncio,
             "json": json,
             "LARGE_MODEL": "granite3.3:2b", "LARGE_LLM_URL": "http://ollama:11434",
-            "SMALL_MODEL": "granite3.3:2b", "SMALL_LLM_URL": "http://ollama:11434",
+            "SMALL_MODEL": "granite3.3:2b", "TINY_MODEL": "granite3.3:2b",
+            "SMALL_LLM_URL": "http://ollama:11434",
             "LIVE_BACKGROUND_SUMMARIZE": False,
             "LIVE_SAMPLING": ln.LIVE_SAMPLING,
             "LIVE_SAMPLING_RETRY": ln.LIVE_SAMPLING_RETRY,
@@ -4773,7 +4783,8 @@ class NoteCallRetryTests(unittest.TestCase):
             "asyncio": asyncio,
             "json": json,
             "LARGE_MODEL": "granite3.3:2b", "LARGE_LLM_URL": "http://ollama:11434",
-            "SMALL_MODEL": "granite3.3:2b", "SMALL_LLM_URL": "http://ollama:11434",
+            "SMALL_MODEL": "granite3.3:2b", "TINY_MODEL": "granite3.3:2b",
+            "SMALL_LLM_URL": "http://ollama:11434",
             "LIVE_BACKGROUND_SUMMARIZE": True,
             "LIVE_SAMPLING": ln.LIVE_SAMPLING,
             "LIVE_SAMPLING_RETRY": ln.LIVE_SAMPLING_RETRY,
@@ -4861,6 +4872,83 @@ class NoteCallRetryTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     asyncio.run(call({"userId": "alice"}, "p", "s", 900))
                 self.assertEqual(len(calls), expected_calls)
+
+    # -- one-tier escalation -----------------------------------------------
+    def test_validation_failure_escalates_to_the_large_model(self):
+        import asyncio
+        warnings = []
+        call, calls = self._lift(
+            ["", "", '{"title":"T","text":"Body"}'], warnings,
+            large_model="large-stub", large_url="http://large:8091/v1")
+
+        def parse(text):
+            if not text.startswith("{"):
+                raise ln.LiveNoteError("not JSON")
+            return {"text": text}
+
+        answer = asyncio.run(call({"userId": "alice"}, "p", "s", 900,
+                                  parse=parse, label="live_note x w1/2"))
+        self.assertEqual(answer, {"text": '{"title":"T","text":"Body"}'})
+        self.assertEqual(len(calls), 3, msg="two small attempts then one large")
+        self.assertEqual(calls.models, ["granite3.3:2b", "granite3.3:2b",
+                                        "large-stub"])
+        self.assertEqual(calls.urls[2], "http://large:8091/v1")
+        self.assertEqual(calls.labels[2], "live_note x w1/2")
+        self.assertEqual(calls[2], ln.LIVE_SAMPLING,
+                         msg="the escalated call starts at the first sampling")
+        self.assertTrue(any("escalating" in str(w) for w in warnings),
+                        msg="the escalation must be visible in the log")
+
+    def test_the_escalated_call_preserves_the_caller_kwargs(self):
+        import asyncio
+        tools_sentinel = [{"type": "function", "function": {"name": "t"}}]
+        call, calls = self._lift(
+            ["", "", "ok"], large_model="large-stub",
+            large_url="http://large:8091/v1")
+        seen = {}
+
+        async def run_tool(name, args):
+            return "ok"
+
+        answer = asyncio.run(call(
+            {"userId": "alice"}, "p", "s", 900,
+            tools=tools_sentinel, run_tool=run_tool,
+            refresh_prompt=lambda: "refreshed",
+            history_seed=[{"role": "user", "content": "old"}],
+            label="live_note x", response_format={"type": "json_object"}))
+        self.assertEqual(answer, "ok")
+        self.assertEqual(calls.tools[2], tools_sentinel)
+        self.assertEqual(calls.histories[2], [
+            {"role": "system", "content": "s"},
+            {"role": "user", "content": "old"},
+            {"role": "user", "content": "p"},
+        ], msg="the escalated call rebuilds from the same continuation seed")
+
+    def test_a_too_long_answer_is_not_escalated(self):
+        import asyncio
+        call, calls = self._lift(
+            ["LONG"], large_model="large-stub",
+            large_url="http://large:8091/v1")
+
+        def parse(text):
+            if text == "LONG":
+                raise ln.LiveNoteTooLong("too long")
+            return text
+
+        with self.assertRaises(ln.LiveNoteTooLong):
+            asyncio.run(call({"userId": "alice"}, "p", "s", 900, parse=parse))
+        self.assertEqual(len(calls), 1,
+                         msg="a good answer that is too long is compacted, not escalated")
+
+    def test_a_timeout_is_not_escalated(self):
+        import asyncio
+        call, calls = self._lift(
+            [RuntimeError("timed out")], large_model="large-stub",
+            large_url="http://large:8091/v1")
+        with self.assertRaises(RuntimeError):
+            asyncio.run(call({"userId": "alice"}, "p", "s", 900))
+        self.assertEqual(len(calls), 1,
+                         msg="a transport/timeout failure is not a validation failure")
 
     # -- continuation history & labels ------------------------------------
 
