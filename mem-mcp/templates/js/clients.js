@@ -770,16 +770,12 @@
   // client card is where the client's own projects are listed — a second
   // surface for the same rows was one more place to get the gating wrong.
   async function createProjectFor(clientId) {
-    const inp = document.getElementById('new-project-name-' + clientId);
-    let name = inp ? inp.value : '';
-    if (!name) name = prompt('New project name:') || '';
-    name = name.trim();
+    const name = (prompt('New project name:') || '').trim();
     if (!clientId) { toast('Select a client first'); return; }
     if (!name) { return; }
     try {
       await api.post('contexts', {name, clientId});
       toast('✅ Project created');
-      if (inp) inp.value = '';
       await loadClients();
     } catch(e) { toastApiError(e, e && e.status === 409 ? 'Project name already exists for this client' : 'Could not create project'); }
   }

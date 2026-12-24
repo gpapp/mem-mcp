@@ -1455,15 +1455,27 @@ class ReadOnlyGatingTests(unittest.TestCase):
             self.assertNotIn(handler, html,
                              msg=f"a shared client card still renders {handler}")
         self.assertIn("🔗 shared by alice", html)
+        # Project controls live on the project detail card now; a shared
+        # project must still expose no write action there.
+        ctx_html = self._render([("ctx", f"_renderContextCard({json.dumps(shared['contexts'][0])}, {json.dumps(shared)})")])["ctx"]
+        self.assertNotIn("THREW", ctx_html)
+        for handler in ("renameContext(", "deleteContext(", "toggleContext("):
+            self.assertNotIn(handler, ctx_html,
+                             msg=f"a shared project card still renders {handler}")
 
     def test_an_owned_client_card_still_offers_every_control(self):
         owned = {"id": "c1", "name": "ACME", "effectiveActive": True,
-                 "contexts": [{"id": "x1", "name": "Own"}]}
-        html = self._render([("card", f"_renderClientCard({json.dumps(owned)})")])["card"]
-        for handler in ("renameClient(", "deleteClient(", "toggleClient(",
-                        "renameContext(", "deleteContext(", "toggleContext("):
-            self.assertIn(handler, html,
+                 "contexts": [{"id": "x1", "name": "Own", "effectiveActive": True}]}
+        out = self._render([
+            ("card", f"_renderClientCard({json.dumps(owned)})"),
+            ("ctx", f"_renderContextCard({json.dumps(owned['contexts'][0])}, {json.dumps(owned)})"),
+        ])
+        for handler in ("renameClient(", "deleteClient(", "toggleClient("):
+            self.assertIn(handler, out["card"],
                           msg=f"an owned client card no longer offers {handler}")
+        for handler in ("renameContext(", "deleteContext(", "toggleContext("):
+            self.assertIn(handler, out["ctx"],
+                          msg=f"an owned project card no longer offers {handler}")
 
     def test_a_read_only_record_offers_no_mutating_control(self):
         """The reported bug, asserted on the output of both render paths."""
