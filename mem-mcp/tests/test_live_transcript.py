@@ -1864,7 +1864,8 @@ class _TranscriptJobHarness:
             "LIVE_BACKGROUND_SUMMARIZE": self.background,
             "LIVE_WINDOW": 6000,
             "LARGE_MODEL": "test-model", "LARGE_LLM_URL": "http://ollama:11434",
-            "SMALL_MODEL": "test-small-model", "SMALL_LLM_URL": "http://ollama:11434",
+            "SMALL_MODEL": "test-small-model", "TINY_MODEL": "test-tiny-model",
+            "SMALL_LLM_URL": "http://ollama:11434",
             "LIVE_SAMPLING": dict(ln.LIVE_SAMPLING),
             "LIVE_SAMPLING_RETRY": dict(ln.LIVE_SAMPLING_RETRY),
             "LIVE_CONTEXT_TOKENS": ln.LIVE_CONTEXT_TOKENS,
@@ -2402,11 +2403,16 @@ class TranscriptJobTests(unittest.TestCase):
         namespace = harness.namespace()
         job = self._run_job(namespace)
         self.assertEqual(job["status"], "done")
-        self.assertEqual(len(harness.llm_calls), 3)
+        # Two small attempts, then one escalation to LARGE_MODEL (still
+        # prior-aware, also unusable here), then the raw-only small fallback.
+        self.assertEqual(len(harness.llm_calls), 4)
         self.assertIn("PRIOR BLOCKS", harness.llm_calls[0]["prompt"])
-        self.assertNotIn("PRIOR BLOCKS", harness.llm_calls[2]["prompt"])
+        self.assertEqual(harness.llm_calls[2]["model"], "test-model")
+        self.assertIn("PRIOR BLOCKS", harness.llm_calls[2]["prompt"])
+        self.assertNotIn("PRIOR BLOCKS", harness.llm_calls[3]["prompt"])
+        self.assertEqual(harness.llm_calls[3]["model"], "test-small-model")
         self.assertEqual(
-            harness.llm_calls[2]["format"],
+            harness.llm_calls[3]["format"],
             lt.build_reconstruct_response_format(1, 0),
         )
         self.assertEqual(

@@ -343,7 +343,7 @@ class ModelRoleRoutingTests(unittest.TestCase):
         # to the LLM harness: there is no direct get_llm_response call left to
         # inspect, so pin the resolution chain the harness is built with.
         live_source = _read(os.path.join(_HERE, "src/mem_mcp/api/live_pipeline.py"))
-        self.assertIn("model=model or SMALL_MODEL", live_source,
+        self.assertIn("_make_call(model or SMALL_MODEL", live_source,
                       msg="live calls must default to SMALL_MODEL")
         self.assertIn("model=SMALL_MODEL, base_url=SMALL_LLM_URL", live_source,
                       msg="transcript reconstruction must name SMALL_MODEL explicitly")
