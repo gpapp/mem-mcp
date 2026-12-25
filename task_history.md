@@ -12,7 +12,7 @@ the diary's separate list column was the last remnant of a three-column rail,
 the client scope panel was capped at 320px instead of using the screen, and
 browser Back/Forward only worked for followed record links — not main tab
 switches or content selections. Built on branch `gui-layout-sidebars-brief-split`
-(base `716b02e`) over six code commits plus the docs commit `document sidebar
+(base `15f14c4`) over six code commits plus the docs commit `document sidebar
 layout, brief split, and tab/selection history`: `e58504a` (memories filter
 sidebar), `a27b6bf` (diary merged sidebar), `3a99ec1` (client scope panel fill
 + 50/50 brief split), `9298dc5` (22-key snapshot + hash vocabulary), `1375187`

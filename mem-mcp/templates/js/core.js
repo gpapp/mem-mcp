@@ -569,6 +569,9 @@
     try {
       history.pushState(state, '', hash);
       _historyEntryHash = hash;
+      // A real navigation supersedes any in-flight restore: without this a
+      // slow restore could overwrite the new view and replace its state.
+      _historyRestoreToken += 1;
     } catch(e) {
       // Sandboxed contexts may refuse the History API; navigation still works.
     }
@@ -592,6 +595,7 @@
     if ((kind !== 'fact' && kind !== 'diary') || !id) return;
     // A previous link click's deferred selection must not land after this one.
     if (typeof cancelPendingJump === 'function') cancelPendingJump();
+    cancelPendingDiaryDate();
     if (_bootMemories) await _bootMemories;
     if (_bootDiary) await _bootDiary;
     if (kind === 'fact') {
@@ -684,6 +688,7 @@
   async function restoreHistoryState(state) {
     // A link click's deferred selectFact must not outlive a Back/Forward.
     if (typeof cancelPendingJump === 'function') cancelPendingJump();
+    cancelPendingDiaryDate();
     const token = ++_historyRestoreToken;
     // Boot awaits run before muting: a slow initial load must not hold the
     // global suppression counter while unrelated user navigation runs.
@@ -1465,6 +1470,8 @@
   }
 
   function switchTab(tab, opts) {
+    // Any tab switch supersedes a deferred date jump from another screen.
+    cancelPendingDiaryDate();
     // A tab name persisted in localStorage can outlive the tab itself — the
     // Deduplicate page moved off the rail (now under Service), so anyone who left it open has
     // 'deduplicate' saved here. Dereferencing a page div that no longer exists
@@ -1521,11 +1528,21 @@
     await startFactEdit(id);
   }
 
+  let _diaryDateTimer = null;
+  function cancelPendingDiaryDate() {
+    if (_diaryDateTimer !== null) {
+      clearTimeout(_diaryDateTimer);
+      _diaryDateTimer = null;
+    }
+  }
+
   function goToDiaryDate(dateStr) {
     if (!dateStr) return;
+    cancelPendingDiaryDate();
     _muteHistory(() => switchTab('diary'));
     // Set the date filter to that date and navigate
-    setTimeout(() => {
+    _diaryDateTimer = setTimeout(() => {
+      _diaryDateTimer = null;
       _muteHistory(() => {
         selectedDiaryDate = dateStr;
         // parse year/month from dateStr "YYYY-MM-DD"

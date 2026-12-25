@@ -92,7 +92,7 @@
       const briefHtml = `<div class="scope-brief-block">`
         + `<div id="scope-brief-inline">`
         +   `<div id="scope-brief-status" class="scope-brief-status"></div>`
-        +   `<div id="scope-brief-body" class="scope-brief-body"></div>`
+        +   `<div id="scope-brief-body" class="scope-brief-body markdown-body"></div>`
         + `</div>`
         + `<button class="btn btn-sm btn-ghost" style="padding:.15rem .5rem;font-size:.72rem;"`
         + ` onclick="event.stopPropagation(); showScopeBrief('${type}', '${id}')">📋 Brief</button></div>`;

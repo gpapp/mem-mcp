@@ -1207,7 +1207,7 @@
     pushViewHistory();
     _jumpSelectTimer = setTimeout(() => {
       _jumpSelectTimer = null;
-      selectFact(targetId);
+      selectFact(targetId, {history:false});
     }, 100);
   }
 

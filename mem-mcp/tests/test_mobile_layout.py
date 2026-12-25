@@ -2012,7 +2012,7 @@ class ScopePanelFillTests(unittest.TestCase):
         self.assertIn('class="scope-brief-block"', actions)
         self.assertIn('class="scope-tabs-panes"', actions)
         self.assertIn('class="scope-brief-status"', actions)
-        self.assertIn('class="scope-brief-body"', actions)
+        self.assertIn('class="scope-brief-body markdown-body"', actions)
         self.assertNotIn("max-height:10rem", actions)
         self.assertIn("classList.add('has-brief')", clients)
         self.assertIn("classList.remove('has-brief')", clients)

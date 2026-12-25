@@ -572,7 +572,8 @@ class RouteWiringTests(unittest.TestCase):
         self.assertIn("briefHtml +", panel,
                       msg="the brief is offered even when the panel has no items")
         for marker in ('class="scope-brief-block"', 'class="scope-tabs-panes"',
-                       'class="scope-brief-status"', 'class="scope-brief-body"'):
+                       'class="scope-brief-status"',
+                       'class="scope-brief-body markdown-body"'):
             with self.subTest(marker=marker):
                 self.assertIn(marker, panel,
                               msg="the brief and tab panes must be sized by "

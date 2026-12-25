@@ -1,6 +1,6 @@
 // clients.js - owns the clients UI: the client filter (renderClientFilterSelect, _cfUpdateBtn, _cfClear, _cfRenderPanel, _cfToggle, _cfClose, _cfApply, onClientFilterChange, toggleHideInactive), client loading and the master-detail page (loadClients, _renderClientRow, _renderClientCard, renderClientDetail, selectClient, clientBack, _filterClientList, _clientMenuItems, _renderContextRow, _renderSharingSection, _clientGrants, _grantPermissionCell, renderClientSharing, loadClientSharing, changeClientGrant, revokeClientGrant, _renderCorrectionsSection, _renderDangerSection, _toggleClientMenu, _closeClientMenus, _positionClientMenu), the shared-with-me and brief-phase helpers (loadSharedWithMe, _closeScopeBrief, setBriefStatus, briefPhaseLabel, briefUrl, renderBriefResult, onBriefJobEvent), the client/project actions (createClient, createProjectFor, deleteClient, deleteContext, toggleContext, toggleClient, toggleCrossClient, ensureClients, renameClient, renameContext) and the project-fill helpers (fillEpProjects, fillNewProjects, onNewClientChange, onEpClientChange, fillDeProjects, onDeClientChange), plus the briefJobScope state.
 // expects from core.js: api, toast, toastApiError, emptyState, the client state (clientFilter, contextFilter, hideInactiveClients, activeLetterFilter, clientListCache, clientActiveMap, SHARING_ENABLED), memories, activeTab, switchTab, saveSessionState, renderMemories, renderCategorySidebar, renderGraphCategorySidebar, renderAlphabetFilter, renderDiaryMonthPager, renderDiarySidebar, loadGraph, marked and the Jinja consts; escHtml, resyncBrief and showScopeBrief are declared later in the page and only read at runtime.
-// load-time rule: this file declares functions and its own top-level let state (briefJobScope) only - nothing executes at load time, so no binding here may be read before core.js init() runs at onload. selectedClientId and selectedContextId live in core.js with the shared session state.
+// load-time rule: this file declares functions and its own top-level let state (briefJobScope, _loadClientsInFlight) only - nothing executes at load time, so no binding here may be read before core.js init() runs at onload. selectedClientId and selectedContextId live in core.js with the shared session state.
 
   function renderClientFilterSelect() {
     // Alias kept so all existing callers still work; rebuilds the custom dropdown.
@@ -194,38 +194,44 @@
     });
   }
 
-  async function loadClients() {
-    const el = document.getElementById('client-list');
-    if (!el) return;
-    try {
-      const clients = await api.get('clients');
-      clientActiveMap = {};
-      clients.forEach(c => { clientActiveMap[c.id] = c.effectiveActive !== false; });
-      clientListCache = clients;
-      renderClientFilterSelect();
-      if (!clients.length) {
-        el.innerHTML = emptyState('No clients yet — add one above or they are created automatically from meeting transcriptions.', {icon: 'clients'});
-      } else {
-        el.innerHTML = clients.map(c => _renderClientRow(c)).join('');
-      }
-      _filterClientList();
-      // A rename, a toggle or a delete comes back through here. Re-render the
-      // open detail so it never shows the previous name or status; a deleted
-      // selection falls back to the list.
-      const selected = selectedClientId ? _clientById(selectedClientId) : null;
-      if (selectedContextId && !_contextById(selectedContextId)) {
-        selectedContextId = null;
-      }
-      if (selected) {
-        renderClientDetail(selected.name);
-      } else {
-        selectedClientId = null;
-        selectedContextId = null;
-        renderClientDetail(null);
-        const layout = document.querySelector('.clients-layout');
-        if (layout) layout.classList.remove('detail-open');
-      }
-    } catch(e) { el.innerHTML = '<p class="empty">⚠️ Could not load clients.</p>'; }
+  let _loadClientsInFlight = null;
+
+  function loadClients() {
+    if (_loadClientsInFlight) return _loadClientsInFlight;
+    _loadClientsInFlight = (async () => {
+      const el = document.getElementById('client-list');
+      if (!el) return;
+      try {
+        const clients = await api.get('clients');
+        clientActiveMap = {};
+        clients.forEach(c => { clientActiveMap[c.id] = c.effectiveActive !== false; });
+        clientListCache = clients;
+        renderClientFilterSelect();
+        if (!clients.length) {
+          el.innerHTML = emptyState('No clients yet — add one above or they are created automatically from meeting transcriptions.', {icon: 'clients'});
+        } else {
+          el.innerHTML = clients.map(c => _renderClientRow(c)).join('');
+        }
+        _filterClientList();
+        // A rename, a toggle or a delete comes back through here. Re-render the
+        // open detail so it never shows the previous name or status; a deleted
+        // selection falls back to the list.
+        const selected = selectedClientId ? _clientById(selectedClientId) : null;
+        if (selectedContextId && !_contextById(selectedContextId)) {
+          selectedContextId = null;
+        }
+        if (selected) {
+          renderClientDetail(selected.name);
+        } else {
+          selectedClientId = null;
+          selectedContextId = null;
+          renderClientDetail(null);
+          const layout = document.querySelector('.clients-layout');
+          if (layout) layout.classList.remove('detail-open');
+        }
+      } catch(e) { el.innerHTML = '<p class="empty">⚠️ Could not load clients.</p>'; }
+    })().finally(() => { _loadClientsInFlight = null; });
+    return _loadClientsInFlight;
   }
 
   function _renderClientRow(c) {
@@ -608,6 +614,7 @@
     renderClientDetail(found.client ? found.client.name : selectedClientId);
     const layout = document.querySelector('.clients-layout');
     if (layout) layout.classList.add('detail-open');
+    saveSessionState();
     pushViewHistory();
   }
 
@@ -625,6 +632,7 @@
     renderClientDetail(c.name);
     const layout = document.querySelector('.clients-layout');
     if (layout) layout.classList.add('detail-open');
+    saveSessionState();
     pushViewHistory();
   }
 

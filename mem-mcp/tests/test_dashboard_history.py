@@ -357,7 +357,12 @@ out.jumps = _jumpCalls;
         self.assertEqual(len(diary_spans), 1)
         self.assertIn('data-nav-kind="fact" data-nav-id="${m.id}"', diary_spans[0])
         self.assertNotIn("onclick=", diary_spans[0])
-        self.assertNotIn("data-nav-kind", DIARY.splitlines()[788])
+
+        cancel_edit = FACT_PANE[FACT_PANE.index("function cancelLinkEdit"):
+                                 FACT_PANE.index("let _jumpSelectTimer")]
+        self.assertIn('class="link-content"', cancel_edit)
+        self.assertIn("selectFact('${badgeTarget}')", cancel_edit)
+        self.assertNotIn("data-nav-kind", cancel_edit)
 
         self.assertEqual(FACT_PANE.count("data-nav-kind"), 2)
         self.assertEqual(DIARY.count("data-nav-kind"), 1)
@@ -415,6 +420,12 @@ out.calls = __historyCalls;
         self.assertIn("pushViewHistory()", fact_pane[fact_pane.index("function selectFact"):fact_pane.index("function clearFactPane")])
         self.assertIn("pushViewHistory()", diary[diary.index("function selectDiaryEntry"):diary.index("function clearDiaryView")])
         self.assertIn("pushViewHistory()", clients[clients.index("function selectClient"):clients.index("function clientBack")])
+        for name, next_name in (("selectContext", "selectClient"),
+                                ("selectClient", "clientBack")):
+            body = clients[clients.index(f"function {name}("):
+                           clients.index(f"function {next_name}(")]
+            self.assertIn("saveSessionState();", body)
+            self.assertIn("pushViewHistory();", body)
         self.assertIn("pushViewHistory()", live[live.index("async function openLiveTranscription"):live.index("function renderLiveWorkspace")])
         self.assertIn("pushViewHistory()", live[live.index("function switchLiveTab"):live.index("// Live transcription key")])
         self.assertIn("pushViewHistory()", service[service.index("function switchServiceTab"):service.index("function switchServiceTab") + 1200])
@@ -655,8 +666,55 @@ out.jumps = _jumpCalls;
         self.assertIn("function cancelPendingJump()", FACT_PANE)
         self.assertIn("clearTimeout(_jumpSelectTimer)", FACT_PANE)
         self.assertIn("_jumpSelectTimer = setTimeout(() => {", FACT_PANE)
-        self.assertIn("selectFact(targetId);", FACT_PANE)
+        self.assertIn("selectFact(targetId, {history:false});", FACT_PANE)
         self.assertIn("if (typeof cancelPendingJump === 'function') cancelPendingJump();", CORE)
+
+    def test_diary_date_jump_timer_is_cancellable(self):
+        out = _run_node(r"""
+_bootMemories = Promise.resolve();
+_bootDiary = Promise.resolve();
+_calls = { selected: [] };
+switchTab = (t) => { activeTab = t; };
+renderMemories = () => {};
+selectFact = () => {};
+clearFactPane = () => {};
+renderDiaryMonthPager = () => {};
+renderDiarySidebar = () => {};
+selectDiaryEntry = (id) => { _calls.selected.push(id); };
+jumpToMemory = () => {};
+diaryEntries = [{ id: 'd1', date: '2026-12-20' }];
+initRecordHistory();
+goToDiaryDate('2026-12-20');
+const snap = Object.assign(captureSessionState(), {
+  activeTab: 'memories', selectedDiaryDate: null, diaryMonthYear: null
+});
+__listeners['win:popstate'].forEach(fn => fn({ state: snap }));
+await new Promise(r => setTimeout(r, 200));
+out.afterPopstate = captureSessionState();
+out.callsAfterPopstate = _calls;
+goToDiaryDate('2026-12-20');
+await handleNavClick({ target: { closest: () =>
+  ({ dataset: { navKind: 'fact', navId: 'f2' } }) } });
+await new Promise(r => setTimeout(r, 200));
+out.afterNavClick = captureSessionState();
+out.callsAfterNavClick = _calls;
+""")
+        self.assertIsNone(out["afterPopstate"]["selectedDiaryDate"])
+        self.assertIsNone(out["afterPopstate"]["diaryMonthYear"])
+        self.assertEqual(out["callsAfterPopstate"]["selected"], [])
+        self.assertIsNone(out["afterNavClick"]["selectedDiaryDate"])
+        self.assertIsNone(out["afterNavClick"]["diaryMonthYear"])
+        self.assertEqual(out["afterNavClick"]["selectedFactId"], "f2")
+        self.assertEqual(out["callsAfterNavClick"]["selected"], [])
+        self.assertIn("let _diaryDateTimer = null;", CORE)
+        self.assertIn("function cancelPendingDiaryDate()", CORE)
+        self.assertIn("_diaryDateTimer = setTimeout(() => {", CORE)
+        handle_nav = CORE[CORE.index("async function handleNavClick"):
+                          CORE.index("let _historyRestoreToken")]
+        self.assertIn("cancelPendingDiaryDate();", handle_nav)
+        restore = CORE[CORE.index("async function restoreHistoryState"):
+                        CORE.index("function _replaceResolvedHistoryState")]
+        self.assertIn("cancelPendingDiaryDate();", restore)
 
     def test_superseded_hashchange_restores_do_not_replace_history_state(self):
         out = _run_node(r"""
@@ -836,18 +894,19 @@ initRecordHistory();
 activeTab = 'diary';
 pushViewHistory();
 out.duringBoot = __historyCalls.map(c => c[0] + ':' + c[2]);
+out.userState = Object.assign({}, history.state);
 resolveBoot();
 await new Promise(r => setTimeout(r, 10));
 out.historyCalls = __historyCalls.map(c => c[0] + ':' + c[2]);
 out.state = captureSessionState();
+out.historyState = history.state;
 """)
         self.assertEqual(out["duringBoot"], ["pushState:#tab/diary"])
-        self.assertEqual(out["historyCalls"], [
-            "pushState:#tab/diary",
-            "replaceState:http://localhost/gui#record/fact/f1",
-        ])
-        self.assertEqual(out["state"]["activeTab"], "memories")
-        self.assertEqual(out["state"]["selectedFactId"], "f1")
+        self.assertEqual(out["historyCalls"], ["pushState:#tab/diary"])
+        self.assertEqual(out["state"]["activeTab"], "diary")
+        self.assertIsNone(out["state"]["selectedFactId"])
+        self.assertEqual(out["historyState"], out["userState"])
+        self.assertEqual(out["historyState"]["activeTab"], "diary")
 
     def test_unrelated_navigation_during_client_load_await_is_not_suppressed(self):
         out = _run_node(r"""
@@ -860,7 +919,9 @@ renderMemories = () => {};
 selectFact = () => {};
 clearFactPane = () => {};
 selectDiaryEntry = () => {};
+_contextCalls = 0;
 selectContext = (ctx, cli) => {
+  _contextCalls++;
   selectedContextId = ctx;
   selectedClientId = cli || 'c1';
   pushViewHistory();
@@ -876,15 +937,20 @@ await new Promise(r => setTimeout(r, 0));
 activeTab = 'diary';
 pushViewHistory();
 out.duringLoad = __historyCalls.map(c => c[0] + ':' + c[2]);
+out.userState = Object.assign({}, history.state);
 resolveClients();
 await new Promise(r => setTimeout(r, 10));
 out.historyCalls = __historyCalls.map(c => c[0] + ':' + c[2]);
+out.state = captureSessionState();
+out.historyState = history.state;
+out.contextCalls = _contextCalls;
 """)
         self.assertEqual(out["duringLoad"], ["pushState:#tab/diary"])
-        self.assertEqual(out["historyCalls"], [
-            "pushState:#tab/diary",
-            "replaceState:http://localhost/gui#context/ctx1",
-        ])
+        self.assertEqual(out["historyCalls"], ["pushState:#tab/diary"])
+        self.assertEqual(out["state"]["activeTab"], "diary")
+        self.assertEqual(out["historyState"], out["userState"])
+        self.assertEqual(out["historyState"]["activeTab"], "diary")
+        self.assertEqual(out["contextCalls"], 0)
 
 
 class NavDestinationStateTest(unittest.TestCase):
