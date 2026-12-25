@@ -42,6 +42,7 @@
     if (btn) btn.classList.add('active');
     if (activeTab === 'service') loadServiceData();
     saveSessionState();
+    pushViewHistory();
   }
 
   // ---------------------------------------------------------------- Users ---

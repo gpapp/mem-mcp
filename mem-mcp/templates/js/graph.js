@@ -262,8 +262,11 @@ function graphPalette() {
         }
 
         if (isDiary) {
-          switchTab('diary');
-          selectDiaryEntry(nodeId);
+          _muteHistory(() => {
+            switchTab('diary');
+            selectDiaryEntry(nodeId);
+          });
+          pushViewHistory();
         } else {
           const m = memories.find(x => x.id === nodeId);
           if (m) {

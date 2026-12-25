@@ -608,6 +608,7 @@
     renderClientDetail(found.client ? found.client.name : selectedClientId);
     const layout = document.querySelector('.clients-layout');
     if (layout) layout.classList.add('detail-open');
+    pushViewHistory();
   }
 
   function selectClient(id) {
@@ -624,6 +625,7 @@
     renderClientDetail(c.name);
     const layout = document.querySelector('.clients-layout');
     if (layout) layout.classList.add('detail-open');
+    pushViewHistory();
   }
 
   function clientBack() {

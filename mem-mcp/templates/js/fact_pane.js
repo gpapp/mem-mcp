@@ -12,7 +12,7 @@
       renderGraphCategorySidebar();
       renderAlphabetFilter();
       if (selectedFactId) {
-        selectFact(selectedFactId);
+        selectFact(selectedFactId, {history:false});
       }
     }
     catch(e) { document.getElementById('memories-list').innerHTML = '<p class="empty">⚠️ Could not load memories.</p>'; }
@@ -263,7 +263,7 @@
   /* ── Fact Detail Pane ── */
   // Declared at top of script to allow loadSessionState initialization
 
-  function selectFact(id) {
+  function selectFact(id, opts) {
     const m = memories.find(x => x.id === id);
     if (m) {
       selectedFactId = id;
@@ -282,6 +282,7 @@
       clearFactPane();
     }
     saveSessionState();
+    if (!(opts && opts.history === false)) pushViewHistory();
   }
 
   function clearFactPane() {
@@ -1190,16 +1191,20 @@
 
   function jumpToMemory(targetId) {
     cancelPendingJump();
-    switchTab('memories');
-    const m = memories.find(x => x.id === targetId);
-    if (m && typeof activeCategory !== 'undefined' && activeCategory !== null && activeCategory !== m.category) {
-      if (typeof setCategory === 'function') setCategory(null);
-      else activeCategory = null;
-    }
-    document.getElementById('search-query').value = '';
-    activeLetterFilter = null;
-    renderMemories();
-    renderAlphabetFilter();
+    _muteHistory(() => {
+      switchTab('memories');
+      const m = memories.find(x => x.id === targetId);
+      if (m && typeof activeCategory !== 'undefined' && activeCategory !== null && activeCategory !== m.category) {
+        if (typeof setCategory === 'function') setCategory(null);
+        else activeCategory = null;
+      }
+      document.getElementById('search-query').value = '';
+      activeLetterFilter = null;
+      renderMemories();
+      renderAlphabetFilter();
+    });
+    selectedFactId = targetId;
+    pushViewHistory();
     _jumpSelectTimer = setTimeout(() => {
       _jumpSelectTimer = null;
       selectFact(targetId);
@@ -1273,7 +1278,7 @@
   function openGraphPanelRecord() {
     const r = _graphPanelRecord;
     if (!r) return;
-    if (r.isDiary) { switchTab('diary'); selectDiaryEntry(r.id); }
+    if (r.isDiary) { _muteHistory(() => { switchTab('diary'); selectDiaryEntry(r.id); }); pushViewHistory(); }
     else jumpToMemory(r.id);
   }
 

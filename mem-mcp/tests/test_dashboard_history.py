@@ -365,6 +365,65 @@ out.jumps = _jumpCalls;
         self.assertNotIn("data-nav-kind=\"", CORE)
         self.assertIn("document.addEventListener('click', handleNavClick)", CORE)
 
+    def test_tab_switches_and_repeated_selections_push_once_per_view(self):
+        out = _run_node(r"""
+loadMemories = async () => {};
+loadDiary = async () => {};
+loadGraph = async () => {};
+loadClients = async () => {};
+loadLiveLanguages = async () => {};
+loadLive = async () => {};
+loadPSKs = async () => {};
+loadAsrToken = async () => {};
+seedHistoryState();
+__historyCalls.length = 0;
+switchTab('diary');
+switchTab('diary');
+activeTab = 'memories'; selectedFactId = 'f1'; pushViewHistory();
+selectedFactId = 'f2'; pushViewHistory();
+selectedFactId = 'f2'; pushViewHistory();
+out.urls = __historyCalls.map(c => [c[0], c[2]]);
+""")
+        self.assertEqual(out["urls"], [
+            ["pushState", "#tab/diary"],
+            ["pushState", "#record/fact/f1"],
+            ["pushState", "#record/fact/f2"],
+        ])
+
+    def test_composite_navigation_is_muted_then_pushes_once(self):
+        out = _run_node(r"""
+seedHistoryState();
+__historyCalls.length = 0;
+_muteHistory(() => {
+  activeTab = 'diary';
+  activeDiaryId = 'd9';
+  pushViewHistory();
+});
+pushViewHistory();
+out.calls = __historyCalls;
+""")
+        self.assertEqual([c[2] for c in out["calls"]], ["#record/diary/d9"])
+        self.assertEqual(out["calls"][0][1]["activeDiaryId"], "d9")
+
+    def test_selection_and_tab_call_sites_push_and_loads_do_not(self):
+        fact_pane = source_lookup.read("templates/js/fact_pane.js")
+        diary = source_lookup.read("templates/js/diary.js")
+        clients = source_lookup.read("templates/js/clients.js")
+        live = source_lookup.read("templates/js/live.js")
+        service = source_lookup.read("templates/js/service_admin.js")
+        core = CORE
+        self.assertIn("pushViewHistory()", fact_pane[fact_pane.index("function selectFact"):fact_pane.index("function clearFactPane")])
+        self.assertIn("pushViewHistory()", diary[diary.index("function selectDiaryEntry"):diary.index("function clearDiaryView")])
+        self.assertIn("pushViewHistory()", clients[clients.index("function selectClient"):clients.index("function clientBack")])
+        self.assertIn("pushViewHistory()", live[live.index("async function openLiveTranscription"):live.index("function renderLiveWorkspace")])
+        self.assertIn("pushViewHistory()", live[live.index("function switchLiveTab"):live.index("// Live transcription key")])
+        self.assertIn("pushViewHistory()", service[service.index("function switchServiceTab"):service.index("function switchServiceTab") + 1200])
+        self.assertIn("pushViewHistory()", core[core.index("function switchTab"):core.index("function showFactInMemories")])
+        self.assertIn("selectFact(selectedFactId, {history:false})", fact_pane)
+        self.assertIn("selectDiaryEntry(activeDiaryId, {history:false})", diary)
+        self.assertIn("selectDiaryEntry(diaryEntries[0].id, {history:false})", diary)
+        self.assertIn("pushViewHistory()", core[core.index("function handleNavClick"):core.index("let _historyRestoreToken")])
+
 
 class HistoryRestoreTest(unittest.TestCase):
     def test_popstate_restores_tab_selection_and_cleared_filters(self):

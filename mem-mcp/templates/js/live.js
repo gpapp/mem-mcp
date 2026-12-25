@@ -149,6 +149,7 @@
     if (!opts.force && id === activeLiveTranscriptionId && liveDetail &&
         liveDetail.transcription && liveDetail.transcription.id === id) {
       renderLive();
+      if (!background && !opts.silent) pushViewHistory();
       return;
     }
     const selectionToken = liveSelectionToken;
@@ -187,6 +188,7 @@
       }
       renderLive();
       scheduleLivePoll();
+      if (!background && !opts.silent) pushViewHistory();
     } catch (e) {
       if (staleResponse()) return;
       toastApiError(e, 'Could not open that transcription');
@@ -1249,6 +1251,7 @@
     const btn = document.getElementById('live-tab-' + tab);
     if (btn) btn.classList.add('active');
     if (!(opts && opts.silent)) saveSessionState();
+    if (!(opts && (opts.silent || opts.history === false))) pushViewHistory();
   }
 
   // Live transcription key (Setup page)

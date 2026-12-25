@@ -14,9 +14,9 @@
       renderDiarySidebar();
       renderGraphCategorySidebar();
       if (activeDiaryId && diaryEntries.some(e => e.id === activeDiaryId)) {
-        selectDiaryEntry(activeDiaryId);
+        selectDiaryEntry(activeDiaryId, {history:false});
       } else if (diaryEntries.length) {
-        selectDiaryEntry(diaryEntries[0].id);
+        selectDiaryEntry(diaryEntries[0].id, {history:false});
       }
     }
     catch(e) { document.getElementById('diary-dates-list').innerHTML = '<p class="empty">⚠️ Error</p>'; }
@@ -423,7 +423,7 @@
     el.innerHTML = cells.join('');
   }
 
-  function selectDiaryEntry(id) {
+  function selectDiaryEntry(id, opts) {
     activeDiaryId = id;
     let entry = diaryEntries.find(e => e.id === id);
     if (entry && entry.date) {
@@ -438,6 +438,7 @@
     renderDiaryMonthPager();
     renderDiarySidebar();
     saveSessionState();
+    if (!(opts && opts.history === false)) pushViewHistory();
 
     document.getElementById('diary-editor').style.display = 'none';
     document.getElementById('diary-viewer').style.display = 'block';

@@ -547,8 +547,45 @@
     return '#tab/' + enc(tab);
   }
 
+  let _historySuppress = 0;
+  let _historyEntryHash = null;
+
+  function _muteHistory(fn) {
+    _historySuppress += 1;
+    try {
+      return fn();
+    } finally {
+      _historySuppress -= 1;
+    }
+  }
+
+  async function _muteHistoryAsync(fn) {
+    _historySuppress += 1;
+    try {
+      return await fn();
+    } finally {
+      _historySuppress -= 1;
+    }
+  }
+
+  // Central history writer: tab and selection changes push one canonical entry
+  // per distinct view, and composite navigation mutes intermediate pushes.
+  function pushViewHistory() {
+    if (_historySuppress > 0) return;
+    const state = captureSessionState();
+    const hash = _canonicalViewHash(state);
+    if (hash === _historyEntryHash) return;
+    try {
+      history.pushState(state, '', hash);
+      _historyEntryHash = hash;
+    } catch(e) {
+      // Sandboxed contexts may refuse the History API; navigation still works.
+    }
+  }
+
   function seedHistoryState() {
     try {
+      _historyEntryHash = _canonicalViewHash(captureSessionState());
       history.replaceState(captureSessionState(), '', location.href);
     } catch(e) {
       // Sandboxed contexts may refuse the History API; navigation still works.
@@ -567,19 +604,19 @@
     if (_bootMemories) await _bootMemories;
     if (_bootDiary) await _bootDiary;
     if (kind === 'fact') {
-      jumpToMemory(id);
-      // jumpToMemory defers selectFact by 100 ms; stamp the destination now
-      // so the pushed snapshot matches the record the hash points at.
-      selectedFactId = id;
+      _muteHistory(() => {
+        jumpToMemory(id);
+        // jumpToMemory defers selectFact by 100 ms; stamp the destination now
+        // so the pushed snapshot matches the record the hash points at.
+        selectedFactId = id;
+      });
     } else {
-      switchTab('diary');
-      selectDiaryEntry(id);
+      _muteHistory(() => {
+        switchTab('diary');
+        selectDiaryEntry(id);
+      });
     }
-    try {
-      history.pushState(captureSessionState(), '', recordHash(kind, id));
-    } catch(e) {
-      // Sandboxed contexts may refuse the History API; navigation still works.
-    }
+    pushViewHistory();
   }
 
   let _historyRestoreToken = 0;
@@ -616,35 +653,38 @@
   // Single restore path for popstate, hashchange and boot deep links. Never
   // writes history: every entry's state is already the snapshot to restore.
   async function restoreHistoryState(state) {
-    // A link click's deferred selectFact must not outlive a Back/Forward.
-    if (typeof cancelPendingJump === 'function') cancelPendingJump();
-    const token = ++_historyRestoreToken;
-    if (_bootMemories) await _bootMemories;
-    if (_bootDiary) await _bootDiary;
-    if (token !== _historyRestoreToken) return;
-    const snapshot = state || captureSessionState();
-    applySessionState(snapshot);
-    const tab = snapshot.activeTab || 'memories';
-    switchTab(tab);
-    // Filter controls paint from the same globals on their own cadence, so
-    // restoring the snapshot must repaint them too: otherwise Back restores
-    // the filtered list while the chips and scope button still show the
-    // cleared filters left by jumpToMemory.
-    if (typeof renderCategorySidebar === 'function') renderCategorySidebar();
-    if (typeof renderAlphabetFilter === 'function') renderAlphabetFilter();
-    if (typeof renderGraphCategorySidebar === 'function') renderGraphCategorySidebar();
-    if (typeof renderClientFilterSelect === 'function') renderClientFilterSelect();
-    else if (typeof _cfUpdateBtn === 'function') _cfUpdateBtn();
-    if (typeof _applyDiaryPanelState === 'function') _applyDiaryPanelState();
-    if (tab === 'memories') {
-      renderMemories();
-      if (snapshot.selectedFactId) selectFact(snapshot.selectedFactId);
-      else clearFactPane();
-    } else if (tab === 'diary') {
-      if (snapshot.activeDiaryId) selectDiaryEntry(snapshot.activeDiaryId);
-      else if (typeof clearDiaryView === 'function') clearDiaryView();
-    }
-    return token;
+    return _muteHistoryAsync(async () => {
+      // A link click's deferred selectFact must not outlive a Back/Forward.
+      if (typeof cancelPendingJump === 'function') cancelPendingJump();
+      const token = ++_historyRestoreToken;
+      if (_bootMemories) await _bootMemories;
+      if (_bootDiary) await _bootDiary;
+      if (token !== _historyRestoreToken) return;
+      const snapshot = state || captureSessionState();
+      applySessionState(snapshot);
+      const tab = snapshot.activeTab || 'memories';
+      switchTab(tab);
+      // Filter controls paint from the same globals on their own cadence, so
+      // restoring the snapshot must repaint them too: otherwise Back restores
+      // the filtered list while the chips and scope button still show the
+      // cleared filters left by jumpToMemory.
+      if (typeof renderCategorySidebar === 'function') renderCategorySidebar();
+      if (typeof renderAlphabetFilter === 'function') renderAlphabetFilter();
+      if (typeof renderGraphCategorySidebar === 'function') renderGraphCategorySidebar();
+      if (typeof renderClientFilterSelect === 'function') renderClientFilterSelect();
+      else if (typeof _cfUpdateBtn === 'function') _cfUpdateBtn();
+      if (typeof _applyDiaryPanelState === 'function') _applyDiaryPanelState();
+      if (tab === 'memories') {
+        renderMemories();
+        if (snapshot.selectedFactId) selectFact(snapshot.selectedFactId);
+        else clearFactPane();
+      } else if (tab === 'diary') {
+        if (snapshot.activeDiaryId) selectDiaryEntry(snapshot.activeDiaryId);
+        else if (typeof clearDiaryView === 'function') clearDiaryView();
+      }
+      _historyEntryHash = _canonicalViewHash(captureSessionState());
+      return token;
+    });
   }
 
   function _replaceResolvedHistoryState(expectedToken) {
@@ -1118,7 +1158,7 @@
     loadSkills();
     initSSE();
     initStatusStream();
-    switchTab(activeTab);
+    _muteHistory(() => switchTab(activeTab));
   }
 
   function toast(msg, ms=2500) {
@@ -1335,7 +1375,7 @@
         }
         renderDiaryMonthPager();
         renderDiarySidebar();
-        if (!activeDiaryId) selectDiaryEntry(entry.id);
+        if (!activeDiaryId) selectDiaryEntry(entry.id, {history:false});
       } catch(_) { loadDiary(); }
     });
 
@@ -1362,7 +1402,7 @@
     });
   }
 
-  function switchTab(tab) {
+  function switchTab(tab, opts) {
     // A tab name persisted in localStorage can outlive the tab itself — the
     // Deduplicate page moved off the rail (now under Service), so anyone who left it open has
     // 'deduplicate' saved here. Dereferencing a page div that no longer exists
@@ -1397,37 +1437,47 @@
     // markup with no panel marked active and the Service tab looks blank.
     if (tab === 'service') switchServiceTab(serviceTab);
     saveSessionState();
+    if (!(opts && opts.history === false)) pushViewHistory();
   }
 
   function showFactInMemories(id) {
     // Navigate to Memories tab and select the fact
-    switchTab('memories');
-    selectFact(id);
+    _muteHistory(() => {
+      switchTab('memories');
+      selectFact(id);
+    });
+    pushViewHistory();
   }
 
   async function startFactEditById(id) {
     // Navigate to Memories tab, select and immediately open edit for the fact
-    switchTab('memories');
-    selectFact(id);
+    _muteHistory(() => {
+      switchTab('memories');
+      selectFact(id);
+    });
+    pushViewHistory();
     await startFactEdit(id);
   }
 
   function goToDiaryDate(dateStr) {
     if (!dateStr) return;
-    switchTab('diary');
+    _muteHistory(() => switchTab('diary'));
     // Set the date filter to that date and navigate
     setTimeout(() => {
-      selectedDiaryDate = dateStr;
-      // parse year/month from dateStr "YYYY-MM-DD"
-      const parts = dateStr.split('-');
-      if (parts.length >= 2) {
-        diaryMonthYear = { year: parseInt(parts[0]), month: parseInt(parts[1]) };
-      }
-      renderDiaryMonthPager();
-      renderDiarySidebar();
-      // auto-select first matching entry
-      const entry = diaryEntries.find(e => (e.date || (e.timestamp || '').slice(0,10)) === dateStr);
-      if (entry) selectDiaryEntry(entry.id);
+      _muteHistory(() => {
+        selectedDiaryDate = dateStr;
+        // parse year/month from dateStr "YYYY-MM-DD"
+        const parts = dateStr.split('-');
+        if (parts.length >= 2) {
+          diaryMonthYear = { year: parseInt(parts[0]), month: parseInt(parts[1]) };
+        }
+        renderDiaryMonthPager();
+        renderDiarySidebar();
+        // auto-select first matching entry
+        const entry = diaryEntries.find(e => (e.date || (e.timestamp || '').slice(0,10)) === dateStr);
+        if (entry) selectDiaryEntry(entry.id);
+      });
+      pushViewHistory();
     }, 150);
   }
 
