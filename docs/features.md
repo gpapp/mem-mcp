@@ -398,8 +398,9 @@ surface.
   search box and `#diary-dates-list`; `panel-collapsed` hides only
   `.diary-month-pager` and `.diary-month-dates`, leaving the entries list and
   search box visible. `#diary-dates-list` remains the zero-basis internal
-  scroller. On a phone the memories sidebar is bounded at `40vh` and the single
-  diary sidebar at `60vh` with internal scrolling. The collapse selectors must
+  scroller. On a phone the memories sidebar is bounded at `40vh` (clipped by its
+  `overflow: hidden`), while only the single diary sidebar is internally
+  scrollable (`max-height: 60vh`, `overflow-y: auto`). The collapse selectors must
   never target `#memories-list` or `#diary-dates-list`;
   `CollapsiblePanelsTests` and `DiarySidebarTests` pin the markup and selectors.
 
@@ -442,10 +443,11 @@ the current entry; selection takes precedence over the bare tab. `switchTab`,
 explicit `{history: false}` / `{silent: true}` options), so `popstate`,
 `hashchange`, boot, load-time auto-selection and async refreshers never write
 history. Composite actions (`handleNavClick`, `showFactInMemories`,
-`startFactEditById`, `goToDiaryDate`, `jumpToMemory`, `openInGraph`) mutate
-under muting and push exactly once when their destination is settled;
-selecting the same view again adds no duplicate entry. Filter/search changes
-update `localStorage` only and never push.
+`startFactEditById`, `goToDiaryDate`, `jumpToMemory`) mutate under muting and
+push exactly once when their destination is settled; `openInGraph` is normal
+tab navigation — it calls `switchTab('graph')` unmuted and pushes once through
+that path rather than muting. Selecting the same view again adds no duplicate
+entry. Filter/search changes update `localStorage` only and never push.
 
 The initial `/gui` entry is seeded with `replaceState`, and a recognised hash
 URL on load or reload wins over `localStorage` and aligns that entry's state
@@ -544,7 +546,8 @@ visible. Three properties are load-bearing, and each is pinned by
   `flex: 1 1 0` + `min-height: 0` and `overflow-y: auto`, so the list fills the remaining
   sidebar height and stays the `IntersectionObserver` root for the lazy batches. On a
   phone the whole `.diary-sidebar` is a single bounded scroll region (`max-height: 60vh`,
-  `overflow-y: auto`) and `#diary-dates-list`'s inner scroller is released to auto.
+  `overflow-y: auto`) and `#diary-dates-list` stops being an independent scroller and
+  flows with the sidebar/page (`flex: 0 0 auto; overflow-y: visible; min-height: auto`).
   `DiarySidebarTests` replaced the old `DiaryColumnOrderTests` and also pins the width
   (340px), the one-sidebar-then-detail order, that no `.diary-list-col` survives in
   markup or CSS, and the mobile order/bounds. (The old test and prose had described a
@@ -579,8 +582,9 @@ happens to match the desktop DOM order today, so the rules are currently a no-op
 are kept because the stacked layout is a flex *column* whose children are otherwise
 ordered by DOM, and re-ordering the desktop columns is exactly the edit that would
 otherwise move the pickers below the fold. The single `.diary-sidebar` is the bounded
-scroll region on a phone (`max-height: 60vh`, `overflow-y: auto`) and its inner scroller
-`#diary-dates-list` is released; `DiarySidebarTests` pins that bound and order.
+scroll region on a phone (`max-height: 60vh`, `overflow-y: auto`), and
+`#diary-dates-list` stops being an independent scroller (flows with the sidebar/page);
+`DiarySidebarTests` pins that bound and order.
 
 ### Diary Metadata Without the Body
 

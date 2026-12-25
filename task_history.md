@@ -46,8 +46,9 @@ sidebar), `a27b6bf` (diary merged sidebar), `3a99ec1` (client scope panel fill
   `selectDiaryEntry`, `selectClient`, `selectContext`, user
   `openLiveTranscription`, `switchLiveTab` and `switchServiceTab`; composite
   actions (`showFactInMemories`, `startFactEditById`, `goToDiaryDate`,
-  `jumpToMemory`, `openInGraph`, `handleNavClick`, graph diary row) mute then
-  push once. `restoreHistoryState` awaits `loadClients()` / live session data
+  `jumpToMemory`, `handleNavClick`, graph diary row) mute then push once.
+  `openInGraph` is normal tab navigation: it calls `switchTab('graph')` unmuted
+  and pushes once through that path. `restoreHistoryState` awaits `loadClients()` / live session data
   and restores clients/projects/live/service muted.
 - **Tests**: `test_mobile_layout.py` (`DiarySidebarTests`, `ScopePanelFillTests`,
   `CollapsiblePanelsTests` rewrite), `test_dashboard_history.py` (new push/

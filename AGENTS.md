@@ -110,7 +110,7 @@ record links (namespaced `#record/...`, `#client/...`, `#context/...`,
 muted during restore/boot, composite actions push once, and filter/search
 changes never push. The memories and diary filter sidebars collapse filters
 only, never `#memories-list`/`#diary-dates-list`, and the client scope panel
-fills its height and splits 50/50 with a rendered brief via `has-brief`. Four
+fills its height and splits 50/50 with a rendered brief via `has-brief`. Five
 suites pin it: `tests.test_dashboard_split` the structure (load order, headers,
 `DASHBOARD_ASSETS`) and the wiring guards (every inline handler names a
 declared function; every queried id is in the markup, created by a script, or
