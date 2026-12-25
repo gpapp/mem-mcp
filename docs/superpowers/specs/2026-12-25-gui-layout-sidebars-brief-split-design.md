@@ -5,16 +5,22 @@
 > 1. The collapsible filter on the memories should not collapse the list itself, only the ABC and the categories filter. They should be on the same sidebar.
 > 2. Similarly on the diary calendar should be on the same sidebar as the list of entries and the entries should not be hidden on collapse.
 > 3. in the clients content the overview/timeline/roster should fill the available screen. When brief is rendered they should split it 50-50
+> 4. main tab and content changes don't use internal links so they don't update navigation. Selecting multiple facts are non-navigable.
 
 The brief/content split was confirmed as **stacked 50/50** (brief on top,
-overview/timeline/roster below).
+overview/timeline/roster below). For item 4 the confirmed scope is **tabs +
+all content selections**: main tab switches, fact/diary selection (each
+repeated fact selection is its own entry), Clients client/project selection,
+live transcription selection, live sub-tabs and Service sub-tabs each push a
+browser-history entry with a view snapshot; action links stay out.
 
 ## Intent
 
 Make the Memories and Diary filter rail a real filter sidebar whose collapse
-only hides filter controls, never the records the user is browsing, and let
-the client scope panel use the full remaining height of the client detail area
-instead of being capped at 320px.
+only hides filter controls, never the records the user is browsing, let the
+client scope panel use the full remaining height of the client detail area
+instead of being capped at 320px, and make browser Back/Forward follow main tab
+and content selection changes, not only followed record links.
 
 ## Goals
 
@@ -30,12 +36,21 @@ instead of being capped at 320px.
   When a brief has been rendered, the brief area and the tabbed
   overview/timeline/roster area split that space 50/50, stacked vertically,
   each scrolling independently.
+- Browser history: main tab switches and content selections (facts, diary
+  entries, clients/projects, live transcriptions, live and Service sub-tabs)
+  push history entries with a view snapshot, so Back/Forward and reload/deep
+  links restore them; selecting another fact pushes another entry.
 
 ## Non-goals
 
-- No server, API, nginx or localStorage/session-state schema changes.
-- No changes to brief generation, job/SSE handling, scope item fetching, or
-  link navigation behaviour.
+- No server, API or nginx changes. Client/project selection
+  (`selectedClientId`, `selectedContextId`) is added to the shared session
+  snapshot because it is part of the view; since history and localStorage use
+  that one shape, localStorage also gains those two keys. No other session
+  state change.
+- No changes to brief generation, job/SSE handling or scope item fetching.
+  Existing followed record links keep their three-badge `data-nav-*` boundary
+  and one-push behaviour.
 - No real-browser E2E suite; the existing dependency-light source/CSS pins and
   fake-DOM harness remain the proof.
 - No change to action-only links, scope chips, editors or other pages.
@@ -53,6 +68,12 @@ instead of being capped at 320px.
    and hides the list context the user explicitly wants to keep visible.
 3. Side-by-side brief split. Rejected in favour of the confirmed stacked
    layout, which matches the brief's existing position above the tabs.
+4. **Central view-hash writer with history muting (chosen for item 4).** One
+   helper derives the canonical hash from the current view state and pushes a
+   snapshot only when the user changes view; restore, boot and composite
+   actions mute it and push once at the end. Rejected: adding individual
+   `pushState` calls at every call site, which would double-push composite
+   actions and let load-time auto-selection pollute history.
 
 ## Design
 
@@ -107,6 +128,48 @@ instead of being capped at 320px.
   fixed-height desktop rules where the mobile stack uses auto height so the
   detail still scrolls as one page, while keeping the scope panel usable.
 
+### Browser history: tabs and selections
+
+- **Hash vocabulary.** Keep the existing `#record/fact/<id>` and
+  `#record/diary/<id>` record hashes. Add `#client/<clientId>`,
+  `#context/<contextId>`, `#live/<transcriptionId>[/<liveTab>]`,
+  `#tab/<tab>` for a main tab with no content selection, and
+  `#tab/service/<serviceTab>` / `#tab/live/<liveTab>` for those sub-tabs.
+  `parseNavHash` handles every form; `_navDestinationState` builds the
+  destination snapshot (active tab plus the selection/sub-tab it implies).
+  A canonical view-hash helper derives the hash from current state with
+  selection taking precedence over tab (e.g. a selected fact is
+  `#record/fact/<id>`, a selected project is `#context/<id>`, an empty
+  Memories tab is `#tab/memories`).
+- **One push per user action.** A central push helper computes the canonical
+  hash and calls `history.pushState(captureSessionState(), '', hash)` only when
+  the view differs from the current entry, guarded by a history-muting counter.
+  `switchTab`, `selectFact`, `selectDiaryEntry`, `selectClient`,
+  `selectContext`, `openLiveTranscription` (user selection), `switchLiveTab`
+  and `switchServiceTab` push by default; internal calls from restore, boot or
+  async refreshers are muted or explicitly pass a no-history option. Composite
+  actions (`handleNavClick`, `showFactInMemories`, `startFactEditById`,
+  `goToDiaryDate`, `jumpToMemory`, `openInGraph`) mutate under muting and
+  push exactly once when their destination is settled. Selecting the same
+  view again does not add a duplicate entry; selecting a different fact does.
+- **Restore.** `restoreHistoryState` applies the snapshot and restores the
+  destination with history muted: clients await `loadClients()` before
+  re-selecting the client/context and opening `.detail-open`; live restores
+  `liveTab` via `switchLiveTab(..., {silent:true})` and the chosen
+  transcription via `openLiveTranscription(id, {background:true})` after the
+  session list is available; service restores `switchServiceTab(serviceTab)`
+  without pushing; facts/diaries restore as today. Any recognised hash works
+  through `hashchange`, and `popstate` remains authoritative with the existing
+  companion-hashchange guard. Filter/search changes keep only the existing
+  localStorage save and do not push.
+- **Snapshot.** Add `selectedClientId` and `selectedContextId` to
+  `captureSessionState`/`applySessionState` (20 → 22 keys; `liveTab`,
+  `activeLiveTranscriptionId` and `serviceTab` are already present). Declare
+  those two `let`s in the core state block and remove the duplicate
+  declarations in `clients.js`, because `loadSessionState()` runs while
+  `core.js` is parsed and must not hit a temporal-dead-zone binding from a
+  later script. Update `EXPECTED_STATE_KEYS` in the history tests.
+
 ## Tests and docs
 
 - Update `tests/test_mobile_layout.py` pins for the new sidebar markup,
@@ -115,6 +178,11 @@ instead of being capped at 320px.
 - Add/adjust assertions for the scope panel fill + 50/50 split rules and the
   `has-brief` class wiring in the dashboard suites (and any briefing markup
   pins).
-- Update `docs/features.md` feature sections (Dashboard/Client Panel
-  Navigation, Diary Screen Layout, Meeting-Prep Brief) and, if needed,
-  `AGENTS.md`/`task_history.md` after implementation.
+- Extend `tests/test_dashboard_history.py` (fake DOM in node) for every new
+  hash form, the 22-key session snapshot, tab-switch pushes, repeated fact
+  selection pushes, composite single-push, muted restore/boot, client/context
+  and live/service restore, and source pins for the restructured sidebar
+  markup.
+- Update `docs/features.md` feature sections (Record Link Navigation History,
+  Dashboard/Client Panel Navigation, Diary Screen Layout, Meeting-Prep Brief)
+  and, if needed, `AGENTS.md`/`task_history.md` after implementation.
