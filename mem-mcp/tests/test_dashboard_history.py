@@ -93,6 +93,7 @@ EXPECTED_STATE_KEYS = sorted([
     "activeTab", "serviceTab", "lastSearchQuery", "lastSortOrder",
     "activeCategory", "activeGraphCategories", "activeLetterFilter",
     "hideInactiveClients", "clientFilter", "contextFilter", "selectedFactId",
+    "selectedClientId", "selectedContextId",
     "diarySearchQuery", "diaryMonthYear", "selectedDiaryDate", "selectedMonth",
     "activeDiaryId", "activeLiveTranscriptionId", "liveTab", "isBuildMode",
     "buildGraphNodes",
@@ -138,7 +139,8 @@ const snapshot = {
   lastSortOrder: 'name', activeCategory: 'Decision',
   activeGraphCategories: ['Fact', 'Client'], activeLetterFilter: 'B',
   hideInactiveClients: true, clientFilter: 'active', contextFilter: 'ctx1',
-  selectedFactId: 'f9', diarySearchQuery: 'beta',
+  selectedFactId: 'f9', selectedClientId: 'c1', selectedContextId: 'ctx1',
+  diarySearchQuery: 'beta',
   diaryMonthYear: {year: 2026, month: 3}, selectedDiaryDate: '2026-03-04',
   selectedMonth: 3, activeDiaryId: 'd7', activeLiveTranscriptionId: 'lt1',
   liveTab: 'notes', isBuildMode: true, buildGraphNodes: ['f9', 'd7'],
@@ -156,7 +158,8 @@ out.values = {
             "lastSortOrder": "name", "activeCategory": "Decision",
             "activeGraphCategories": ["Fact", "Client"], "activeLetterFilter": "B",
             "hideInactiveClients": True, "clientFilter": "active", "contextFilter": "ctx1",
-            "selectedFactId": "f9", "diarySearchQuery": "beta",
+            "selectedFactId": "f9", "selectedClientId": "c1",
+            "selectedContextId": "ctx1", "diarySearchQuery": "beta",
             "diaryMonthYear": {"year": 2026, "month": 3},
             "selectedDiaryDate": "2026-03-04", "selectedMonth": 3,
             "activeDiaryId": "d7", "activeLiveTranscriptionId": "lt1",
@@ -200,6 +203,65 @@ out.encoded = recordHash('fact', 'a b/c');
         ])
         self.assertEqual(out["rejected"], [None] * 7)
         self.assertEqual(out["encoded"], "#record/fact/a%20b%2Fc")
+
+    def test_parse_nav_hash_accepts_tab_and_selection_hashes(self):
+        out = _run_node(r"""
+out.parsed = [
+  '#client/c1', '#context/ctx1', '#live/lt1', '#live/lt1/notes',
+  '#tab/diary', '#tab/clients', '#tab/service/backup', '#tab/live/notes',
+  '#client/a%20b'
+].map(parseNavHash);
+out.rejected = [
+  '#tab/unknown', '#tab/service', '#tab/service/gone', '#tab/live/gone',
+  '#live/lt1/gone', '#client/', '#context/', '#tab/memories/extra'
+].map(parseNavHash);
+""")
+        self.assertEqual(out["parsed"], [
+            {"kind": "client", "id": "c1"},
+            {"kind": "context", "id": "ctx1"},
+            {"kind": "live", "id": "lt1", "tab": "transcription"},
+            {"kind": "live", "id": "lt1", "tab": "notes"},
+            {"kind": "tab", "tab": "diary", "sub": None},
+            {"kind": "tab", "tab": "clients", "sub": None},
+            {"kind": "tab", "tab": "service", "sub": "backup"},
+            {"kind": "tab", "tab": "live", "sub": "notes"},
+            {"kind": "client", "id": "a b"},
+        ])
+        self.assertEqual(out["rejected"], [None] * 8)
+
+    def test_canonical_view_hash_covers_tabs_and_selections(self):
+        out = _run_node(r"""
+const base = captureSessionState();
+const h = (patch) => _canonicalViewHash(Object.assign({}, base, patch));
+out.hashes = {
+  memories: h({activeTab: 'memories', selectedFactId: null}),
+  fact: h({activeTab: 'memories', selectedFactId: 'f a'}),
+  diary: h({activeTab: 'diary', activeDiaryId: 'd1'}),
+  diaryTab: h({activeTab: 'diary', activeDiaryId: null}),
+  clients: h({activeTab: 'clients', selectedClientId: null, selectedContextId: null}),
+  client: h({activeTab: 'clients', selectedClientId: 'c1', selectedContextId: null}),
+  context: h({activeTab: 'clients', selectedClientId: 'c1', selectedContextId: 'ctx1'}),
+  liveTab: h({activeTab: 'live', liveTab: 'notes', activeLiveTranscriptionId: null}),
+  live: h({activeTab: 'live', liveTab: 'transcription', activeLiveTranscriptionId: 'lt1'}),
+  liveNotes: h({activeTab: 'live', liveTab: 'notes', activeLiveTranscriptionId: 'lt1'}),
+  service: h({activeTab: 'service', serviceTab: 'backup'}),
+  graph: h({activeTab: 'graph'}),
+};
+""")
+        self.assertEqual(out["hashes"], {
+            "memories": "#tab/memories",
+            "fact": "#record/fact/f%20a",
+            "diary": "#record/diary/d1",
+            "diaryTab": "#tab/diary",
+            "clients": "#tab/clients",
+            "client": "#client/c1",
+            "context": "#context/ctx1",
+            "liveTab": "#tab/live/notes",
+            "live": "#live/lt1",
+            "liveNotes": "#live/lt1/notes",
+            "service": "#tab/service/backup",
+            "graph": "#tab/graph",
+        })
 
     def test_seed_replaces_initial_entry_without_changing_url(self):
         out = _run_node(r"""

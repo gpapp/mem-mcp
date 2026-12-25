@@ -282,6 +282,9 @@
   // the rest of the view state for the same reason as serviceTab: a reload
   // should land back on the pane the user was reading, not reset to the rail.
   const LIVE_TABS = ['transcription', 'notes'];
+  // Main tabs the browser history vocabulary can address. Kept next to the
+  // sub-tab lists because parseNavHash validates against all three.
+  const NAV_TABS = ['memories', 'diary', 'live', 'chat', 'graph', 'clients', 'setup', 'service'];
   // The server's stop cleanup is bounded (tail drain up to 20 s, reader wait
   // 6 s, writer/queue join 5 s). Keep both browser fallbacks longer than that:
   // the socket close lets the tail arrive live, and the stop-path gate waiter
@@ -337,6 +340,8 @@
   let liveEditingSegmentId = null;
   let liveOffset = 0;
   let selectedFactId = null;
+  let selectedClientId = null;
+  let selectedContextId = null;
   let network = null;
   let graphResizeObserver = null;
   // Monotonic token so a stale /api/graph response cannot render over a newer
@@ -373,6 +378,8 @@
       clientFilter: clientFilter,
       contextFilter: contextFilter,
       selectedFactId: selectedFactId,
+      selectedClientId: selectedClientId,
+      selectedContextId: selectedContextId,
       diarySearchQuery: diarySearchQuery,
       diaryMonthYear: diaryMonthYear,
       selectedDiaryDate: selectedDiaryDate,
@@ -401,6 +408,8 @@
     hideInactiveClients = clientFilter === 'active';  // back-compat
     if (state.contextFilter !== undefined) contextFilter = state.contextFilter;
     if (state.selectedFactId !== undefined) selectedFactId = state.selectedFactId;
+    if (state.selectedClientId !== undefined) selectedClientId = state.selectedClientId;
+    if (state.selectedContextId !== undefined) selectedContextId = state.selectedContextId;
 
     if (state.diarySearchQuery !== undefined) diarySearchQuery = state.diarySearchQuery;
     if (state.diaryMonthYear !== undefined) diaryMonthYear = state.diaryMonthYear;
@@ -451,18 +460,91 @@
   let _bootMemories = null;
   let _bootDiary = null;
 
-  function parseNavHash(hash) {
-    const m = /^#record\/(fact|diary)\/([^/]+)$/.exec(hash || '');
-    if (!m) return null;
+  function _decodeHashPart(part) {
     try {
-      return { kind: m[1], id: decodeURIComponent(m[2]) };
+      return decodeURIComponent(part);
     } catch(e) {
       return null;
     }
   }
 
+  function parseNavHash(hash) {
+    const h = hash || '';
+    const rec = /^#record\/(fact|diary)\/([^/]+)$/.exec(h);
+    if (rec) {
+      const id = _decodeHashPart(rec[2]);
+      return id === null ? null : { kind: rec[1], id: id };
+    }
+    const sel = /^#(client|context)\/([^/]+)$/.exec(h);
+    if (sel) {
+      const id = _decodeHashPart(sel[2]);
+      return id === null ? null : { kind: sel[1], id: id };
+    }
+    const live = /^#live\/([^/]+)(?:\/([^/]+))?$/.exec(h);
+    if (live) {
+      const id = _decodeHashPart(live[1]);
+      if (id === null) return null;
+      let tab = 'transcription';
+      if (live[2] !== undefined) {
+        tab = _decodeHashPart(live[2]);
+        if (LIVE_TABS.indexOf(tab) === -1) return null;
+      }
+      return { kind: 'live', id: id, tab: tab };
+    }
+    const tabM = /^#tab\/([^/]+)(?:\/([^/]+))?$/.exec(h);
+    if (tabM) {
+      const tab = _decodeHashPart(tabM[1]);
+      if (tab === null || NAV_TABS.indexOf(tab) === -1) return null;
+      let sub = null;
+      if (tabM[2] !== undefined) {
+        if (tab !== 'service' && tab !== 'live') return null;
+        sub = _decodeHashPart(tabM[2]);
+        if (sub === null) return null;
+        if (tab === 'service' && SERVICE_TABS.indexOf(sub) === -1) return null;
+        if (tab === 'live' && LIVE_TABS.indexOf(sub) === -1) return null;
+      } else if (tab === 'service' || tab === 'live') {
+        // These two only exist with a sub-tab selected.
+        return null;
+      }
+      return { kind: 'tab', tab: tab, sub: sub };
+    }
+    return null;
+  }
+
   function recordHash(kind, id) {
     return '#record/' + kind + '/' + encodeURIComponent(id);
+  }
+
+  // Canonical history entry hash for a captured session snapshot. Every push
+  // and comparison goes through this one mapping so tab and selection forms
+  // cannot disagree.
+  function _canonicalViewHash(state) {
+    const s = state || captureSessionState();
+    const tab = s.activeTab || 'memories';
+    const enc = encodeURIComponent;
+    if (tab === 'memories') {
+      return s.selectedFactId ? recordHash('fact', s.selectedFactId) : '#tab/memories';
+    }
+    if (tab === 'diary') {
+      return s.activeDiaryId ? recordHash('diary', s.activeDiaryId) : '#tab/diary';
+    }
+    if (tab === 'clients') {
+      if (s.selectedContextId) return '#context/' + enc(s.selectedContextId);
+      if (s.selectedClientId) return '#client/' + enc(s.selectedClientId);
+      return '#tab/clients';
+    }
+    if (tab === 'live') {
+      const liveTab = s.liveTab || 'transcription';
+      if (s.activeLiveTranscriptionId) {
+        return '#live/' + enc(s.activeLiveTranscriptionId)
+          + (liveTab !== 'transcription' ? '/' + enc(liveTab) : '');
+      }
+      return '#tab/live/' + enc(liveTab);
+    }
+    if (tab === 'service') {
+      return '#tab/service/' + enc(s.serviceTab || 'users');
+    }
+    return '#tab/' + enc(tab);
   }
 
   function seedHistoryState() {

@@ -1,6 +1,6 @@
-// clients.js - owns the clients UI: the client filter (renderClientFilterSelect, _cfUpdateBtn, _cfClear, _cfRenderPanel, _cfToggle, _cfClose, _cfApply, onClientFilterChange, toggleHideInactive), client loading and the master-detail page (loadClients, _renderClientRow, _renderClientCard, renderClientDetail, selectClient, clientBack, _filterClientList, _clientMenuItems, _renderContextRow, _renderSharingSection, _clientGrants, _grantPermissionCell, renderClientSharing, loadClientSharing, changeClientGrant, revokeClientGrant, _renderCorrectionsSection, _renderDangerSection, _toggleClientMenu, _closeClientMenus, _positionClientMenu), the shared-with-me and brief-phase helpers (loadSharedWithMe, _closeScopeBrief, setBriefStatus, briefPhaseLabel, briefUrl, renderBriefResult, onBriefJobEvent), the client/project actions (createClient, createProjectFor, deleteClient, deleteContext, toggleContext, toggleClient, toggleCrossClient, ensureClients, renameClient, renameContext) and the project-fill helpers (fillEpProjects, fillNewProjects, onNewClientChange, onEpClientChange, fillDeProjects, onDeClientChange), plus the briefJobScope and selectedClientId state.
+// clients.js - owns the clients UI: the client filter (renderClientFilterSelect, _cfUpdateBtn, _cfClear, _cfRenderPanel, _cfToggle, _cfClose, _cfApply, onClientFilterChange, toggleHideInactive), client loading and the master-detail page (loadClients, _renderClientRow, _renderClientCard, renderClientDetail, selectClient, clientBack, _filterClientList, _clientMenuItems, _renderContextRow, _renderSharingSection, _clientGrants, _grantPermissionCell, renderClientSharing, loadClientSharing, changeClientGrant, revokeClientGrant, _renderCorrectionsSection, _renderDangerSection, _toggleClientMenu, _closeClientMenus, _positionClientMenu), the shared-with-me and brief-phase helpers (loadSharedWithMe, _closeScopeBrief, setBriefStatus, briefPhaseLabel, briefUrl, renderBriefResult, onBriefJobEvent), the client/project actions (createClient, createProjectFor, deleteClient, deleteContext, toggleContext, toggleClient, toggleCrossClient, ensureClients, renameClient, renameContext) and the project-fill helpers (fillEpProjects, fillNewProjects, onNewClientChange, onEpClientChange, fillDeProjects, onDeClientChange), plus the briefJobScope state.
 // expects from core.js: api, toast, toastApiError, emptyState, the client state (clientFilter, contextFilter, hideInactiveClients, activeLetterFilter, clientListCache, clientActiveMap, SHARING_ENABLED), memories, activeTab, switchTab, saveSessionState, renderMemories, renderCategorySidebar, renderGraphCategorySidebar, renderAlphabetFilter, renderDiaryMonthPager, renderDiarySidebar, loadGraph, marked and the Jinja consts; escHtml, resyncBrief and showScopeBrief are declared later in the page and only read at runtime.
-// load-time rule: this file declares functions and its own top-level let state (briefJobScope, selectedClientId) only - nothing executes at load time, so no binding here may be read before core.js init() runs at onload.
+// load-time rule: this file declares functions and its own top-level let state (briefJobScope) only - nothing executes at load time, so no binding here may be read before core.js init() runs at onload. selectedClientId and selectedContextId live in core.js with the shared session state.
 
   function renderClientFilterSelect() {
     // Alias kept so all existing callers still work; rebuilds the custom dropdown.
@@ -170,8 +170,8 @@
   // renderer rather than re-plumbing the selection. On a phone the layout
   // shows one pane at a time: selecting a row adds .detail-open, the back
   // button removes it.
-  let selectedClientId = null;
-  let selectedContextId = null;
+  // selectedClientId and selectedContextId are declared in core.js so the
+  // shared session snapshot can capture and restore them.
 
   function _clientById(id) {
     return (clientListCache || []).find(x => x.id === id) || null;
