@@ -498,6 +498,67 @@
     }
   }
 
+  let _historyRestoreToken = 0;
+  let _historyPopped = false;
+
+  function _navDestinationState(dest) {
+    const state = captureSessionState();
+    state.activeTab = dest.kind === 'fact' ? 'memories' : 'diary';
+    state.selectedFactId = dest.kind === 'fact' ? dest.id : null;
+    state.activeDiaryId = dest.kind === 'diary' ? dest.id : null;
+    return state;
+  }
+
+  // Single restore path for popstate, hashchange and boot deep links. Never
+  // writes history: every entry's state is already the snapshot to restore.
+  async function restoreHistoryState(state) {
+    const token = ++_historyRestoreToken;
+    if (_bootMemories) await _bootMemories;
+    if (_bootDiary) await _bootDiary;
+    if (token !== _historyRestoreToken) return;
+    const snapshot = state || captureSessionState();
+    applySessionState(snapshot);
+    const tab = snapshot.activeTab || 'memories';
+    switchTab(tab);
+    if (tab === 'memories') {
+      renderMemories();
+      if (snapshot.selectedFactId) selectFact(snapshot.selectedFactId);
+      else clearFactPane();
+    } else if (tab === 'diary' && snapshot.activeDiaryId) {
+      selectDiaryEntry(snapshot.activeDiaryId);
+    }
+  }
+
+  function _replaceResolvedHistoryState() {
+    try {
+      history.replaceState(captureSessionState(), '', location.href);
+    } catch(e) {
+      // Sandboxed contexts may refuse the History API; navigation still works.
+    }
+  }
+
+  function initRecordHistory() {
+    window.addEventListener('popstate', (e) => {
+      // Back/Forward also fires hashchange when the fragment changes; the
+      // popstate snapshot is authoritative, so suppress that hashchange.
+      _historyPopped = true;
+      setTimeout(() => { _historyPopped = false; }, 0);
+      restoreHistoryState(e && e.state);
+    });
+    window.addEventListener('hashchange', () => {
+      if (_historyPopped) return;
+      const dest = parseNavHash(location.hash);
+      if (!dest) return;  // #setup-connect and other anchors are not record nav
+      restoreHistoryState(_navDestinationState(dest)).then(_replaceResolvedHistoryState);
+    });
+    const dest = parseNavHash(location.hash);
+    if (dest) {
+      // URL wins over localStorage on a reload or fresh tab; align the seeded
+      // entry's state with the record actually resolved from the hash.
+      restoreHistoryState(_navDestinationState(dest)).then(_replaceResolvedHistoryState);
+    }
+  }
+
   // Load session state immediately upon script parsing so globals are populated
   loadSessionState();
 
@@ -925,10 +986,11 @@
     initSidebar();
     _applyMemoriesPanelState();
     _applyDiaryPanelState();
-    seedHistoryState();
-    document.addEventListener('click', handleNavClick);
     _bootMemories = loadMemories();
     _bootDiary = loadDiary();
+    seedHistoryState();
+    initRecordHistory();
+    document.addEventListener('click', handleNavClick);
     loadWhoami();
     loadClients();   // populate clientListCache + clientActiveMap for the filter dropdown
     loadSharedWithMe();

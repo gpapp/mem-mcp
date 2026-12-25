@@ -395,6 +395,30 @@ The three dashboard suites pin it without a browser:
 `tests.test_dashboard_split` (the script structure plus the wiring guards: an
 inline handler must name a declared function and a queried id must exist).
 
+### Record Link Navigation History
+
+Following a linked fact or diary mention from a fact or diary entry adds a
+browser history entry, so Back/Forward steps through the records visited
+instead of leaving `/gui` for the landing page. The three `.link-content`
+badges (`renderLinkSection`'s fact→diary and fact→fact spans,
+`renderDiaryViewMode`'s mention badge) carry `data-nav-kind` and `data-nav-id`
+instead of inline `onclick`; one delegated document click listener in `core.js`
+is the only `pushState` site. Each entry uses a namespaced hash
+`#record/fact/<id>` or `#record/diary/<id>` and carries a full
+`captureSessionState()` snapshot, so Back restores the tab, record selection
+and search/category/letter filters together (`applySessionState` plus
+`switchTab`, `renderMemories`, `selectFact`/`clearFactPane` or
+`selectDiaryEntry`). The initial `/gui` entry is seeded with `replaceState`,
+and a `#record/...` URL on load or reload wins over `localStorage` and aligns
+that entry's state with the resolved record. `popstate` and `hashchange` share
+the single `restoreHistoryState` path with a generation token so rapid
+Back/Forward during boot cannot apply an older restore; `#setup-*` anchors,
+unknown/deleted records and every action control (menus, "Extract names", link
+edit/delete, scope chips, editors, tab buttons, list rows, graph clicks,
+briefing rows, live refs, edit-mode mention badges) never push. No server
+route, nginx rule or API change is involved; `tests.test_dashboard_history`
+pins the boundary and runs the runtime under a fake DOM in node.
+
 ### Client Panel Navigation
 Opening a client or project shows one panel that answers six questions: what is
 linked, where it got to, what is outstanding, why it is the way it is, who is in

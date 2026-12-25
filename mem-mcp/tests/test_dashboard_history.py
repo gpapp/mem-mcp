@@ -304,5 +304,177 @@ out.jumps = _jumpCalls;
         self.assertIn("document.addEventListener('click', handleNavClick)", CORE)
 
 
+class HistoryRestoreTest(unittest.TestCase):
+    def test_popstate_restores_tab_selection_and_cleared_filters(self):
+        out = _run_node(r"""
+_bootMemories = Promise.resolve();
+_bootDiary = Promise.resolve();
+_calls = { tab: [], render: [], fact: [], clear: [], diary: [] };
+switchTab = (t) => { _calls.tab.push(t); activeTab = t; };
+renderMemories = () => _calls.render.push(true);
+selectFact = (id) => { _calls.fact.push(id); selectedFactId = id; };
+clearFactPane = () => { _calls.clear.push(true); selectedFactId = null; };
+selectDiaryEntry = (id) => _calls.diary.push(id);
+initRecordHistory();
+const first = Object.assign(captureSessionState(), {
+  activeTab: 'memories', selectedFactId: 'f1', lastSearchQuery: 'alpha',
+  activeCategory: 'Decision', lastSortOrder: 'name'
+});
+const second = Object.assign(captureSessionState(), {
+  activeTab: 'memories', selectedFactId: 'f2', lastSearchQuery: '',
+  activeCategory: null, lastSortOrder: 'date'
+});
+applySessionState(second);
+__listeners['win:popstate'].forEach(fn => fn({ state: first }));
+await new Promise(r => setTimeout(r, 0));
+out.state = captureSessionState();
+out.values = {
+  search: __el('search-query').value,
+  sort: __el('sort-order').value,
+  diary: __el('diary-search-input').value,
+};
+out.calls = _calls;
+out.historyCalls = __historyCalls;
+""")
+        self.assertEqual(out["state"]["activeTab"], "memories")
+        self.assertEqual(out["state"]["selectedFactId"], "f1")
+        self.assertEqual(out["state"]["lastSearchQuery"], "alpha")
+        self.assertEqual(out["state"]["activeCategory"], "Decision")
+        self.assertEqual(out["state"]["lastSortOrder"], "name")
+        self.assertEqual(out["values"], {"search": "alpha", "sort": "name", "diary": ""})
+        self.assertEqual(out["calls"], {
+            "tab": ["memories"], "render": [True], "fact": ["f1"],
+            "clear": [], "diary": [],
+        })
+        self.assertEqual(out["historyCalls"], [])
+
+    def test_forward_restores_diary_entry(self):
+        out = _run_node(r"""
+_bootMemories = Promise.resolve();
+_bootDiary = Promise.resolve();
+_calls = { tab: [], diary: [], fact: [] };
+switchTab = (t) => { _calls.tab.push(t); activeTab = t; };
+selectDiaryEntry = (id) => { _calls.diary.push(id); activeDiaryId = id; };
+selectFact = (id) => _calls.fact.push(id);
+initRecordHistory();
+const snapshot = Object.assign(captureSessionState(), {
+  activeTab: 'diary', activeDiaryId: 'd1', diarySearchQuery: 'standup'
+});
+__listeners['win:popstate'].forEach(fn => fn({ state: snapshot }));
+await new Promise(r => setTimeout(r, 0));
+out.calls = _calls;
+out.activeDiaryId = activeDiaryId;
+out.diaryQuery = __el('diary-search-input').value;
+""")
+        self.assertEqual(out["calls"], {"tab": ["diary"], "diary": ["d1"], "fact": []})
+        self.assertEqual(out["activeDiaryId"], "d1")
+        self.assertEqual(out["diaryQuery"], "standup")
+
+    def test_deep_link_wins_over_localstorage_on_load(self):
+        out = _run_node(r"""
+__store['mem_vault_session_state'] = JSON.stringify({
+  activeTab: 'memories', selectedFactId: 'f1'
+});
+location.hash = '#record/diary/d2';
+location.href = 'http://localhost/gui#record/diary/d2';
+loadSessionState();
+_bootMemories = Promise.resolve();
+_bootDiary = Promise.resolve();
+_calls = { tab: [], diary: [], fact: [] };
+switchTab = (t) => { _calls.tab.push(t); activeTab = t; };
+selectDiaryEntry = (id) => { _calls.diary.push(id); activeDiaryId = id; };
+selectFact = (id) => _calls.fact.push(id);
+seedHistoryState();
+initRecordHistory();
+await new Promise(r => setTimeout(r, 0));
+out.calls = _calls;
+out.activeDiaryId = activeDiaryId;
+out.historyCalls = __historyCalls;
+""")
+        self.assertEqual(out["calls"], {"tab": ["diary"], "diary": ["d2"], "fact": []})
+        self.assertEqual(out["activeDiaryId"], "d2")
+        self.assertEqual([c[0] for c in out["historyCalls"]],
+                         ["replaceState", "replaceState"])
+        self.assertEqual(out["historyCalls"][1][2], "http://localhost/gui#record/diary/d2")
+        self.assertEqual(out["historyCalls"][1][1]["activeDiaryId"], "d2")
+
+    def test_a_deep_link_to_an_unknown_record_stays_in_the_dashboard(self):
+        out = _run_node(r"""
+location.hash = '#record/fact/deleted-id';
+location.href = 'http://localhost/gui#record/fact/deleted-id';
+memories = [];
+_bootMemories = Promise.resolve();
+_bootDiary = Promise.resolve();
+_cleared = 0;
+switchTab = (t) => { activeTab = t; };
+renderMemories = () => {};
+selectFact = (id) => { if (!memories.find(m => m.id === id)) clearFactPane(); };
+clearFactPane = () => { _cleared++; selectedFactId = null; };
+seedHistoryState();
+initRecordHistory();
+await new Promise(r => setTimeout(r, 0));
+out.cleared = _cleared;
+out.selectedFactId = selectedFactId;
+out.href = location.href;
+""")
+        self.assertEqual(out["cleared"], 1)
+        self.assertIsNone(out["selectedFactId"])
+        self.assertTrue(out["href"].startswith("http://localhost/gui"))
+
+    def test_rapid_restores_ignore_stale_generations(self):
+        out = _run_node(r"""
+let resolveBoot;
+_bootMemories = new Promise(r => { resolveBoot = r; });
+_bootDiary = Promise.resolve();
+_calls = { tab: [], fact: [], diary: [] };
+switchTab = (t) => { _calls.tab.push(t); activeTab = t; };
+renderMemories = () => {};
+selectFact = (id) => { _calls.fact.push(id); selectedFactId = id; };
+clearFactPane = () => {};
+selectDiaryEntry = (id) => { _calls.diary.push(id); activeDiaryId = id; };
+initRecordHistory();
+const snapA = Object.assign(captureSessionState(), {
+  activeTab: 'memories', selectedFactId: 'f1'
+});
+const snapB = Object.assign(captureSessionState(), {
+  activeTab: 'diary', activeDiaryId: 'd2'
+});
+const pA = restoreHistoryState(snapA);
+const pB = restoreHistoryState(snapB);
+resolveBoot();
+await Promise.all([pA, pB]);
+out.calls = _calls;
+out.activeTab = activeTab;
+out.activeDiaryId = activeDiaryId;
+out.selectedFactId = selectedFactId;
+""")
+        self.assertEqual(out["calls"], {"tab": ["diary"], "fact": [], "diary": ["d2"]})
+        self.assertEqual(out["activeTab"], "diary")
+        self.assertEqual(out["activeDiaryId"], "d2")
+        self.assertIsNone(out["selectedFactId"])
+
+    def test_hashchange_ignores_setup_anchors(self):
+        out = _run_node(r"""
+_bootMemories = Promise.resolve();
+_bootDiary = Promise.resolve();
+_restores = 0;
+const _origApply = applySessionState;
+applySessionState = (s) => { _restores++; return _origApply(s); };
+switchTab = () => {};
+renderMemories = () => {};
+selectFact = () => {};
+clearFactPane = () => {};
+selectDiaryEntry = () => {};
+location.hash = '#setup-connect';
+initRecordHistory();
+__listeners['win:hashchange'].forEach(fn => fn());
+await new Promise(r => setTimeout(r, 0));
+out.restores = _restores;
+out.historyCalls = __historyCalls;
+""")
+        self.assertEqual(out["restores"], 0)
+        self.assertEqual(out["historyCalls"], [])
+
+
 if __name__ == "__main__":
     unittest.main()
