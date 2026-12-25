@@ -238,7 +238,6 @@ def _brief_tool_runner(user_id, client_id, context_id, client_name, context_name
     handed over through ``asyncio.to_thread``. Nothing here raises: an error is
     the tool result, so the model can recover inside the same round.
     """
-    from action_manager import db_list_action_items
     from diary_manager import db_search_diary
     from fact_manager import db_get_fact_by_id, db_search_memories
     from roster_manager import db_stakeholder_roster
