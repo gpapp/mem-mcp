@@ -587,7 +587,7 @@
 
           if (!isFact(l)) {
             return `<span class="link-badge" id="link-badge-${m.id}-${l.target_id}">
-              <span class="link-content" style="cursor:pointer;" onclick="switchTab('diary');selectDiaryEntry('${l.target_id}')">${label}</span>
+              <span class="link-content" style="cursor:pointer;" data-nav-kind="diary" data-nav-id="${l.target_id}">${label}</span>
               ${ro ? '' : '<button class="link-action-btn" onclick="deleteDiaryLinkFromFact(' + q(l.target_id) + ', ' + q(m.id) + ')" aria-label="Delete" name="Delete">' + icon('trash') + '</button>'}
             </span>`;
           }
@@ -595,7 +595,7 @@
           const apiSource = isIncoming ? l.target_id : m.id;
           const apiTarget = isIncoming ? m.id : l.target_id;
           return `<span class="link-badge" id="link-badge-${m.id}-${l.target_id}">
-            <span class="link-content" onclick="selectFact('${l.target_id}')" style="cursor:pointer;">${label}</span>
+            <span class="link-content" data-nav-kind="fact" data-nav-id="${l.target_id}" style="cursor:pointer;">${label}</span>
             ${ro ? '' : '<button class="link-action-btn" onclick="showLinkEdit(' + q(m.id) + ',' + q(l.target_id) + ',' + q(displayRel) + ',' + q(displayName) + ',' + q(apiSource) + ',' + q(apiTarget) + ')" aria-label="Edit link" name="Edit">' + icon('edit') + '</button>'
               + '<button class="link-action-btn" onclick="deleteLink(' + q(apiSource) + ',' + q(apiTarget) + ',' + q(l.rel) + ')" aria-label="Delete link" name="Delete">' + icon('trash') + '</button>'}
           </span>`;

@@ -497,7 +497,7 @@
     const projectLabel = hidden ? '📁 (private)' : '📁 ' + (entry.contextName ? escHtml(entry.contextName) : '—');
     const mentions = (entry.mentions || []).map(m =>
       `<span class="link-badge" id="dlink-badge-${entry.id}-${m.id}">
-        <span class="link-content" onclick="jumpToMemory('${m.id}')" style="cursor:pointer;">👤 ${escHtml(m.name || (m.text||'').substring(0,30))}</span>
+        <span class="link-content" data-nav-kind="fact" data-nav-id="${m.id}" style="cursor:pointer;">👤 ${escHtml(m.name || (m.text||'').substring(0,30))}</span>
         ${dro ? '' : `<button class="link-action-btn" onclick="deleteDiaryLink('${entry.id}', '${m.id}')" aria-label="Delete" name="Delete">${icon('trash')}</button>`}
       </span>`
     ).join('');

@@ -185,5 +185,124 @@ out.state = captureSessionState();
         self.assertEqual(out["state"]["buildGraphNodes"], ["f3"])
 
 
+class HistoryPushTest(unittest.TestCase):
+    def test_parse_nav_hash_accepts_only_record_hashes(self):
+        out = _run_node(r"""
+out.accepted = ['#record/fact/abc', '#record/diary/d1', '#record/fact/a%20b'].map(parseNavHash);
+out.rejected = ['#setup-connect', '', '#record/other/x', '#',
+                '#record/fact/', '#record/fact/a/b', '#record/diary'].map(parseNavHash);
+out.encoded = recordHash('fact', 'a b/c');
+""")
+        self.assertEqual(out["accepted"], [
+            {"kind": "fact", "id": "abc"},
+            {"kind": "diary", "id": "d1"},
+            {"kind": "fact", "id": "a b"},
+        ])
+        self.assertEqual(out["rejected"], [None] * 7)
+        self.assertEqual(out["encoded"], "#record/fact/a%20b%2Fc")
+
+    def test_seed_replaces_initial_entry_without_changing_url(self):
+        out = _run_node(r"""
+const before = location.href;
+seedHistoryState();
+out.calls = __historyCalls;
+out.href = location.href;
+out.before = before;
+""")
+        self.assertEqual(len(out["calls"]), 1)
+        self.assertEqual(out["calls"][0][0], "replaceState")
+        self.assertEqual(out["calls"][0][2], "http://localhost/gui")
+        self.assertEqual(out["calls"][0][1]["activeTab"], "memories")
+        self.assertEqual(out["href"], out["before"])
+
+    def test_link_badge_click_pushes_fact_and_diary_entries(self):
+        out = _run_node(r"""
+_jumpCalls = []; _selectCalls = []; _tabCalls = [];
+_bootMemories = Promise.resolve();
+_bootDiary = Promise.resolve();
+jumpToMemory = (id) => { _jumpCalls.push(id); selectedFactId = id; };
+selectDiaryEntry = (id) => { _selectCalls.push(id); activeDiaryId = id; };
+switchTab = (tab) => { _tabCalls.push(tab); activeTab = tab; };
+const factEvent = { target: { closest: (sel) =>
+  sel === '.link-content[data-nav-kind][data-nav-id]'
+    ? { dataset: { navKind: 'fact', navId: 'f2' } } : null } };
+await handleNavClick(factEvent);
+const diaryEvent = { target: { closest: (sel) =>
+  sel === '.link-content[data-nav-kind][data-nav-id]'
+    ? { dataset: { navKind: 'diary', navId: 'd2' } } : null } };
+await handleNavClick(diaryEvent);
+out.jumps = _jumpCalls;
+out.selects = _selectCalls;
+out.tabs = _tabCalls;
+out.calls = __historyCalls;
+""")
+        self.assertEqual(out["jumps"], ["f2"])
+        self.assertEqual(out["selects"], ["d2"])
+        self.assertEqual(out["tabs"], ["diary"])
+        self.assertEqual([c[0] for c in out["calls"]], ["pushState", "pushState"])
+        self.assertEqual(out["calls"][0][2], "#record/fact/f2")
+        self.assertEqual(out["calls"][0][1]["selectedFactId"], "f2")
+        self.assertEqual(out["calls"][1][2], "#record/diary/d2")
+        self.assertEqual(out["calls"][1][1]["activeTab"], "diary")
+        self.assertEqual(out["calls"][1][1]["activeDiaryId"], "d2")
+
+    def test_setup_anchor_hashes_are_ignored(self):
+        out = _run_node(r"""
+_jumpCalls = []; _selectCalls = [];
+_bootMemories = Promise.resolve();
+_bootDiary = Promise.resolve();
+jumpToMemory = (id) => _jumpCalls.push(id);
+selectDiaryEntry = (id) => _selectCalls.push(id);
+out.parsed = parseNavHash('#setup-connect');
+await handleNavClick({ target: { closest: () => null } });
+out.jumps = _jumpCalls;
+out.selects = _selectCalls;
+out.calls = __historyCalls;
+""")
+        self.assertIsNone(out["parsed"])
+        self.assertEqual(out["jumps"], [])
+        self.assertEqual(out["selects"], [])
+        self.assertEqual(out["calls"], [])
+
+    def test_history_api_failure_does_not_break_navigation(self):
+        out = _run_node(r"""
+__historyThrow = true;
+_jumpCalls = [];
+_bootMemories = Promise.resolve();
+_bootDiary = Promise.resolve();
+jumpToMemory = (id) => _jumpCalls.push(id);
+seedHistoryState();
+await handleNavClick({ target: { closest: () =>
+  ({ dataset: { navKind: 'fact', navId: 'f2' } }) } });
+out.jumps = _jumpCalls;
+""")
+        self.assertEqual(out["jumps"], ["f2"])
+
+    def test_link_badges_are_the_only_data_nav_elements(self):
+        link_section = FACT_PANE[FACT_PANE.index("function renderLinkSection"):
+                                 FACT_PANE.index("function _showFactMenu")]
+        fact_spans = [line for line in link_section.splitlines()
+                      if 'class="link-content"' in line]
+        self.assertEqual(len(fact_spans), 2)
+        self.assertIn('data-nav-kind="diary" data-nav-id="${l.target_id}"', fact_spans[0])
+        self.assertIn('data-nav-kind="fact" data-nav-id="${l.target_id}"', fact_spans[1])
+        self.assertTrue(all("onclick=" not in line for line in fact_spans))
+
+        view_mode = DIARY[DIARY.index("function renderDiaryViewMode"):
+                          DIARY.index("function _showScopePopup")]
+        diary_spans = [line for line in view_mode.splitlines()
+                       if 'class="link-content"' in line]
+        self.assertEqual(len(diary_spans), 1)
+        self.assertIn('data-nav-kind="fact" data-nav-id="${m.id}"', diary_spans[0])
+        self.assertNotIn("onclick=", diary_spans[0])
+        self.assertNotIn("data-nav-kind", DIARY.splitlines()[788])
+
+        self.assertEqual(FACT_PANE.count("data-nav-kind"), 2)
+        self.assertEqual(DIARY.count("data-nav-kind"), 1)
+        self.assertIn(".link-content[data-nav-kind][data-nav-id]", CORE)
+        self.assertNotIn("data-nav-kind=\"", CORE)
+        self.assertIn("document.addEventListener('click', handleNavClick)", CORE)
+
+
 if __name__ == "__main__":
     unittest.main()

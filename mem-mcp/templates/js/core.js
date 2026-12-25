@@ -445,6 +445,59 @@
     }
   }
 
+  // Browser history for followed record links. Each entry carries its own
+  // view snapshot so Back/Forward restore filters and selection together,
+  // while the namespaced hash keeps Setup anchors out of the record space.
+  let _bootMemories = null;
+  let _bootDiary = null;
+
+  function parseNavHash(hash) {
+    const m = /^#record\/(fact|diary)\/([^/]+)$/.exec(hash || '');
+    if (!m) return null;
+    try {
+      return { kind: m[1], id: decodeURIComponent(m[2]) };
+    } catch(e) {
+      return null;
+    }
+  }
+
+  function recordHash(kind, id) {
+    return '#record/' + kind + '/' + encodeURIComponent(id);
+  }
+
+  function seedHistoryState() {
+    try {
+      history.replaceState(captureSessionState(), '', location.href);
+    } catch(e) {
+      // Sandboxed contexts may refuse the History API; navigation still works.
+    }
+  }
+
+  async function handleNavClick(event) {
+    const target = event && event.target && event.target.closest
+      ? event.target.closest('.link-content[data-nav-kind][data-nav-id]') : null;
+    if (!target) return;
+    const kind = target.dataset.navKind;
+    const id = target.dataset.navId;
+    if ((kind !== 'fact' && kind !== 'diary') || !id) return;
+    if (_bootMemories) await _bootMemories;
+    if (_bootDiary) await _bootDiary;
+    if (kind === 'fact') {
+      jumpToMemory(id);
+      // jumpToMemory defers selectFact by 100 ms; stamp the destination now
+      // so the pushed snapshot matches the record the hash points at.
+      selectedFactId = id;
+    } else {
+      switchTab('diary');
+      selectDiaryEntry(id);
+    }
+    try {
+      history.pushState(captureSessionState(), '', recordHash(kind, id));
+    } catch(e) {
+      // Sandboxed contexts may refuse the History API; navigation still works.
+    }
+  }
+
   // Load session state immediately upon script parsing so globals are populated
   loadSessionState();
 
@@ -872,8 +925,10 @@
     initSidebar();
     _applyMemoriesPanelState();
     _applyDiaryPanelState();
-    loadMemories();
-    loadDiary();
+    seedHistoryState();
+    document.addEventListener('click', handleNavClick);
+    _bootMemories = loadMemories();
+    _bootDiary = loadDiary();
     loadWhoami();
     loadClients();   // populate clientListCache + clientActiveMap for the filter dropdown
     loadSharedWithMe();
