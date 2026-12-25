@@ -867,9 +867,9 @@
     .search-input { padding-left: 1.2rem; }
 
     .alphabet-row { display: flex; align-items: flex-start; gap: .4rem; }
-    .alphabet-row .alphabet-filter { flex: 1; min-width: 0; }
     .alphabet-filter {
       display: flex; flex-wrap: wrap; gap: 4px; margin: 0.75rem 0;
+      flex: 0 0 auto;
     }
     /* Twisties: the caret that opens/closes a panel's filters. The arrow is
        text so it inherits the button ink; rotating it on aria-expanded keeps
@@ -884,13 +884,11 @@
     .twistie-arrow { display: inline-block; transition: transform var(--dur) var(--ease); }
     .twistie[aria-expanded="true"] .twistie-arrow { transform: rotate(90deg); }
     .diary-sidebar-header .twistie { padding: 0; }
-    /* Collapsed panels leave the search box as the whole working area; a
-       live search still shows its results list so hits remain reachable. */
-    #page-memories.panel-collapsed .memories-sidebar,
-    #page-memories.panel-collapsed #sort-order,
-    #page-memories.panel-collapsed #alphabet-filter,
-    #page-memories.panel-collapsed #memories-list { display: none; }
-    #page-memories.panel-collapsed.search-active #memories-list { display: block; }
+    .filter-toggle-row { display: flex; align-items: center; }
+    /* Collapsing the memories panel hides only the combined filter sidebar;
+       search, sort and the list stay visible. The diary twistie leaves just
+       the search box, and a live search still shows its results list. */
+    #page-memories.panel-collapsed .memories-sidebar { display: none; }
     #page-diary.panel-collapsed .diary-month-pager,
     #page-diary.panel-collapsed .diary-month-dates,
     #page-diary.panel-collapsed .diary-list-col { display: none; }
@@ -1414,7 +1412,8 @@
          bounded on purpose -- they are lists, like a dropdown, and a list
          tall enough to scroll the whole page would bury the detail pane
          you opened it from. */
-      .memories-sidebar, .memories-main { overflow-y: visible; }
+      .memories-main { overflow-y: visible; }
+      .memories-sidebar { max-height: 40vh; }
       .memories-list-col { max-height: 45vh; overflow-y: auto; }
       /* The diary now has two rails, so both need a bound: the calendar rail
          above, the filtered entry list below it, each scrolling on its own

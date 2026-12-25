@@ -2247,9 +2247,11 @@ class MobilePolishTests(unittest.TestCase):
 class CollapsiblePanelsTests(unittest.TestCase):
     """The memories and diary filter panels collapse behind a twistie.
 
-    On a phone the stacked filters and calendar take most of the screen, so
-    the twistie leaves just the search box; a live search still shows its
-    results list. On desktop the panels start open.
+    On a phone the stacked filters and calendar take most of the screen. The
+    memories twistie hides only its combined filter sidebar, leaving search,
+    sort and the list visible; the diary twistie leaves just the search box
+    and a live search still shows its results list. On desktop the panels
+    start open.
     """
 
     @classmethod
@@ -2277,15 +2279,25 @@ class CollapsiblePanelsTests(unittest.TestCase):
         self.assertIn("diary-panel-toggle", header.group(0),
                       "the diary twistie belongs in the Calendar header")
 
-    def test_collapsed_memories_hides_filters_and_list_but_not_search(self):
-        for selector in ("#page-memories.panel-collapsed .memories-sidebar",
-                         "#page-memories.panel-collapsed #sort-order",
-                         "#page-memories.panel-collapsed #alphabet-filter",
+    def test_memories_categories_and_abc_share_one_filter_sidebar(self):
+        memories = SOURCE.split('<div class="memories-layout">')[1].split('<div class="diary-layout">')[0]
+        sidebar = memories.split('<div class="memories-sidebar"')[1].split('<div class="memories-list-col"')[0]
+        self.assertIn('id="memories-filters"', sidebar)
+        self.assertIn('id="categories-sidebar"', sidebar)
+        self.assertIn('id="alphabet-filter"', sidebar)
+        self.assertNotIn('id="alphabet-filter"', memories.split('<div class="memories-list-col"')[1])
+
+    def test_memories_toggle_leaves_search_sort_and_list_visible(self):
+        merged = _decls(self.base, "#page-memories.panel-collapsed .memories-sidebar")
+        self.assertIn("display: none", merged)
+        for selector in ("#page-memories.panel-collapsed #sort-order",
                          "#page-memories.panel-collapsed #memories-list"):
             with self.subTest(selector=selector):
-                self.assertIn("display: none", _decls(self.base, selector))
-        self.assertIn("display: block", _decls(
-            self.base, "#page-memories.panel-collapsed.search-active #memories-list"))
+                self.assertNotIn("display: none", _decls(self.base, selector))
+        toggle = re.search(r'<button[^>]*id="memories-panel-toggle"[^>]*>.*?</button>', SOURCE, re.S)
+        self.assertIsNotNone(toggle)
+        self.assertIn('aria-controls="memories-filters"', toggle.group(0))
+        self.assertIn("Filters", toggle.group(0))
 
     def test_collapsed_diary_hides_calendar_and_list_but_not_search(self):
         for selector in ("#page-diary.panel-collapsed .diary-month-pager",

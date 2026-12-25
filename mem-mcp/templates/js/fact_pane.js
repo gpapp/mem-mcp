@@ -164,17 +164,11 @@
     saveSessionState();
   }
 
-  function _memoriesPanelSearching() {
-    const input = document.getElementById('search-query');
-    return !!(input && input.value.trim());
-  }
-
   function _applyMemoriesPanelState() {
     const page = document.getElementById('page-memories');
     if (!page) return;
     if (memoriesPanelOpen === null) memoriesPanelOpen = !_navIsMobile();
     page.classList.toggle('panel-collapsed', !memoriesPanelOpen);
-    page.classList.toggle('search-active', _memoriesPanelSearching());
     const toggle = document.getElementById('memories-panel-toggle');
     if (toggle) toggle.setAttribute('aria-expanded', memoriesPanelOpen ? 'true' : 'false');
   }

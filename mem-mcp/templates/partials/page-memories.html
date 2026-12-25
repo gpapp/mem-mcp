@@ -1,10 +1,12 @@
 <div id="page-memories" class="page active">
   <div class="memories-layout">
 
-    <!-- Col 1: Categories -->
-    <div class="memories-sidebar" style="padding: .75rem .5rem;">
+    <!-- Col 1: Filter sidebar (categories + A–Z) -->
+    <div class="memories-sidebar" id="memories-filters" style="padding: .75rem .5rem;">
       <div style="font-size:.7rem; font-weight:700; text-transform:uppercase; letter-spacing:.5px; color:var(--muted); padding:.25rem .5rem .6rem;">Categories</div>
       <div id="categories-sidebar" class="chips-container"></div>
+      <div style="font-size:.7rem; font-weight:700; text-transform:uppercase; letter-spacing:.5px; color:var(--muted); padding:.6rem .5rem .25rem;">A–Z</div>
+      <div id="alphabet-filter" class="alphabet-filter" style="margin:.4rem 0;"></div>
     </div>
 
     <!-- Col 2: Fact list -->
@@ -20,11 +22,10 @@
           <option value="category">Category</option>
         </select>
       </div>
-      <div class="alphabet-row">
+      <div class="filter-toggle-row">
         <button type="button" id="memories-panel-toggle" class="twistie" aria-expanded="true"
-                aria-controls="sort-order alphabet-filter memories-list"
-                onclick="toggleMemoriesPanel()"><span class="twistie-arrow" aria-hidden="true">▸</span><span>abc</span></button>
-        <div id="alphabet-filter" class="alphabet-filter" style="margin:.4rem 0;"></div>
+                aria-controls="memories-filters"
+                onclick="toggleMemoriesPanel()"><span class="twistie-arrow" aria-hidden="true">▸</span><span>Filters</span></button>
       </div>
       <div id="memories-list" class="memories-list-scroll"></div>
     </div>
