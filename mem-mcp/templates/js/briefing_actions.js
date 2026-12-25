@@ -35,7 +35,7 @@
                   padding:1.5rem 2rem;min-width:340px;max-width:820px;width:94%;max-height:90vh;
                   display:flex;flex-direction:column;box-shadow:0 8px 32px rgba(0,0,0,.3);">
         <div style="font-weight:700;font-size:1rem;margin-bottom:1rem;">📋 Brief</div>
-        <div id="scope-brief-status" style="font-size:.8rem;color:var(--muted);margin-bottom:.6rem;"></div>
+        <div id="scope-brief-status" style="font-size:.8rem;color:var(--muted);margin-bottom:.6rem;max-height:10rem;overflow-y:auto;"></div>
         <div id="scope-brief-body" class="markdown-body"
              style="font-size:.875rem;overflow-y:auto;min-height:0;flex:1;"></div>
         <div style="margin-top:1.2rem;display:flex;gap:.5rem;justify-content:flex-end;">

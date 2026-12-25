@@ -719,7 +719,18 @@
 
   function setBriefStatus(phase, detail) {
     const el = document.getElementById('scope-brief-status');
-    if (el) el.textContent = briefPhaseLabel(phase, detail);
+    if (!el) return;
+    const text = briefPhaseLabel(phase, detail);
+    if (!text) return;
+    const key = phase + '|' + (detail || '');
+    const last = el.lastElementChild;
+    if (last && last.dataset.key === key) return; // dedupe adjacent identical
+    const row = document.createElement('div');
+    row.dataset.key = key;
+    row.style.padding = '.1rem 0';
+    row.textContent = '• ' + text;
+    el.appendChild(row);
+    el.scrollTop = el.scrollHeight;
   }
 
   function briefPhaseLabel(phase, detail) {
@@ -729,6 +740,8 @@
       case 'waiting': return 'Waiting for the recording to finish…';
       case 'looking_up': return 'Performing lookups…' + (detail ? ` (${detail})` : '');
       case 'continuing': return 'Continuing…';
+      case 'done': return 'Ready.';
+      case 'error': return '⚠️ ' + (detail || 'The brief failed.');
       default: return '';
     }
   }
@@ -740,7 +753,7 @@
   }
 
   function renderBriefResult(data) {
-    setBriefStatus('', '');
+    setBriefStatus('done', '');
     const body = document.getElementById('scope-brief-body');
     if (!body) return;
     let html = marked.parse((data && data.markdown) || '');
@@ -765,9 +778,9 @@
     if (data.status === 'done') {
       renderBriefResult(data.result || data);
     } else if (data.status === 'error') {
+      setBriefStatus('error', data.error || 'The brief failed.');
       const body = document.getElementById('scope-brief-body');
       if (body) body.textContent = data.error || 'The brief failed.';
-      setBriefStatus('', '');
     }
   }
 
