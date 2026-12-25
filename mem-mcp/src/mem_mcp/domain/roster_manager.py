@@ -125,31 +125,3 @@ def db_stakeholder_roster(user_id: str, client_id: str = None,
     }
 
 
-def attach_open_actions(roster: dict, actions: list) -> dict:
-    """Fold open-commitment counts into a built roster.
-
-    Kept separate from the query because the action register and the graph are
-    two reads with two failure modes: a roster that renders without the counts
-    is still useful, and a roster that fails because the action query failed
-    would be the wrong trade.
-    """
-    if not roster.get("ok"):
-        return roster
-    rows = build_roster(
-        [{"id": row["id"], "name": row["name"], "lastSeen": row["lastSeen"],
-          "mentionCount": row["mentionCount"],
-          "text": row.get("text")} for row in roster.get("rows") or ()],
-        actions or [],
-        stale_days=roster.get("staleDays") or ROSTER_STALE_DAYS,
-    )
-    # `parse_role` already ran; carry the result rather than re-deriving it from
-    # a dict that no longer holds the body.
-    for row, original in zip(rows, roster.get("rows") or ()):
-        row["role"] = original.get("role")
-    return {
-        **roster,
-        "rows": rows,
-        "stale": stale_rows(rows),
-        "markdown": render_roster(rows, stale_days=roster.get("staleDays")
-                                  or ROSTER_STALE_DAYS),
-    }

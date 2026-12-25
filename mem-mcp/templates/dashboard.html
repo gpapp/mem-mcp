@@ -45,7 +45,6 @@
    (tests.test_env_wiring) allows only a bare identifier inside doubled
    braces, so the macro is called here and the markup is printed by name
    below. #}
-{% set icon_actions = icons.icon('actions') %}
 {% set icon_chat = icons.icon('chat') %}
 {% set icon_clients = icons.icon('clients') %}
 {% set icon_close = icons.icon('close') %}
@@ -87,7 +86,6 @@
       <div class="nav-group">
         <div class="nav-label">Manage</div>
         <button class="tab-btn nav-item" data-tab="clients" onclick="switchTab('clients')">{{ icon_clients }} Clients</button>
-        <button class="tab-btn nav-item" data-tab="actions" onclick="switchTab('actions')">{{ icon_actions }} Actions</button>
         <button class="tab-btn nav-item" data-tab="setup" onclick="switchTab('setup')">{{ icon_setup }} Setup</button>
         {# Loaded models, backup/restore, reclassify and dedup act on the whole
            vault or the whole server rather than on one account, so the tab is
@@ -163,7 +161,6 @@
 {% include "partials/page-clients.html" %}
 
 <!-- ═══ ACTIONS PAGE ═══ -->
-{% include "partials/page-actions.html" %}
 
 {% include "partials/page-setup.html" %}
 {% if IS_ADMIN %}

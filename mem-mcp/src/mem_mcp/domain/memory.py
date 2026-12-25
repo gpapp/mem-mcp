@@ -81,26 +81,11 @@ from live_manager import (
     db_preview_corrections, db_apply_corrections_to_client,
 )
 
-from action_manager import (
-    ACTION_STATUSES as ACTION_ITEM_STATUSES,
-    db_sync_action_items, db_list_action_items, db_update_action_item,
-    db_create_action_item, sync_actions_from_text, describe_action_item,
-)
-
 from decision_manager import (
     DECISION_STATUSES,
     db_sync_decisions, db_list_decisions, db_update_decision,
     db_create_decision, db_supersede_decision, sync_decisions_from_text,
     describe_decision,
-)
-
-from deliverable_manager import (
-    db_create_deliverable,
-    db_list_deliverables,
-    db_sync_deliverables,
-    db_update_deliverable,
-    describe_deliverable,
-    sync_deliverables_from_text,
 )
 from timeline_manager import db_engagement_timeline
 
@@ -115,7 +100,7 @@ from brief_manager import (
 # migration of its own; `roster.py` is stdlib-only for the same reason the
 # briefing layout is.
 from roster_manager import (
-    db_stakeholder_roster, attach_open_actions,
+    db_stakeholder_roster,
     ROSTER_STALE_DAYS, ROSTER_LIMIT,
 )
 

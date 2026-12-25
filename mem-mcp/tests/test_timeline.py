@@ -397,21 +397,6 @@ class EngagementTimelineTests(unittest.TestCase):
         payload = call("alice", client_id="c1")
         self.assertEqual([e["title"] for e in payload["events"]], ["Kickoff"])
 
-    def test_a_closed_commitment_appears_on_its_closing_day(self):
-        def script(query, params):
-            if "ActionItem" in query:
-                return _FakeResult([{"id": "a1", "text": "Send the deck", "owner": "Alice",
-                                     "status": "done", "updatedAt": "2026-11-13T10:00:00",
-                                     "sourceId": "d1"}])
-            return _FakeResult([])
-
-        call, _, _ = self._run(script=script, scope=_scope())
-        payload = call("alice", client_id="c1")
-        actions = [e for e in payload["events"] if e["kind"] == "action"]
-        self.assertEqual(len(actions), 1)
-        self.assertEqual(actions[0]["at"], "2026-11-13T10:00:00")
-        self.assertEqual(actions[0]["title"], "Send the deck")
-
     def test_the_decision_log_is_read_for_a_non_shared_panel(self):
         call, _, calls = self._run(
             scope=_scope(),

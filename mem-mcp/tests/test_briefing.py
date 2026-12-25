@@ -76,12 +76,10 @@ class SummariseTests(unittest.TestCase):
     def test_the_counts_describe_what_was_gathered(self):
         brief = briefing.summarise(
             self._scope(),
-            [{"text": "send the doc", "status": "open"},
-             {"text": "book the room", "status": "open", "overdue": True}],
+            [],
             [_fact("A", "People"), _fact("B", "Technology")],
             [{"id": "d1", "date": "2026-05-01", "name": "Kickoff"}],
         )
-        self.assertEqual(brief["overdue_count"], 1)
         self.assertEqual(brief["fact_count"], 2)
         self.assertEqual(brief["meeting_count"], 1)
         self.assertEqual(brief["project_count"], 1)
@@ -120,22 +118,11 @@ class RenderTests(unittest.TestCase):
         self.assertIn(briefing.SECTION_MEETINGS, text)
         self.assertIn(briefing.EMPTY, text)
 
-    def test_actions_split_overdue_from_outstanding(self):
-        brief = self._brief(actions=[
-            {"text": "send the deck", "status": "open", "dueAt": "2026-05-01",
-             "overdue": True},
-            {"text": "book the room", "status": "open", "dueAt": "2026-06-01"},
-        ], overdue_count=1)
+    def test_actions_are_not_rendered(self):
+        brief = self._brief()
         text = briefing.render(brief)
-        self.assertIn("### Overdue", text)
-        self.assertIn("### Outstanding", text)
-        self.assertLess(text.index("send the deck"), text.index("book the room"))
-
-    def test_overdue_is_named_not_just_coloured(self):
-        brief = self._brief(actions=[
-            {"text": "send the deck", "status": "open", "dueAt": "2026-05-01",
-             "overdue": True}], overdue_count=1)
-        self.assertIn("OVERDUE", briefing.render(brief))
+        self.assertNotIn("Open commitments", text)
+        self.assertNotIn("OVERDUE", text)
 
     def test_the_gaps_section_is_omitted_when_there_are_no_gaps(self):
         brief = self._brief()
@@ -151,18 +138,17 @@ class GapsTests(unittest.TestCase):
         brief = briefing.summarise({"name": "X", "contexts": []}, [], [], [])
         said = " ".join(briefing.gaps(brief)).lower()
         self.assertIn("no meetings", said)
-        self.assertIn("no open commitments", said)
         self.assertIn("no facts", said)
+        self.assertNotIn("commitment", said)
 
-    def test_an_engagement_that_is_on_track_says_so(self):
-        # "Nothing is overdue" is information, and the difference between it and
-        # silence is the difference between a calm reader and a worried one.
+    def test_an_engagement_with_records_has_no_gap_noise(self):
         brief = briefing.summarise(
             {"name": "X", "contexts": [{"name": "P"}]},
-            [{"text": "a", "status": "open", "dueAt": "2099-01-01"}],
+            [],
             [_fact("A", "People")], [{"id": "d1", "date": "2026-05-01"}])
         said = " ".join(briefing.gaps(brief))
-        self.assertIn("No commitments are overdue", said)
+        self.assertNotIn("No meetings", said)
+        self.assertNotIn("No facts", said)
 
 
 class PolishTests(unittest.TestCase):
@@ -188,23 +174,22 @@ class PromptTests(unittest.TestCase):
     def _brief(self):
         return briefing.summarise(
             {"name": "EPAM", "active": True, "contexts": [{"name": "PPC"}]},
-            [{"text": "send the deck", "status": "open", "dueAt": "2026-05-01",
-              "overdue": True}],
+            [],
             [_fact("Thomas Kraikauer", "People")],
             [{"id": "d1", "date": "2026-05-01", "name": "Kickoff"}])
 
     def test_every_section_heading_reaches_the_model(self):
         prompt = briefing.build_prompt(self._brief())
-        for heading in (briefing.SECTION_WHERE, briefing.SECTION_ACTIONS,
+        for heading in (briefing.SECTION_WHERE,
                         briefing.SECTION_MEETINGS, briefing.SECTION_KNOWLEDGE,
                         briefing.SECTION_GAPS):
             self.assertIn(heading, prompt)
+        self.assertNotIn("Open commitments", prompt)
 
     def test_the_material_is_the_rendered_brief(self):
         brief = self._brief()
         prompt = briefing.build_prompt(brief)
         self.assertIn("MATERIAL", prompt)
-        self.assertIn("send the deck", prompt)
         self.assertIn("Thomas Kraikauer", prompt)
 
     def test_the_system_prompt_forbids_invention(self):
@@ -212,11 +197,10 @@ class PromptTests(unittest.TestCase):
         # rule is softened. This is the sentence the whole brief rests on.
         self.assertIn("invented detail", briefing.SYSTEM_PROMPT)
 
-    def test_brief_tools_are_the_six_scope_bound_lookups(self):
+    def test_brief_tools_are_the_scope_bound_lookups(self):
         names = [t["function"]["name"] for t in briefing.brief_tools()]
         self.assertEqual(names, ["search_facts", "get_fact", "search_diary",
-                                 "get_diary_entry", "list_action_items",
-                                 "stakeholder_roster"])
+                                 "get_diary_entry", "stakeholder_roster"])
 
     def test_brief_tool_schemas_declare_their_arguments(self):
         tools = {t["function"]["name"]: t["function"] for t in briefing.brief_tools()}
@@ -229,7 +213,7 @@ class PromptTests(unittest.TestCase):
             self.assertEqual(sorted(props), ["after", "before", "query"])
 
     def test_the_prompt_names_the_material_window(self):
-        text = briefing.build_prompt({"name": "Acme", "where": "x"}, [],
+        text = briefing.build_prompt({"name": "Acme", "where": ["x"], "meetings": [], "facts": {}},
                                      window_start="2026-10-21")
         self.assertIn("2026-10-21", text)
         self.assertIn("lookup", text.lower())

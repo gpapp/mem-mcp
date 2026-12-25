@@ -119,17 +119,6 @@ def _find_context(client: dict, context_id: str):
     return None
 
 
-def _describe_actions(items: list, today: str = None) -> list:
-    from action_manager import describe_action_item
-
-    described = []
-    for item in items or ():
-        try:
-            described.append(describe_action_item(item, today=today))
-        except Exception as exc:  # noqa: BLE001 - one bad row must not lose the rest
-            logger.warning("brief: could not describe action item %s (%s)",
-                           (item or {}).get("id"), exc)
-    return described
 
 
 def _trim_entries(entries: list, limit: int) -> list:
@@ -347,34 +336,6 @@ def _brief_tool_runner(user_id, client_id, context_id, client_name, context_name
                 lines.append(str(row["content"]))
             announce("continuing")
             return _truncate_tool_result("\n".join(lines))
-        if name == "list_action_items":
-            status = str(args.get("status") or "open").strip().lower()
-            if status not in {"open", "closed", "all"}:
-                return (f"list_action_items: unknown status {status!r} "
-                        "(use open, closed or all)")
-            announce("looking_up", f"list_action_items({status})")
-            today = datetime.now(timezone.utc).date().isoformat()
-
-            def _described():
-                if status == "closed":
-                    # The register stores done/dropped, and db_list_action_items
-                    # would coerce an unknown "closed" to "open" -- the exact
-                    # opposite set. Read every status and drop the open ones.
-                    rows = db_list_action_items(user_id, client_id=client_id,
-                                                context_id=context_id)
-                    rows = [row for row in rows
-                            if str(row.get("status") or "open") != "open"]
-                else:
-                    rows = db_list_action_items(
-                        user_id, client_id=client_id, context_id=context_id,
-                        status=None if status == "all" else status)
-                return _describe_actions(rows, today=today)
-
-            rows = await guard(lambda: asyncio.to_thread(_described))
-            announce("continuing")
-            return _truncate_tool_result(
-                "\n".join(briefing._action_line(row) for row in rows)
-                or "No matching action items.")
         if name == "stakeholder_roster":
             announce("looking_up", "stakeholder_roster")
             roster = await guard(lambda: asyncio.to_thread(
@@ -453,14 +414,7 @@ async def db_build_brief(client_id: str, user_id: str, context_id: str = None,
     allowed_diary_ids = {entry["id"] for entry in scope_diary
                          if (entry or {}).get("id")}
 
-    from action_manager import db_list_action_items
-
     today = datetime.now(timezone.utc).date().isoformat()
-    actions = _describe_actions(
-        db_list_action_items(user_id, client_id=client_id,
-                             context_id=context_id, status="open"),
-        today=today,
-    )
 
     entries, window_start = _window_entries(scope_diary, today)
     facts = _attached_facts(user_id, [entry["id"] for entry in entries],
@@ -476,7 +430,7 @@ async def db_build_brief(client_id: str, user_id: str, context_id: str = None,
     else:
         scope = client
 
-    summary = briefing.summarise(scope, actions, facts, entries)
+    summary = briefing.summarise(scope, [], facts, entries)
     gaps_list = briefing.gaps(summary)
     fallback = briefing.render(summary, gaps_list)
 

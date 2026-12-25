@@ -586,107 +586,6 @@ async def get_skill_workflow(skillName: str):
     path = os.path.join(skill_catalogue.default_skills_dir(), f"{skillName}.md")
     with open(path, "r", encoding="utf-8") as f:
         return f.read()
-# ---------------------------------------------------------------------------
-# Action items
-#
-# Commitments are the one thing a consultant is actually measured on, and until
-# now they existed only as bullets inside a diary body. This tool reads the
-# register the diary save path fills; writes happen in the dashboard/API.
-# ---------------------------------------------------------------------------
-
-def _action_scope_ids(client, context, user):
-    """Resolve client/context *names* to ids, without creating anything.
-
-    A typo must not mint a Client (the duplicate is permanent: the classifier
-    only ever picks from existing names, so the near-miss copy never gets
-    linked), so an unknown name resolves to no id and the filter widens rather
-    than silently matching nothing.
-    """
-    if not client and not context:
-        return None, None
-    wanted_client = (client or "").strip().lower()
-    wanted_context = (context or "").strip().lower()
-    client_id = context_id = None
-    for row in mem.db_list_clients(user) or ():
-        name = str(row.get("name") or "").strip().lower()
-        if wanted_client and (name == wanted_client or wanted_client in name):
-            client_id = row.get("id")
-        if wanted_context:
-            for ctx in row.get("contexts") or ():
-                if str(ctx.get("name") or "").strip().lower() == wanted_context:
-                    context_id = ctx.get("id")
-                    client_id = client_id or row.get("id")
-    return client_id, context_id
-
-
-def _format_action_items(rows, heading="Action Items"):
-    if not rows:
-        return "_No action items._"
-    lines = [f"## {heading}\n"]
-    buckets = (("Overdue", []), ("This week and later", []), ("No due date", []))
-    for row in rows:
-        item = mem.describe_action_item(row)
-        due = item.get("dueAt")
-        if not due:
-            buckets[2][1].append(item)
-        elif item.get("overdue"):
-            buckets[0][1].append(item)
-        else:
-            buckets[1][1].append(item)
-    for title, items in buckets:
-        if not items:
-            continue
-        lines.append(f"### {title}\n")
-        for item in items:
-            owner = f" — **{item['owner']}**" if item.get("owner") else ""
-            due = f" — due `{str(item['dueAt'])[:10]}`" if item.get("dueAt") else ""
-            scope = ""
-            if item.get("clientName"):
-                scope = f" — {item['clientName']}"
-                if item.get("contextName"):
-                    scope += f" / {item['contextName']}"
-            # The read half of RAISED_IN: a commitment is only as good as the
-            # meeting it can be traced back to, so the row names the record the
-            # text was extracted from. `list_diary_entries` / `get_diary_entry`
-            # take this id; a manual item has none and says nothing.
-            source = ""
-            if item.get("sourceId") and item.get("sourceLabel") != "manual":
-                kind = ("diary entry" if str(item.get("sourceLabel")).lower()
-                        in ("diary", "diaryentry", "diary_entry") else "fact")
-                source = f" — raised in {kind} `{item['sourceId']}`"
-            lines.append(f"- `{item['status']}` {item['text']}{owner}{due}{scope}{source} "
-                         f"_(id: {item['id']})_")
-        lines.append("")
-    return "\n".join(lines)
-
-
-@mcp.tool()
-@monitor_mcp_tool("list_action_items", context_provider=_current_user)
-async def list_action_items(client: Optional[str] = None,
-                            context: Optional[str] = None,
-                            status: Optional[str] = None,
-                            dueBefore: Optional[str] = None):
-    """List commitments (from diary `## Actions` / `## Open Questions`).
-
-    `client`/`context` FILTER (not scope-priority): other engagements are wrong answers. Unknown client name widens to whole vault to avoid typo-as-empty.
-
-    Args:
-        client: client name (abbreviations resolve).
-        context: project within client.
-        status: open|done|dropped. Default: open when no scope given; all statuses when scoped.
-        dueBefore: ISO date; keep items due on or before it.
-
-    Returns: Markdown grouped Overdue / This week and later / No due date; each row carries id."""
-    user = _current_user()
-    client_id, context_id = _action_scope_ids(client, context, user)
-    rows = mem.db_list_action_items(user, client_id=client_id, context_id=context_id,
-                                    status=status, due_before=dueBefore)
-    heading = "Action Items"
-    if client:
-        heading = f"Action Items — {client}"
-    return _format_action_items(rows, heading)
-
-
 def _format_decisions(rows, heading="Decisions"):
     """Render the log newest-first, with what replaced what.
 
@@ -795,14 +694,7 @@ async def stakeholder_roster(client: str, context: Optional[str] = None):
         return f"Could not read the roster: {e}"
     if not roster.get("ok", True) and not roster.get("rows"):
         return roster.get("markdown") or "_The roster could not be read._"
-
-    try:
-        actions = mem.db_list_action_items(_current_user(), client_id=found["id"],
-                                           context_id=context_id, status="open")
-    except Exception as exc:                              # noqa: BLE001
-        logger.warning("roster: open commitments unavailable: %s", exc)
-        actions = []
-    return mem.attach_open_actions(roster, actions).get("markdown") or ""
+    return roster.get("markdown") or ""
 
 
 _TIMELINE_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
@@ -963,34 +855,6 @@ async def client_timeline(client: str, context: Optional[str] = None, limit: int
     if project:
         heading = f"{heading} / {project}"
     return _format_timeline(payload, heading)
-
-
-_DELIVERABLE_KIND_LABEL = {
-    "assessment": "assessment",
-    "roadmap": "roadmap",
-    "deck": "deck",
-    "report": "report",
-    "other": "deliverable",
-}
-
-
-def _format_deliverables(rows, heading="Deliverables"):
-    """One line per artifact, newest first, with the state that matters.
-
-    The status is printed for every row because "was this sent" is the question
-    the register exists to answer, and a list of names does not answer it.
-    """
-    if not rows:
-        return "_No artifacts recorded for this engagement yet._"
-    lines = ["## " + heading, ""]
-    for item in rows:
-        kind = _DELIVERABLE_KIND_LABEL.get(item.get("kind") or "other", "deliverable")
-        when = (item.get("deliveredAt") or "")[:10]
-        prefix = "**%s**" % when if when else "_undated_"
-        status = item.get("statusLabel") or item.get("status") or "draft"
-        lines.append("- %s — %s (%s), %s" % (prefix, item.get("name"), kind, status))
-        lines.append("  _(id: %s)_" % item.get("id"))
-    return "\n".join(lines)
 
 
 # ---------------------------------------------------------------------------

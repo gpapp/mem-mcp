@@ -14,9 +14,6 @@ import source_lookup
 
 PINNED_ROUTES = [  # (method, path), captured from gui.py before the split
     ('get', '/'),
-    ('get', '/api/action-items'),
-    ('post', '/api/action-items'),
-    ('post', '/api/action-items/{item_id}'),
     ('get', '/api/admin/consistency'),
     ('post', '/api/admin/repair'),
     ('get', '/api/admin/users'),
@@ -57,9 +54,6 @@ PINNED_ROUTES = [  # (method, path), captured from gui.py before the split
     ('post', '/api/decisions'),
     ('post', '/api/decisions/{item_id}'),
     ('post', '/api/decisions/{item_id}/supersede'),
-    ('get', '/api/deliverables'),
-    ('post', '/api/deliverables'),
-    ('post', '/api/deliverables/{item_id}'),
     ('get', '/api/diary'),
     ('post', '/api/diary'),
     ('get', '/api/diary/search'),

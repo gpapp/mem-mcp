@@ -47,9 +47,6 @@ from client_manager import (
     INFERRED_SCOPE_BOOST, INACTIVE_PENALTY
 )
 
-from action_manager import sync_actions_from_text
-from decision_manager import sync_decisions_from_text
-from deliverable_manager import sync_deliverables_from_text
 import sharing  # Phase 3: shared-vault read access policy layer
 # The visibility rule and the RELEVANT_TO id pass live in fact_manager, which
 # imports this module only lazily (function-local, to avoid a cycle) — so a
@@ -899,22 +896,8 @@ async def db_save_diary(content: str, user_id: str, timestamp: str, name: str, m
     # Post-commit fan-out: independent syncs run concurrently. Each is timed
     # and failure-isolated so one sync does not block others or fail the save.
     fanout_started = time.perf_counter()
-    (people_res, people_ms, people_err), (actions_res, actions_ms, actions_err), \
-        (decisions_res, decisions_ms, decisions_err), (deliverables_res, deliverables_ms, deliverables_err) = await asyncio.gather(
+    (people_res, people_ms, people_err) = await asyncio.gather(
         _timed_fanout("people", _auto_link_people(doc_id, content, user_id, names=people_names)),
-        _timed_fanout("actions", sync_actions_from_text(
-            doc_id, "DiaryEntry", user_id, content,
-            today=(entry_date or "")[:10] or None,
-            client_id=client_id, context_id=context_id)),
-        _timed_fanout("decisions", sync_decisions_from_text(
-            doc_id, "DiaryEntry", user_id, content,
-            today=(entry_date or "")[:10] or None,
-            decided_at=(entry_date or "")[:10] or None,
-            client_id=client_id, context_id=context_id)),
-        _timed_fanout("deliverables", sync_deliverables_from_text(
-            doc_id, "DiaryEntry", user_id, content,
-            delivered_at=(entry_date or "")[:10] or None,
-            client_id=client_id, context_id=context_id)),
     )
     # Scope classification on create, when the caller gave none. Explicit
     # client/context is the user's answer (stamped manual above) and must
@@ -933,9 +916,6 @@ async def db_save_diary(content: str, user_id: str, timestamp: str, name: str, m
         scope_ms = int((time.perf_counter() - scope_started) * 1000)
 
     people_linked = int(people_res) if isinstance(people_res, (int, float)) and not isinstance(people_res, bool) else 0
-    actions_sync = actions_res if isinstance(actions_res, dict) else {"ok": False, "error": actions_err}
-    decisions_sync = decisions_res if isinstance(decisions_res, dict) else {"ok": False, "error": decisions_err}
-    deliverables_sync = deliverables_res if isinstance(deliverables_res, dict) else {"ok": False, "error": deliverables_err}
 
     def _sync_stat(d, ms, err):
         out = {k: d.get(k) for k in ("ok", "created", "updated", "closed") if isinstance(d, dict)}
@@ -957,9 +937,6 @@ async def db_save_diary(content: str, user_id: str, timestamp: str, name: str, m
             "people_linked": people_linked,
             "people_elapsed_ms": people_ms,
             "people_error": people_err,
-            "actions": _sync_stat(actions_sync, actions_ms, actions_err),
-            "decisions": _sync_stat(decisions_sync, decisions_ms, decisions_err),
-            "deliverables": _sync_stat(deliverables_sync, deliverables_ms, deliverables_err),
             "client_id": bool(client_id),
             "context_id": bool(context_id),
             "scope_linked": scope_linked,
@@ -1606,26 +1583,10 @@ async def db_update_diary(entry_id: str, user_id: str, content: Optional[str] = 
     # Post-commit fan-out: independent syncs run concurrently. Each is timed
     # and failure-isolated so one sync does not block others or fail the save.
     fanout_started = time.perf_counter()
-    (people_res, people_ms, people_err), (actions_res, actions_ms, actions_err), \
-        (decisions_res, decisions_ms, decisions_err), (deliverables_res, deliverables_ms, deliverables_err) = await asyncio.gather(
+    (people_res, people_ms, people_err) = await asyncio.gather(
         _timed_fanout("people", _auto_link_people(entry_id, new_content, user_id, names=people_names)),
-        _timed_fanout("actions", sync_actions_from_text(entry_id, "DiaryEntry", user_id, new_content,
-            today=(entry_date or "")[:10] or None,
-            client_id=client_id, context_id=context_id)),
-        _timed_fanout("decisions", sync_decisions_from_text(
-            entry_id, "DiaryEntry", user_id, new_content,
-            today=(entry_date or "")[:10] or None,
-            decided_at=(entry_date or "")[:10] or None,
-            client_id=client_id, context_id=context_id)),
-        _timed_fanout("deliverables", sync_deliverables_from_text(
-            entry_id, "DiaryEntry", user_id, new_content,
-            delivered_at=(entry_date or "")[:10] or None,
-            client_id=client_id, context_id=context_id)),
     )
     people_linked = int(people_res) if isinstance(people_res, (int, float)) and not isinstance(people_res, bool) else 0
-    actions_sync = actions_res if isinstance(actions_res, dict) else {"ok": False, "error": actions_err}
-    decisions_sync = decisions_res if isinstance(decisions_res, dict) else {"ok": False, "error": decisions_err}
-    deliverables_sync = deliverables_res if isinstance(deliverables_res, dict) else {"ok": False, "error": deliverables_err}
 
     def _sync_stat(d, ms, err):
         out = {k: d.get(k) for k in ("ok", "created", "updated", "closed") if isinstance(d, dict)}
@@ -1647,9 +1608,6 @@ async def db_update_diary(entry_id: str, user_id: str, content: Optional[str] = 
             "people_linked": people_linked,
             "people_elapsed_ms": people_ms,
             "people_error": people_err,
-            "actions": _sync_stat(actions_sync, actions_ms, actions_err),
-            "decisions": _sync_stat(decisions_sync, decisions_ms, decisions_err),
-            "deliverables": _sync_stat(deliverables_sync, deliverables_ms, deliverables_err),
             "client_id": bool(client_id),
             "context_id": bool(context_id),
             "fanout_elapsed_ms": int((time.perf_counter() - fanout_started) * 1000),

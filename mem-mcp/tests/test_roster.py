@@ -332,24 +332,6 @@ class RosterManagerTests(unittest.TestCase):
         self.assertEqual(driver.params[0]["scopeId"], "x1")
         self.assertIn(":Context", driver.queries[0])
 
-    def test_open_actions_fold_in_without_losing_the_role(self):
-        rows = [{"id": "p1", "name": "Alice", "text": "Role: CTO",
-                 "mentionCount": 3, "lastSeen": "2026-05-01"}]
-        driver = _FakeDriver(lambda q, p: _FakeResult(rows))
-        roster_manager.get_neo4j = lambda: driver
-        base = roster_manager.db_stakeholder_roster(
-            "alice", client_id="c1", today="2026-05-20", stale_days=60)
-        merged = roster_manager.attach_open_actions(
-            base, [{"owner": "Alice"}, {"owner": "Alice"}])
-        self.assertEqual(merged["rows"][0]["openActions"], 2)
-        self.assertEqual(merged["rows"][0]["role"], "CTO",
-                         msg="the body is gone by now; the parsed role has to "
-                             "be carried, not re-derived")
-
-    def test_a_failed_roster_is_passed_through_untouched(self):
-        broken = {"ok": False, "rows": [], "stale": [], "staleDays": 0,
-                  "markdown": "_x_"}
-        self.assertIs(roster_manager.attach_open_actions(broken, []), broken)
 
 
 class WiringTests(unittest.TestCase):
@@ -362,14 +344,12 @@ class WiringTests(unittest.TestCase):
         with open(os.path.join(self.here, *parts), "r", encoding="utf-8") as fh:
             return fh.read()
 
-    def test_the_routes_read_the_roster_before_the_actions(self):
+    def test_the_routes_read_the_roster(self):
         source = source_lookup.read("src/mem_mcp/api/routes_clients.py")
         start = source.index("def _roster_with_actions(")
-        block = source[start:start + 1200]
-        self.assertLess(block.index("db_stakeholder_roster"),
-                        block.index("db_list_action_items"),
-                        msg="the graph read is the one that must survive the "
-                            "action register being unavailable")
+        block = source[start:start + 600]
+        self.assertIn("db_stakeholder_roster", block)
+        self.assertNotIn("db_list_action_items", block)
 
     def test_both_roster_routes_are_mounted(self):
         source = source_lookup.read("src/mem_mcp/api/routes_clients.py")

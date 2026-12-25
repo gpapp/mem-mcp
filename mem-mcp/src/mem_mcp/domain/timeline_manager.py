@@ -37,20 +37,6 @@ from timeline import build_timeline
 DEFAULT_LIMIT = 200
 MAX_PARTICIPANTS = 12
 
-_CLOSED_ACTIONS_QUERY = """
-MATCH (a:ActionItem {userId: $userId})
-WHERE coalesce(a.status, 'open') IN ['done', 'dropped']
-OPTIONAL MATCH (a)-[:FOR_CLIENT]->(cl:Client)
-OPTIONAL MATCH (a)-[:IN_CONTEXT]->(ctx:Context)
-WITH a, collect(DISTINCT cl)[0] AS cl, collect(DISTINCT ctx)[0] AS ctx
-WHERE ($clientId IS NULL OR cl.id = $clientId)
-  AND ($contextId IS NULL OR ctx.id = $contextId)
-RETURN a.id AS id, a.text AS text, a.owner AS owner, a.status AS status,
-       toString(coalesce(a.updatedAt, a.createdAt)) AS updatedAt,
-       a.sourceId AS sourceId
-ORDER BY updatedAt DESC
-LIMIT $limit
-"""
 
 _PARTICIPANTS_QUERY = """
 MATCH (d:DiaryEntry)-[:MENTIONS]->(p:Fact)
@@ -87,16 +73,6 @@ def _participants(session, diary_ids) -> dict:
     return found
 
 
-def _closed_actions(session, user_id, client_id, context_id, limit) -> list:
-    return [
-        {"id": r["id"], "text": r["text"], "owner": r["owner"],
-         "status": r["status"], "updatedAt": r["updatedAt"],
-         "sourceId": r["sourceId"]}
-        for r in session.run(
-            _CLOSED_ACTIONS_QUERY,
-            userId=user_id, clientId=client_id, contextId=context_id, limit=limit,
-        )
-    ]
 
 
 def _recent_facts(facts, limit) -> list:
@@ -149,10 +125,8 @@ def db_engagement_timeline(user_id: str, client_id: str = "", context_id: str = 
     with neo4j_driver.session() as session:
         participants = _participants(session, [row["id"] for row in diary])
         if shared:
-            decisions, actions = [], []
+            decisions = []
         else:
-            actions = _closed_actions(session, user_id, client_id or None,
-                                      context_id or None, limit)
             decisions = db_list_decisions(user_id, client_id=client_id or None,
                                           context_id=context_id or None,
                                           limit=limit, include_inactive=True)
@@ -163,7 +137,7 @@ def db_engagement_timeline(user_id: str, client_id: str = "", context_id: str = 
     payload = build_timeline(
         diary=diary,
         decisions=decisions,
-        actions=actions,
+        actions=[],
         facts=_recent_facts(facts, limit),
         limit=limit,
     )

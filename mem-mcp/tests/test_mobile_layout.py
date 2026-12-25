@@ -285,7 +285,7 @@ class StatusWidgetLayoutTests(unittest.TestCase):
     # would have reported a present widget as missing.
     _RAILS = (
         ".memories-sidebar", ".diary-sidebar", ".graph-sidebar", ".live-sidebar",
-        ".clients-sidebar", ".actions-sidebar",
+        ".clients-sidebar",
     )
     _HOST = "#status-widget-host"
     # Markup and stylesheet spell this differently; both are pinned.
@@ -511,10 +511,10 @@ class ClientsActionsFullBleedTests(unittest.TestCase):
     itself lives once, in the sidebar footer.
     """
 
-    _PAGES = ("clients", "actions")
-    _LAYOUTS = (".clients-layout", ".actions-layout")
-    _RAILS = (".clients-sidebar", ".actions-sidebar")
-    _MAINS = (".clients-main", ".actions-main")
+    _PAGES = ("clients",)
+    _LAYOUTS = (".clients-layout",)
+    _RAILS = (".clients-sidebar",)
+    _MAINS = (".clients-main",)
 
     def setUp(self):
         self.base = _declarations(_base_css())
@@ -2015,24 +2015,28 @@ class ScopePanelSwitcherTests(unittest.TestCase):
     def test_every_pill_carries_its_count(self):
         seg = self._segment("async function toggleScopeItems(", "  /* One pill per question")
         for pill in ("'Timeline (' + tlEvents.length + ')'",
-                     "'Actions (' + actions.length + ')'",
                      "'Decisions (' + decisions.length + ')'",
-                     "'Roster (' + rosterRows.length + ')'",
-                     "'Deliverables (' + deliverables.length + ')'"):
+                     "'Roster (' + rosterRows.length + ')'"):
             self.assertIn(pill, seg)
+        self.assertNotIn("'Actions ('", seg, msg="Actions/commitments removed")
+        self.assertNotIn("'Deliverables ('", seg, msg="Deliverables removed")
         self.assertIn("_switchScopeTab(panelKey, 'overview')", seg,
                       msg="Overview is the default, so the facts and diary "
                           "rows are what a reader sees first")
 
     def test_an_empty_register_names_the_diary_heading_that_fills_it(self):
         seg = self._segment("async function toggleScopeItems(", "  /* One pill per question")
-        for heading in ("## Actions", "## Decisions", "## Deliverables"):
+        for heading in ("## Decisions",):
             self.assertIn("<code>" + heading + "</code>", seg,
                           msg="a blank tab and a broken tab look identical; "
                               "the remedy has to be stated")
+        for heading in ("## Actions", "## Deliverables"):
+            self.assertNotIn("<code>" + heading + "</code>", seg,
+                             msg=f"{heading} removed")
 
     def test_the_switch_shows_exactly_one_pane(self):
-        seg = self._segment("function _switchScopeTab(", "  // Commitments.")
+        seg = source_lookup.read("templates/js/briefing_actions.js")
+        seg = seg[seg.index("function _switchScopeTab("):]
         self.assertIn("p.dataset.scopePane === tab", seg)
         self.assertIn("'none'", seg)
         self.assertIn("aria-selected", seg)

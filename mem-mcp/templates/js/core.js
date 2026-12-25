@@ -19,7 +19,7 @@
     return `<div class="md-toolbar" id="md-bar-${taId}">`
       + b('bold', '<strong>B</strong>', 'Bold (Ctrl+B)')
       + b('italic', '<em>I</em>', 'Italic (Ctrl+I)')
-      + b('h2', 'H2', 'Heading — the ## Actions sections the register parses')
+      + b('h2', 'H2', 'Heading')
       + b('ul', '• —', 'Bullet list')
       + b('ol', '1.', 'Numbered list')
       + b('task', '☑', 'Task checkbox — becomes an action item on save')
@@ -1128,7 +1128,6 @@
     if (tab === 'diary' && !diaryEntries.length) loadDiary();
     if (tab === 'graph' && !graphLoaded) loadGraph();
     if (tab === 'clients') loadClients();
-    if (tab === 'actions') loadMyActions();
     if (tab === 'live') {
       switchLiveTab(liveTab, {silent: true});
       loadLiveLanguages();

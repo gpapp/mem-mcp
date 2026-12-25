@@ -412,8 +412,8 @@ MEM_SESSION_DIR=/tmp/mem-vault-test-sessions python3 -m unittest -v \
   test_status_monitor test_sessions test_auth_guard test_google_auth \
   test_registration test_vault_migration test_sharing test_share_endpoints \
   test_sharing_readpaths test_live_notes test_live_transcript test_skill_catalogue \
-  test_action_items test_briefing test_roster test_model_bench test_decision_log \
-  test_timeline test_deliverables test_asr_corrections test_prompts test_docs_trees
+  test_briefing test_roster test_model_bench test_decision_log \
+  test_timeline test_asr_corrections test_prompts test_docs_trees
 ```
 
 `MEM_SESSION_DIR` matters: without it the session and PSK tests write a

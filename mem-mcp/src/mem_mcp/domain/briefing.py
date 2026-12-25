@@ -120,7 +120,7 @@ def group_facts_by_category(facts: list) -> dict:
     return ordered
 
 
-def summarise(scope: dict, actions: list, facts: list, entries: list) -> dict:
+def summarise(scope: dict, actions: list = None, facts: list = None, entries: list = None) -> dict:
     """Assemble the sections the brief renders from.
 
     A dict rather than Markdown so the caller can decide what to do with it --
@@ -139,11 +139,11 @@ def summarise(scope: dict, actions: list, facts: list, entries: list) -> dict:
     else:
         where.append("Projects: _none recorded_")
 
-    overdue = [a for a in (actions or ()) if a.get("overdue")]
+    overdue = []
     return {
         "name": name,
         "where": where,
-        "actions": list(actions or ()),
+        "actions": [],
         "overdue_count": len(overdue),
         "meetings": list(entries or ()),
         "facts": group_facts_by_category(facts),
@@ -156,20 +156,13 @@ def summarise(scope: dict, actions: list, facts: list, entries: list) -> dict:
 def gaps(brief: dict) -> list:
     """What the vault does not know, stated as sentences.
 
-    Three separate absences, because they mean different things and have
-    different remedies: no meeting recorded is a capture problem, no
-    commitment captured is an extraction problem, and a project with no facts
-    is a note-taking problem. Collapsing them into one "not much data" line
-    tells the reader to go and look, which is the work the brief exists to save.
+    Separate absences, because they mean different things and have different
+    remedies. Collapsing them into one "not much data" line tells the reader
+    to go and look, which is the work the brief exists to save.
     """
     out = []
     if not brief["meeting_count"]:
         out.append("No meetings recorded for this engagement yet.")
-    if not brief["actions"]:
-        out.append("No open commitments captured — either nothing is owed, "
-                   "or the actions in the minutes were not in a recognisable section.")
-    elif not brief["overdue_count"]:
-        out.append("No commitments are overdue.")
     if not brief["fact_count"]:
         out.append("No facts recorded against this client or project.")
     if not brief["project_count"]:
@@ -189,29 +182,17 @@ def render(brief: dict, gaps_list: list = None) -> str:
 
     lines += [f"## {SECTION_WHERE}", ""]
     lines += [f"- {item}" for item in brief["where"]]
-    lines += ["", f"- {brief['meeting_count']} meeting(s), "
-                  f"{brief['fact_count']} fact(s), "
-                  f"{len(brief['actions'])} open commitment(s)", ""]
-
-    lines += [f"## {SECTION_ACTIONS}", ""]
-    if brief["actions"]:
-        overdue = [a for a in brief["actions"] if a.get("overdue")]
-        rest = [a for a in brief["actions"] if not a.get("overdue")]
-        if overdue:
-            lines += ["### Overdue", ""] + [_action_line(a) for a in overdue] + [""]
-        if rest:
-            lines += ["### Outstanding", ""] + [_action_line(a) for a in rest] + [""]
-    else:
-        lines += [EMPTY, ""]
+    lines += ["", f"- {brief.get('meeting_count', len(brief.get('meetings', [])))} meeting(s), "
+                  f"{brief.get('fact_count', len(brief.get('facts', {})))} fact(s)", ""]
 
     lines += [f"## {SECTION_MEETINGS}", ""]
-    if brief["meetings"]:
+    if brief.get("meetings"):
         lines += [_meeting_line(e) for e in brief["meetings"]] + [""]
     else:
         lines += [EMPTY, ""]
 
     lines += [f"## {SECTION_KNOWLEDGE}", ""]
-    if brief["facts"]:
+    if brief.get("facts"):
         for category, rows in brief["facts"].items():
             lines += [f"### {category}", ""] + [_fact_line(f) for f in rows] + [""]
     else:
@@ -296,11 +277,6 @@ def brief_tools() -> list[dict]:
             "text. Only in-scope ids are accepted.",
             {"id": entry_id}, ["id"]),
         _brief_tool(
-            "list_action_items",
-            "List this engagement's action items, with owner, due date and "
-            "overdue state.",
-            {"status": status}, []),
-        _brief_tool(
             "stakeholder_roster",
             "The stakeholder roster for this engagement.",
             {}, []),
@@ -321,7 +297,7 @@ def build_prompt(brief: dict, gaps_list: list = None,
     model cannot tell a quiet engagement from a windowed one, and would answer
     "nothing recorded" where a lookup would have found the older record.
     """
-    headings = ", ".join([SECTION_WHERE, SECTION_ACTIONS, SECTION_MEETINGS,
+    headings = ", ".join([SECTION_WHERE, SECTION_MEETINGS,
                           SECTION_KNOWLEDGE, SECTION_GAPS])
     # A caller may hand over only the sections it has: fill the rest with the
     # same empty shape summarise() produces, so a partial brief still composes
@@ -333,7 +309,7 @@ def build_prompt(brief: dict, gaps_list: list = None,
     if window_start:
         preamble = (
             f"The material below covers entries dated {window_start} or later. "
-            "For anything older, or for other facts, actions or the roster, "
+            "For anything older, or for other facts or the roster, "
             "use the lookup tools.\n\n"
         )
     return (SYSTEM_PROMPT.replace("{headings}", headings)

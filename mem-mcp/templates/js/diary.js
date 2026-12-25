@@ -1,4 +1,4 @@
-// diary.js - owns the diary tab: loadDiary and the search/list helpers (onDiarySearch, parseDateQuery, matchesDatePattern, runDiaryVectorSearch, renderDiarySearchResults, diaryEntryTitle, setDiaryListCount, renderDiarySidebar, renderDiarySidebarBatch), the month pager (localDateStr, formatDateDisplay, getDiaryMonthYear, prevMonth, nextMonth, goToToday, onDiaryMonthClick, onDiaryDateClick, renderDiaryMonthPager), the entry view (selectDiaryEntry, renderDiaryEntryView, renderDiaryDeliverables, renderDiaryActions, toggleDiaryAction, renderDiaryMetaDisplay, renderDiaryViewMode, stripDiaryActionSectionsForView), the scope popup and client/project pickers (_showScopePopup, _positionPopup, _stripDuplicateRelevant, _diaryPickClient, _factPickClient, _factPickProject, _relatedCandidates, _factAddRelevant, _factRemoveRelevant, _diaryPickProject, _diaryAddRelevant, _diaryRemoveRelevant), the editor and its link picker (renderDiaryEditMode, renderDiaryMetaEditor, removeDiaryMetaRow, addDiaryMetaRow, getDiaryMetaFromEditor, _busy, saveDiaryEdit, toggleDiaryLinkForm, _DLINK_LIMIT, _dLink, _dlinkState, dlinkCandidates, dlinkSearch, dlinkRender, dlinkPick, dlinkClear, dlinkKeys, dlinkReset, saveDiaryLink, deleteDiaryLink, editEntry, editLastEntry, showDiaryEditor, cancelDiaryEdit, deleteDiaryEntry, editCurrentEntry, saveDiary) and the head of the dedup UI (duplicateClusters, renderDuplicateEmptyState, scanDuplicates, duplicateRecord, renderDuplicateClusters, setDuplicateMaster, toggleDuplicateRecord).
+// diary.js - owns the diary tab: loadDiary and the search/list helpers (onDiarySearch, parseDateQuery, matchesDatePattern, runDiaryVectorSearch, renderDiarySearchResults, diaryEntryTitle, setDiaryListCount, renderDiarySidebar, renderDiarySidebarBatch), the month pager (localDateStr, formatDateDisplay, getDiaryMonthYear, prevMonth, nextMonth, goToToday, onDiaryMonthClick, onDiaryDateClick, renderDiaryMonthPager), the entry view (selectDiaryEntry, renderDiaryEntryView, renderDiaryMetaDisplay, renderDiaryViewMode), the scope popup and client/project pickers (_showScopePopup, _positionPopup, _stripDuplicateRelevant, _diaryPickClient, _factPickClient, _factPickProject, _relatedCandidates, _factAddRelevant, _factRemoveRelevant, _diaryPickProject, _diaryAddRelevant, _diaryRemoveRelevant), the editor and its link picker (renderDiaryEditMode, renderDiaryMetaEditor, removeDiaryMetaRow, addDiaryMetaRow, getDiaryMetaFromEditor, _busy, saveDiaryEdit, toggleDiaryLinkForm, _DLINK_LIMIT, _dLink, _dlinkState, dlinkCandidates, dlinkSearch, dlinkRender, dlinkPick, dlinkClear, dlinkKeys, dlinkReset, saveDiaryLink, deleteDiaryLink, editEntry, editLastEntry, showDiaryEditor, cancelDiaryEdit, deleteDiaryEntry, editCurrentEntry, saveDiary) and the head of the dedup UI (duplicateClusters, renderDuplicateEmptyState, scanDuplicates, duplicateRecord, renderDuplicateClusters, setDuplicateMaster, toggleDuplicateRecord).
 // expects from core.js: api, toast, toastApiError, saveSessionState, memories, diaryEntries, activeDiaryId, diaryMonthYear, diarySearchQuery, clientListCache, MERGE_MAX_CLUSTER, LAZY_BATCH, memPassesScope and the diary list state (diaryVisible, diaryRendered, diaryObserver); renderGraphCategorySidebar and renderMemories come from earlier files, while escHtml and marked are declared later or loaded externally and only read at runtime.
 // load-time rule: this file declares functions and its own top-level let/const state only - nothing executes at load time, so no binding here may be read before core.js init() runs at onload.
 
@@ -470,142 +470,6 @@
     viewEl.classList.remove('empty');
     viewEl.innerHTML = renderDiaryViewMode(entry);
     renderDiaryMetaDisplay(entry);
-    renderDiaryDeliverables(entry);
-    renderDiaryActions(entry);
-  }
-
-  // The artifact a meeting produced is evidence about that meeting, so the
-  // badge belongs on the entry rather than only in the client panel. It is
-  // fetched separately because the register is a different node type: a diary
-  // list that carried every artifact inline would be a join in the renderer.
-  async function renderDiaryDeliverables(entry) {
-    const viewEl = document.getElementById('diary-view-content');
-    if (!viewEl || !entry || !entry.id) return;
-    const stale = document.getElementById('diary-deliverable-badge');
-    if (stale) stale.remove();
-    let items = [];
-    try {
-      const res = await api.get('deliverables?sourceId=' + encodeURIComponent(entry.id));
-      items = (res && res.items) || [];
-    } catch (e) { return; }
-    if (!items.length || !document.getElementById('diary-view-content')) return;
-    const badge = document.createElement('div');
-    badge.id = 'diary-deliverable-badge';
-    badge.style.cssText = 'margin:.5rem 0;font-size:.78rem;';
-    badge.innerHTML = '\u{1F4E6} Deliverables: ' + items.map(d =>
-      `${escHtml(d.name || '(untitled)')} <span style="color:var(--muted);">(${escHtml(d.statusLabel || d.status || 'draft')})</span>`
-    ).join(' \u00b7 ');
-    viewEl.insertBefore(badge, viewEl.firstChild);
-  }
-
-  // Action-shaped headings are stripped from the rendered diary body in view
-  // mode because the commitments they list are shown below as an interactive
-  // checklist (driven by the action-items register). Keeping the markdown
-  // section would duplicate it as a static list with unclickable boxes.
-  // Titles mirror matching_utils._ACTION_SECTIONS.
-  const DIARY_ACTION_SECTION_TITLES = new Set([
-    'action','actions','action item','action items','action point','action points',
-    'next step','next steps','follow up','follow ups','follow-up','follow-ups',
-    'commitment','commitments','todo','todos','to do','to dos',
-    'open question','open questions','outstanding','outstanding items','open items'
-  ]);
-
-  function stripDiaryActionSectionsForView(md) {
-    const lines = String(md || '').split('\n');
-    const out = [];
-    let skipLevel = null;
-    for (const line of lines) {
-      const m = line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/);
-      if (m) {
-        const level = m[1].length;
-        const title = m[2].replace(/\s+/g, ' ').trim().replace(/:+$/, '').toLowerCase();
-        if (skipLevel !== null && level <= skipLevel) {
-          skipLevel = null; // the action section ended; re-evaluate this heading
-        }
-        if (skipLevel === null && DIARY_ACTION_SECTION_TITLES.has(title)) {
-          skipLevel = level;
-          continue; // drop the action heading itself
-        }
-        if (skipLevel !== null) continue;
-        out.push(line);
-      } else {
-        if (skipLevel !== null) continue;
-        out.push(line);
-      }
-    }
-    return out.join('\n').replace(/\n{3,}/g, '\n\n').replace(/\s+$/, '');
-  }
-
-  // The mirror image of the Actions tab's source column: the commitments this
-  // entry raised, read by sourceId off the RAISED_IN edge. Fetched after the
-  // paint because the register is a different node type — carrying it inline
-  // on every diary list row would be a join in the renderer. Every status is
-  // shown, because "what did this meeting raise" is a closed question: an item
-  // the meeting produced does not stop being raised by it when it is done.
-  // ---------------------------------------------------------------------
-  async function renderDiaryActions(entry) {
-    const viewEl = document.getElementById('diary-view-content');
-    if (!viewEl || !entry || !entry.id) return;
-    const stale = document.getElementById('diary-actions-badge');
-    if (stale) stale.remove();
-    let items = [];
-    try {
-      const res = await api.get('action-items?sourceId=' + encodeURIComponent(entry.id));
-      items = (res && res.items) || [];
-    } catch (e) { return; }
-    if (!items.length || !document.getElementById('diary-view-content')) return;
-
-    const dro = !!entry.readOnly;
-    const badge = document.createElement('div');
-    badge.id = 'diary-actions-badge';
-    badge.style.cssText = 'margin-top:1.25rem;padding-top:.75rem;border-top:1px solid var(--border);';
-    const rows = items.map(a => {
-      const id = String(a.id || '');
-      const status = String(a.status || 'open').toLowerCase();
-      const done = status === 'done';
-      const dropped = status === 'dropped';
-      const checked = done || dropped;
-      const textStyle = (done || dropped)
-        ? 'text-decoration:line-through;color:var(--muted);'
-        : '';
-      const meta = [];
-      if (a.owner) meta.push('👤 ' + escHtml(String(a.owner)));
-      if (a.dueAt) meta.push('📅 ' + escHtml(String(a.dueAt).slice(0, 10)));
-      if (a.overdue) meta.push('<span style="color:var(--danger);">overdue</span>');
-      if (dropped) meta.push('<span style="color:var(--muted);">(dropped)</span>');
-      const metaHtml = meta.length
-        ? `<div style="font-size:.75rem;color:var(--muted);margin-top:.1rem;line-height:1.3;">${meta.join(' · ')}</div>`
-        : '';
-      return `<label style="display:flex;align-items:flex-start;gap:.5rem;padding:.3rem 0;cursor:${dro ? 'default' : 'pointer'};">
-        <input type="checkbox" ${checked ? 'checked' : ''} ${dro ? 'disabled' : ''}
-               onchange="toggleDiaryAction(this,'${escHtml(id)}','${escHtml(entry.id)}')"
-               style="margin-top:.15rem;flex:0 0 auto;">
-        <span style="min-width:0;">
-          <span style="font-size:.9rem;line-height:1.4;${textStyle}">${escHtml(a.text || '')}</span>
-          ${metaHtml}
-        </span>
-      </label>`;
-    }).join('');
-    badge.innerHTML = `<div style="font-size:.75rem;font-weight:700;text-transform:uppercase;color:var(--muted);letter-spacing:.5px;margin-bottom:.35rem;">✅ Actions</div>${rows}`;
-    viewEl.appendChild(badge);
-  }
-
-  async function toggleDiaryAction(cb, itemId, entryId) {
-    const newStatus = cb.checked ? 'done' : 'open';
-    const prev = !cb.checked;
-    cb.disabled = true;
-    try {
-      await api.post('action-items/' + encodeURIComponent(itemId), { status: newStatus });
-      toast(newStatus === 'done' ? '✅ Action marked done' : '↩️ Action reopened');
-    } catch (e) {
-      cb.checked = prev;
-      cb.disabled = false;
-      toastApiError(e, 'Could not update the action.');
-      return;
-    }
-    cb.disabled = false;
-    const entry = (typeof diaryEntries !== 'undefined' ? diaryEntries : []).find(e => e.id === entryId);
-    if (entry) renderDiaryActions(entry);
   }
 
   function renderDiaryMetaDisplay(entry) {
@@ -667,7 +531,7 @@
         ${(entry.relevantClients||[]).filter(rc=>rc.id!==entry.clientId && rc.id!==entry.contextId).map(rc=>`<span class="scope-chip scope-chip--relevant">${rc.kind === 'context' ? '📁 ' : ''}${escHtml(rc.name)}${dro ? '' : `<button class="scope-chip-remove" onclick="_diaryRemoveRelevant('${entry.id}','${rc.id}')" title="Remove">×</button>`}</span>`).join('')}
         ${dro ? '' : `<button class="scope-chip scope-chip--add" onclick="_diaryAddRelevant(this,'${entry.id}')" title="Add relevant client">＋</button>`}
       </div>
-      <div class="markdown-body">${marked.parse(stripDiaryActionSectionsForView(entry.content || ''))}</div>
+      <div class="markdown-body">${marked.parse(entry.content || '')}</div>
       <div id="diary-detail-meta" style="margin-top:1rem;"></div>
       <div style="margin-top:1.5rem; padding-top:1rem; border-top:1px solid var(--border);">
         <div style="font-size:.75rem; font-weight:700; text-transform:uppercase; color:var(--muted); letter-spacing:.5px; margin-bottom:.4rem;">Linked Facts ${mentions ? '(' + (entry.mentions||[]).length + ')' : ''}</div>

@@ -272,8 +272,6 @@ UNRESOLVABLE_QUERIES = {
         "markdown editor helpers: the id is the textarea id the templates pass in",
     ("templates/js/clients.js", "menuId"):
         "the client menu id, built as 'client-menu-' + id beside the row",
-    ("templates/js/briefing_actions.js", "id"):
-        "forEach over the three new-action ids listed just above it",
     ("templates/chat.js", "id"):
         "el()'s own definition - it forwards the caller's id",
 }

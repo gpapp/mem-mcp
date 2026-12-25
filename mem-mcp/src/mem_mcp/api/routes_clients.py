@@ -298,24 +298,9 @@ async def api_context_brief_start(request: Request, context_id: str,
 
 
 def _roster_with_actions(user, client_id, context_id=""):
-    """Read the roster, then fold the open-commitment counts into it.
-
-    Two reads with two independent failure modes, done in that order on
-    purpose: the graph gives names and last-seen dates, the action register
-    gives who owes what, and a roster that renders without the counts is still
-    worth reading. Folding them the other way round would lose the roster when
-    only the register is unavailable.
-    """
-    roster = mem.db_stakeholder_roster(user, client_id=client_id,
-                                       context_id=context_id or None)
-    try:
-        actions = mem.db_list_action_items(user, client_id=client_id,
-                                           context_id=context_id or None,
-                                           status="open")
-    except Exception as exc:                              # noqa: BLE001
-        logger.warning("roster: open commitments unavailable: %s", exc)
-        actions = []
-    return mem.attach_open_actions(roster, actions)
+    """Read the roster for a client or project."""
+    return mem.db_stakeholder_roster(user, client_id=client_id,
+                                     context_id=context_id or None)
 
 
 @router.get("/api/clients/{client_id}/roster", response_class=JSONResponse)

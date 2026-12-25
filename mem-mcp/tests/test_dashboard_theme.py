@@ -613,7 +613,7 @@ const __els = {};
 __els['sidebar-backdrop'].hidden = true;
 const __pages = {};
 const __tabEls = [];
-['memories', 'diary', 'live', 'chat', 'graph', 'clients', 'actions', 'setup', 'service'].forEach(
+['memories', 'diary', 'live', 'chat', 'graph', 'clients', 'setup', 'service'].forEach(
   (tab) => {
     __pages['page-' + tab] = __element('page-' + tab);
     __pages['page-' + tab].classList.add('active');
@@ -1070,7 +1070,7 @@ class IconSetTest(unittest.TestCase):
     """
 
     REQUIRED = (
-        "memories", "diary", "live", "chat", "graph", "clients", "actions",
+        "memories", "diary", "live", "chat", "graph", "clients",
         "setup", "service", "more", "close", "sun", "moon", "search", "plus",
         "menu", "share", "trash", "edit", "check", "alert",
     )
