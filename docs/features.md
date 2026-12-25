@@ -389,34 +389,77 @@ surface.
   the templates and a matching name→svg map in `core.js` for the JS renderers;
   the two must stay in step.
 
+- **Filter sidebars collapse without hiding the records.** Memories categories
+  and the A–Z filter share one `.memories-sidebar` (`#memories-filters`); the
+  twistie sits in the list column header (`aria-controls="memories-filters"`)
+  and `panel-collapsed` hides only that sidebar, leaving the search box, sort
+  control and `#memories-list` visible. The diary has one `.diary-sidebar`
+  holding the collapsible calendar pager/month grid above the entries header,
+  search box and `#diary-dates-list`; `panel-collapsed` hides only
+  `.diary-month-pager` and `.diary-month-dates`, leaving the entries list and
+  search box visible. `#diary-dates-list` remains the zero-basis internal
+  scroller. On a phone the memories sidebar is bounded at `40vh` and the single
+  diary sidebar at `60vh` with internal scrolling. The collapse selectors must
+  never target `#memories-list` or `#diary-dates-list`;
+  `CollapsiblePanelsTests` and `DiarySidebarTests` pin the markup and selectors.
+
 The dashboard suites pin it without a browser:
 `tests.test_dashboard_theme` (the token blocks and the theme runtime),
 `tests.test_dashboard_ia` (the shell surfaces and the page IA) and
 `tests.test_dashboard_split` (the script structure plus the wiring guards: an
-inline handler must name a declared function and a queried id must exist).
+inline handler must name a declared function and a queried id must exist);
+`tests.test_dashboard_history` pins tab/selection history and restore.
 
-### Record Link Navigation History
+### Browser History Navigation
 
-Following a linked fact or diary mention from a fact or diary entry adds a
-browser history entry, so Back/Forward steps through the records visited
-instead of leaving `/gui` for the landing page. The three `.link-content`
-badges (`renderLinkSection`'s fact→diary and fact→fact spans,
-`renderDiaryViewMode`'s mention badge) carry `data-nav-kind` and `data-nav-id`
-instead of inline `onclick`; one delegated document click listener in `core.js`
-is the only `pushState` site. Each entry uses a namespaced hash
-`#record/fact/<id>` or `#record/diary/<id>` and carries a full
-`captureSessionState()` snapshot, so Back restores the tab, record selection
-and search/category/letter filters together (`applySessionState` plus
-`switchTab`, `renderMemories`, `selectFact`/`clearFactPane` or
-`selectDiaryEntry`). The initial `/gui` entry is seeded with `replaceState`,
-and a `#record/...` URL on load or reload wins over `localStorage` and aligns
-that entry's state with the resolved record. `popstate` and `hashchange` share
-the single `restoreHistoryState` path with a generation token so rapid
-Back/Forward during boot cannot apply an older restore; `#setup-*` anchors,
-unknown/deleted records and every action control (menus, "Extract names", link
-edit/delete, scope chips, editors, tab buttons, list rows, graph clicks,
-briefing rows, live refs, edit-mode mention badges) never push. No server
-route, nginx rule or API change is involved; `tests.test_dashboard_history`
+**Record link navigation history:** following a linked fact or diary mention
+from a fact or diary entry adds a browser history entry, so Back/Forward steps
+through the records visited instead of leaving `/gui` for the landing page. The
+three `.link-content` badges (`renderLinkSection`'s fact→diary and fact→fact
+spans, `renderDiaryViewMode`'s mention badge) carry `data-nav-kind` and
+`data-nav-id` instead of inline `onclick`; one delegated document click
+listener in `core.js` is the only push point for that boundary. Each record
+entry uses a namespaced hash `#record/fact/<id>` or `#record/diary/<id>` and
+carries a full `captureSessionState()` snapshot (22 keys, including
+`selectedClientId` and `selectedContextId`), so Back restores the tab, record
+selection and search/category/letter filters together (`applySessionState`
+plus `switchTab`, `renderMemories`, `selectFact`/`clearFactPane` or
+`selectDiaryEntry`).
+
+**Every tab switch and content selection now shares that history vocabulary.**
+Main tab switches (`#tab/<tab>`), fact and diary selections, including each
+repeated selection of a different fact/diary entry (`#record/fact/<id>`,
+`#record/diary/<id>`), client and project selections (`#client/<clientId>`,
+`#context/<contextId>`), live transcription selections (`#live/<id>[/<liveTab>]`)
+and live/Service sub-tabs (`#tab/live/<liveTab>`, `#tab/service/<serviceTab>`)
+each push a canonical namespaced hash with the 22-key snapshot. A central
+`pushViewHistory()` writer in `core.js` derives the hash from the current view
+state through `_canonicalViewHash()` and pushes only when the view differs from
+the current entry; selection takes precedence over the bare tab. `switchTab`,
+`selectFact`, `selectDiaryEntry`, `selectClient`, `selectContext`,
+`openLiveTranscription` (user selection), `switchLiveTab` and
+`switchServiceTab` push by default. **Restores are muted** (`_muteHistory` plus
+explicit `{history: false}` / `{silent: true}` options), so `popstate`,
+`hashchange`, boot, load-time auto-selection and async refreshers never write
+history. Composite actions (`handleNavClick`, `showFactInMemories`,
+`startFactEditById`, `goToDiaryDate`, `jumpToMemory`, `openInGraph`) mutate
+under muting and push exactly once when their destination is settled;
+selecting the same view again adds no duplicate entry. Filter/search changes
+update `localStorage` only and never push.
+
+The initial `/gui` entry is seeded with `replaceState`, and a recognised hash
+URL on load or reload wins over `localStorage` and aligns that entry's state
+with the destination. `restoreHistoryState` restores clients after awaiting
+`loadClients()` (re-selecting the client/context and opening `.detail-open`),
+live restores `liveTab` with `{silent: true}` and the chosen transcription with
+`{background: true}` once the session list is available, and Service restores
+its sub-tab without pushing; facts and diaries restore as before. `popstate`
+and `hashchange` share the single `restoreHistoryState` path with a generation
+token so rapid Back/Forward during boot cannot apply an older restore;
+`#setup-*` anchors, unknown/deleted records and every action control (menus,
+"Extract names", link edit/delete, scope chips, editors, list rows, graph
+clicks, briefing rows, live refs, edit-mode mention badges) never push. No
+server route, nginx rule or API change is involved; `tests.test_dashboard_history`
 pins the boundary and runs the runtime under a fake DOM in node.
 
 ### Client Panel Navigation
@@ -463,51 +506,58 @@ the room, and what the client received.
   it.** The guard extracts the template literals before asserting no `<details>`
   survives, because a comment quoting the old shape must neither satisfy nor
   defeat it — the `assertIn`-over-a-whole-file lesson in Gotchas.
+- **The scope panel fills the remaining height; a rendered brief splits it
+  50/50.** `.clients-main` is a non-scrolling flex column (`overflow: hidden`)
+  and `#client-detail` fills it (`flex: 1 1 0; min-height: 0`). The open
+  `.scope-items-panel` has no `max-height` cap: it is a flex column whose
+  `.scope-tabs-panes` wrapper holds the tab bar and `.scope-panes`, and each
+  `.scope-pane` scrolls within its share. When `renderBriefResult` populates a
+  brief, `clients.js` adds `has-brief` to the panel; the `.scope-brief-block`
+  and `.scope-tabs-panes` then each take `flex: 1 1 50%` with `min-height: 0`,
+  stacked vertically and scrolling independently. A new brief or a panel
+  rebuild clears a stale `has-brief`. Status/body sizing lives in CSS classes
+  (`.scope-brief-status`, `.scope-brief-body`) rather than inline styles so the
+  flex rules win. On a phone every fixed-height rule is released back to auto
+  so the stacked detail scrolls as one page. Pinned by `ScopePanelFillTests`.
 
 ### Diary Screen Layout
 
-Three columns, **left-anchored**. `.diary-layout` is a flex *row*, so the DOM order is
+Two columns, **left-anchored**. `.diary-layout` is a flex *row*, so the DOM order is
 the visual order and it is the design:
 
 | column | width | holds |
 |---|---|---|
-| `.diary-sidebar` | 250px | search box, then the month pager and the month grid |
-| `.diary-list-col` | 340px | the filtered entry list — `＋ New`, a count, `#diary-dates-list` |
+| `.diary-sidebar` | 340px | collapsible calendar (pager + month grid) on top; entries header (`Entries`, count, `＋ New`), search box and `#diary-dates-list` below |
 | `.diary-main` | `flex: 1`, `min-width: 0` | the selected entry (viewer or editor) |
 
-The calendar and search rail is first, so it lands top-left, and the entry being
-read takes the remaining width on the right. Three properties are load-bearing,
-and each is pinned by `test_mobile_layout.py::DiaryColumnOrderTests`:
+There is no separate `.diary-list-col`: calendar and entries share one sidebar, with the
+month grid above the entries header/search/list. Collapsing the panel (`panel-collapsed`
+plus the twistie in the calendar header) hides only `.diary-month-pager` and
+`.diary-month-dates`; the entries header, search box and `#diary-dates-list` remain
+visible. Three properties are load-bearing, and each is pinned by
+`test_mobile_layout.py::DiarySidebarTests`:
 
 - **`min-width: 0` on `.diary-main`.** A flex item's default `min-width: auto` refuses
   to shrink below its content, so one long transcription would widen the detail pane and
-  squeeze both rails instead of wrapping.
-- **`#diary-dates-list` moved out of `.diary-sidebar`.** It is the zero-basis scroller
-  (`flex: 1 1 0` + `min-height: 0`) that the mobile block releases, and it is also the
-  `IntersectionObserver` root for the lazy batches. Leaving it inside a bounded rail
-  would nest two scroll regions, and the count would then be bounded twice.
-**`DiaryColumnOrderTests` asserted the opposite order for several commits, and nobody
-decided who was wrong.** The columns had been swapped by hand in the template — that was
-the intent — and the test and this section still described detail-first. A failing test
-that everybody reads as a stale artefact is worse than no test: it is a permanently red
-suite that every later run has to re-classify, and the one thing it could have caught
-(the columns being swapped back by a careless edit) is the thing it had stopped being
-able to say anything about. **When a layout test and the shipped layout disagree, ask
-which one was changed on purpose before "fixing" either.** The rail-first test also had
-a second, independent bug: `layout.split('class="diary-sidebar"')[1]` is a *tail* slice,
-so with the rail first it ran to the end of the layout and then complained that the
-list's scroller was "in the rail" — the assertion was reading a region three times larger
-than the rail. It now cuts each column at the next column's opening tag.
+  squeeze the sidebar instead of wrapping.
+- **`#diary-dates-list` is the zero-basis scroller inside `.diary-sidebar`.** It carries
+  `flex: 1 1 0` + `min-height: 0` and `overflow-y: auto`, so the list fills the remaining
+  sidebar height and stays the `IntersectionObserver` root for the lazy batches. On a
+  phone the whole `.diary-sidebar` is a single bounded scroll region (`max-height: 60vh`,
+  `overflow-y: auto`) and `#diary-dates-list`'s inner scroller is released to auto.
+  `DiarySidebarTests` replaced the old `DiaryColumnOrderTests` and also pins the width
+  (340px), the one-sidebar-then-detail order, that no `.diary-list-col` survives in
+  markup or CSS, and the mobile order/bounds. (The old test and prose had described a
+  three-column layout that the template had already changed by hand; keep the test and
+  the shipped layout agreeing.)
 
 - **`.diary-date-item.active` marks its *left* edge.** The detail pane is to the list's
   right, so the old `border-right` pointed *at* it instead of away from it. This is the
-  edge that is correct for rail → list → main; it was right by accident for a while,
-  because the columns had been swapped by hand and a `border-right` was equally wrong
-  there for the mirror-image reason.
+  edge that is correct for sidebar → main.
 
 **Filling the page is two separate rules, and the second one is derived from the first.**
 `.page` is `max-width: 1100px; margin: 0 auto`, which is right for a form page and wrong
-for a three-pane reading screen; `#page-memories` has always overridden it and `#page-diary`
+for a reading screen; `#page-memories` has always overridden it and `#page-diary`
 did not, so the diary tab was capped and centred with a gutter on both sides. But the pane
 height is `calc(100dvh - 65px)`, and that constant is *the chrome above the pane* — which
 includes this page's own padding. So the two defects **compound**: widen the page and leave
@@ -523,14 +573,14 @@ mean something.
 (`renderDiarySidebar` and `renderDiarySearchResults`), which is the one number the list
 itself cannot show: what the current month or search narrowed away.
 
-On a phone the columns stack, and DOM order is visual order, so the mobile block
-re-ranks them with `order`: rail first, then the entry list, then the entry they select.
-That happens to match the desktop DOM order today, so the rules are currently a no-op —
-they are kept because the stacked layout is a flex *column* whose children are otherwise
+On a phone the two columns stack, and DOM order is visual order, so the mobile block
+re-ranks them with `order`: sidebar first (`1`), then the entry it selects (`2`). That
+happens to match the desktop DOM order today, so the rules are currently a no-op — they
+are kept because the stacked layout is a flex *column* whose children are otherwise
 ordered by DOM, and re-ordering the desktop columns is exactly the edit that would
-otherwise move the pickers below the fold. Both
-diary columns are bounded (`max-height` + `overflow-y: auto`) below 900px, which is why
-`StackedPaneVisibilityTests` carries two diary selectors rather than one.
+otherwise move the pickers below the fold. The single `.diary-sidebar` is the bounded
+scroll region on a phone (`max-height: 60vh`, `overflow-y: auto`) and its inner scroller
+`#diary-dates-list` is released; `DiarySidebarTests` pins that bound and order.
 
 ### Diary Metadata Without the Body
 
@@ -901,6 +951,15 @@ imports and *calls* `group_facts_by_category`, `summarise`, `gaps`, `render`,
 - **The panel offers it even when the panel is empty.** An engagement with
   nothing recorded is exactly when the gap list is worth reading, so the `📋 Brief`
   button is rendered before the "Open items" block rather than inside it.
+- **A rendered brief splits the scope panel 50/50 with the tabs/panes.** The
+  brief markup lives in `.scope-brief-block` (with `.scope-brief-status` and
+  `.scope-brief-body` sized in CSS classes, not inline styles) and the tab bar +
+  panes live in `.scope-tabs-panes`; `renderBriefResult` adds `has-brief` to the
+  enclosing `.scope-items-panel.open`, giving each half `flex: 1 1 50%`,
+  `min-height: 0` and its own scroll. Starting a new brief or rebuilding the
+  panel removes a stale `has-brief`, and on a phone the split rules release to
+  auto height. Pinned by `ScopePanelFillTests` and
+  `test_briefing.py::RouteWiringTests`.
 
 Five `MEM_BRIEF_*` knobs tune it: `MEM_BRIEF_TIMEOUT` (300 s - the brief runs on
 the large model, whose answers have taken 60-120 s, and tool rounds add on top,

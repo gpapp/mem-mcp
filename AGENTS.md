@@ -103,13 +103,22 @@ scripts in `js/` (`core.js` first; they share one global scope, no ES modules).
 The shell is one navigation DOM for two layouts -- a desktop sidebar and, on a
 phone, a topbar plus a bottom bar whose More button opens that same sidebar as a
 drawer -- with a light/dark theme applied before paint and toggled from two
-buttons, and the single status widget mounted in the sidebar footer. Three
+buttons, and the single status widget mounted in the sidebar footer. Browser
+history covers main tab switches and content selections as well as followed
+record links (namespaced `#record/...`, `#client/...`, `#context/...`,
+`#live/...`, `#tab/...` hashes with the shared 22-key snapshot); pushes are
+muted during restore/boot, composite actions push once, and filter/search
+changes never push. The memories and diary filter sidebars collapse filters
+only, never `#memories-list`/`#diary-dates-list`, and the client scope panel
+fills its height and splits 50/50 with a rendered brief via `has-brief`. Four
 suites pin it: `tests.test_dashboard_split` the structure (load order, headers,
 `DASHBOARD_ASSETS`) and the wiring guards (every inline handler names a
 declared function; every queried id is in the markup, created by a script, or
 a documented runtime injector), `tests.test_dashboard_theme` the token blocks
 and the theme runtime, `tests.test_dashboard_ia` the shell's information
-architecture. `tests.test_mobile_layout` keeps the phone-layout invariants.
+architecture, and `tests.test_dashboard_history` tab/selection history and
+restore. `tests.test_mobile_layout` keeps the phone-layout invariants,
+including the merged filter sidebars and scope-panel fill.
 
 ## Document Map
 

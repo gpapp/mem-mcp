@@ -5,6 +5,85 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# GUI layout: merged filter sidebars, client scope fill/brief split, tab & selection history
+
+**Why.** The memories collapsible filter hid the memories list itself with it,
+the diary's separate list column was the last remnant of a three-column rail,
+the client scope panel was capped at 320px instead of using the screen, and
+browser Back/Forward only worked for followed record links — not main tab
+switches or content selections. Built on branch `gui-layout-sidebars-brief-split`
+(base `716b02e`) over six code commits plus the docs commit `document sidebar
+layout, brief split, and tab/selection history`: `e58504a` (memories filter
+sidebar), `a27b6bf` (diary merged sidebar), `3a99ec1` (client scope panel fill
++ 50/50 brief split), `9298dc5` (22-key snapshot + hash vocabulary), `1375187`
+(push history for tabs/selections), `716b02e` (restore all hash destinations).
+
+**What shipped.**
+- **Memories**: categories and `#alphabet-filter` share one
+  `.memories-sidebar` (`#memories-filters`); the twistie in the list header
+  hides only that sidebar, leaving search, sort and `#memories-list` visible.
+  Collapse selectors target only `#page-memories.panel-collapsed
+  .memories-sidebar`. `search-active` suppression is gone.
+- **Diary**: one `.diary-sidebar` (340px) holds the collapsible calendar pager
+  and month grid above the entries header, search box and `#diary-dates-list`;
+  `.diary-list-col` is removed from markup, CSS and tests. Collapse hides only
+  `.diary-month-pager`/`.diary-month-dates`. `DiarySidebarTests` replaces
+  `DiaryColumnOrderTests`; on mobile the single sidebar is bounded (`60vh`,
+  scrollable) with `order: 1` then `.diary-main` `order: 2`.
+- **Clients**: `.clients-main` is a non-scrolling flex column, `#client-detail`
+  and the items tab panel fill it, `.scope-items-panel.open` loses the 320px
+  cap and is a flex column. Brief markup lives in `.scope-brief-block` with
+  CSS-class `.scope-brief-status`/`.scope-brief-body` sizing and the tabs/panes
+  in `.scope-tabs-panes`. `renderBriefResult` adds `has-brief` (cleared by a
+  new brief or panel rebuild), giving brief and tabs/panes stacked `flex: 1 1
+  50%` halves that scroll independently; mobile rules release every fixed
+  height back to auto.
+- **History**: `parseNavHash`/`_canonicalViewHash` understand `#record/...`,
+  `#client/...`, `#context/...`, `#live/<id>[/<tab>]`, `#tab/<tab>` and live/
+  Service sub-tab forms; `captureSessionState`/`applySessionState` now carry 22
+  keys (`selectedClientId`/`selectedContextId` declared in `core.js`). One
+  muted `pushViewHistory()` writer is called from `switchTab`, `selectFact`,
+  `selectDiaryEntry`, `selectClient`, `selectContext`, user
+  `openLiveTranscription`, `switchLiveTab` and `switchServiceTab`; composite
+  actions (`showFactInMemories`, `startFactEditById`, `goToDiaryDate`,
+  `jumpToMemory`, `openInGraph`, `handleNavClick`, graph diary row) mute then
+  push once. `restoreHistoryState` awaits `loadClients()` / live session data
+  and restores clients/projects/live/service muted.
+- **Tests**: `test_mobile_layout.py` (`DiarySidebarTests`, `ScopePanelFillTests`,
+  `CollapsiblePanelsTests` rewrite), `test_dashboard_history.py` (new push/
+  restore/hash cases), `test_briefing.py` markup pins.
+- **Docs**: `docs/features.md` (renamed section to "Browser History
+  Navigation"; Dashboard Shell & Theme; Client Panel Navigation; Diary Screen
+  Layout; Meeting-Prep Brief), `docs/focused-tests.md`, `AGENTS.md`,
+  `README.md`, this entry.
+
+**Verification.** From `mem-mcp`, the brief's run of `test_mobile_layout
+test_dashboard_ia test_dashboard_split test_dashboard_theme
+test_dashboard_history test_briefing test_roster test_docs_trees` ran 396 tests
+with 2 failures — both known pre-existing on the base:
+`tests.test_briefing.ManagerSourceTests.test_the_runner_filters_search_results_to_the_scope`
+and `tests.test_roster.WiringTests.test_the_panel_fetches_the_roster` (plus
+those suites' remaining tests pass). `node --check` clean on `core.js`,
+`fact_pane.js`, `diary.js`, `clients.js`, `briefing_actions.js`, `live.js`,
+`service_admin.js`, `graph.js`; `git -c core.whitespace=cr-at-eol,-blank-at-eof
+diff --check` clean. The full AGENTS.md focused run (`MEM_SESSION_DIR` set)
+ran **2501 tests**: failures `tests.test_briefing.ManagerSourceTests.test_the_runner_filters_search_results_to_the_scope`,
+`tests.test_roster.WiringTests.test_the_panel_fetches_the_roster`, and errors
+`tests.test_live_notes.NoteStorageTests.test_deleting_a_note_releases_its_segments_and_clears_the_link`
+(with `httpx` absent) and `tests.test_decision_log` (module absent) — the same
+four pre-existing failures on the base, not caused by this branch.
+
+**The thing to rediscover later.** Collapse selectors must never target
+`#memories-list` or `#diary-dates-list` (the filters hide, the records stay),
+and history pushes must stay muted during restore, boot, load-time
+auto-selection and async refreshers — an unmuted `switchTab`/`select*` inside
+`restoreHistoryState` or `init()` pollutes Back/Forward; compatibility with
+`captureSessionState`'s 22-key shape also means `selectedClientId`/
+`selectedContextId` must be declared in `core.js` before `loadSessionState()`
+runs, not in the later `clients.js`.
+
+---
+
 # Browser Back/Forward for followed record links
 
 **Why.** The dashboard is a single-page app with no history handling, so
