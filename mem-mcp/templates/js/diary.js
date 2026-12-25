@@ -24,17 +24,11 @@
 
   let diarySearchTimer = null;
 
-  function _diaryPanelSearching() {
-    const input = document.getElementById('diary-search-input');
-    return !!(input && input.value.trim());
-  }
-
   function _applyDiaryPanelState() {
     const page = document.getElementById('page-diary');
     if (!page) return;
     if (diaryPanelOpen === null) diaryPanelOpen = !_navIsMobile();
     page.classList.toggle('panel-collapsed', !diaryPanelOpen);
-    page.classList.toggle('search-active', _diaryPanelSearching());
     const toggle = document.getElementById('diary-panel-toggle');
     if (toggle) toggle.setAttribute('aria-expanded', diaryPanelOpen ? 'true' : 'false');
   }

@@ -197,12 +197,11 @@ class StackedPaneVisibilityTests(unittest.TestCase):
         scroll region instead, which is also why there is only one scroll
         area per column rather than a nested one.
 
-        The diary has two bounded columns now: the entry list, and the
-        calendar rail above it. A single `.diary-sidebar` entry would leave
-        one of them unbounded, and an unbounded column of stacked entries
-        pushes the detail pane off the bottom of the screen.
+        The diary has one bounded column: the combined calendar + entries
+        sidebar. Without a bound the stacked entries push the detail pane off
+        the bottom of the screen.
         """
-        for selector in (".memories-list-col", ".diary-sidebar", ".diary-list-col"):
+        for selector in (".memories-list-col", ".diary-sidebar"):
             with self.subTest(selector=selector):
                 merged = _decls(self.tablet, selector)
                 self.assertTrue(merged.strip(), f"{selector} is not restated")
@@ -827,12 +826,11 @@ class MobileBreakpointTests(unittest.TestCase):
         self.phone = _declarations(self.phone_body)
 
     def test_every_fixed_width_column_collapses(self):
-        # The layouts are 180+280+flex, flex+340+250 and 200+flex+300. Anything
-        # left at its desktop width overflows a 360px viewport -- the diary's
-        # two rails are 590px on their own.
+        # The layouts are fixed rail + flex, and anything left at its desktop
+        # width overflows a 360px viewport.
         for selector in (
             ".memories-sidebar", ".memories-list-col", ".diary-sidebar",
-            ".diary-list-col", ".graph-sidebar", ".graph-detail-pane",
+            ".graph-sidebar", ".graph-detail-pane",
         ):
             with self.subTest(selector=selector):
                 _assert_declares(
@@ -1194,143 +1192,66 @@ class ClientFilterOnMobileTests(unittest.TestCase):
             "the clear control must grow to a thumb target")
 
 
-class DiaryColumnOrderTests(unittest.TestCase):
-    """The diary tab is three columns, and only one order of them is the design.
+class DiarySidebarTests(unittest.TestCase):
+    """The diary tab is one sidebar (calendar + entries) beside the detail pane.
 
-    `.diary-layout` is a flex *row*, so the DOM order is the visual order:
-    the calendar and search rail on the left, then the filtered entry list, then
-    the entry being read taking all the remaining width. Nothing errors if the
-    columns are swapped or the detail pane is pinned narrow -- the tab still
-    renders, and still selects an entry -- it is simply not the screen that was
-    asked for, and there is no browser here to see the difference.
-
-    So these pin the three things a reorder would silently undo: which element
-    each column is, what order they sit in, and that the detail pane is the
-    flexible one rather than one of the fixed rails.
-
-    The order below is **left to right**. This test asserted the opposite once
-    (detail, list, rail) and failed on the shipped template for a long time
-    before anyone asked whether the template or the test was right: the answer
-    was that the template had been swapped by hand on purpose. A test that
-    disagrees with the shipped layout is not a failing regression detector, it
-    is a green suite covering a screen nobody ships.
+    `.diary-layout` is a flex row, so DOM order is visual order: the single
+    sidebar comes first, the entry being read takes the remaining width. The
+    sidebar holds the calendar controls above the entries header/search/list;
+    collapsing the panel hides only the calendar pager and month grid, never
+    the entry list or its search box. There is no separate `.diary-list-col`.
     """
-
-    # Left to right, and deliberately not `sorted()`-ed anywhere: the whole point
-    # is the order, so it is spelled out and compared against itself.
-    COLUMNS = ('class="diary-sidebar"', 'class="diary-list-col"', 'class="diary-main"')
 
     @classmethod
     def setUpClass(cls):
-        cls.base = _declarations(CSS)
+        cls.base = _declarations(_base_css())
+
+    def test_diary_has_one_sidebar_then_detail(self):
         layout = SOURCE.split('<div class="diary-layout">')[1].split('<div id="page-graph"')[0]
-        cls.layout = layout
+        self.assertIn('class="diary-sidebar"', layout)
+        self.assertLess(layout.find('class="diary-sidebar"'), layout.find('class="diary-main"'))
+        self.assertNotIn('class="diary-list-col"', SOURCE)
+        self.assertNotIn(".diary-list-col", _base_css())
 
-    def test_the_three_columns_are_in_the_intended_order(self):
-        positions = []
-        for column in self.COLUMNS:
-            idx = self.layout.find(column)
-            self.assertNotEqual(idx, -1, f"{column} is not in the diary layout")
-            positions.append(idx)
-        self.assertEqual(
-            positions, sorted(positions),
-            "the diary layout must read calendar rail, then entry list, then "
-            "the entry being read -- a flex row renders DOM order left to right",
-        )
+    def test_diary_sidebar_holds_calendar_and_entries(self):
+        sidebar = SOURCE.split('<div class="diary-layout">')[1].split('class="diary-main"')[0]
+        for needed in ('id="diary-month-pager"', 'id="diary-month-dates"',
+                       'class="diary-list-head"', 'id="diary-search-input"',
+                       'id="diary-dates-list"'):
+            self.assertIn(needed, sidebar)
+        self.assertLess(sidebar.find('id="diary-month-dates"'), sidebar.find('class="diary-list-head"'))
+        self.assertLess(sidebar.find('class="diary-list-head"'), sidebar.find('id="diary-search-input"'))
+        self.assertLess(sidebar.find('id="diary-search-input"'), sidebar.find('id="diary-dates-list"'))
 
-    def test_the_rail_holds_search_above_the_calendar(self):
-        self.assertIn(
-            'id="diary-month-dates"', self.layout,
-            "the month grid has to be in the left-hand rail",
-        )
-        # Search is a filter on the list, so it goes above the calendar: the
-        # rail is the top-left of the screen and the field should be the
-        # thing already under the cursor there.
-        self.assertLess(
-            self.layout.find('id="diary-search-input"'),
-            self.layout.find('id="diary-month-dates"'),
-            "search sits above the calendar in the rail",
-        )
+    def test_collapsed_diary_hides_only_calendar(self):
+        for selector in ("#page-diary.panel-collapsed .diary-month-pager",
+                         "#page-diary.panel-collapsed .diary-month-dates"):
+            self.assertIn("display: none", _decls(self.base, selector))
+        for selector in ("#page-diary.panel-collapsed #diary-dates-list",
+                         "#page-diary.panel-collapsed .diary-sidebar"):
+            self.assertNotIn("display: none", _decls(self.base, selector))
 
-    def test_the_entry_list_is_wider_than_the_calendar_rail(self):
-        """The list is what the user reads at; the rail is a control surface."""
-        def width(selector):
-            merged = _decls(self.base, selector)
-            found = re.search(r"width:\s*(\d+)px", merged)
-            self.assertIsNotNone(found, f"{selector} has no fixed width: {merged!r}")
-            return int(found.group(1))
+    def test_diary_sidebar_desktop_width_and_scroller(self):
+        sidebar = _decls(self.base, ".diary-sidebar")
+        found = re.search(r"width:\s*(\d+)px", sidebar)
+        self.assertIsNotNone(found, f".diary-sidebar has no fixed width: {sidebar!r}")
+        self.assertEqual(int(found.group(1)), 340)
+        scroller = _decls(self.base, "#diary-dates-list")
+        self.assertIn("flex: 1 1 0", scroller)
+        self.assertIn("overflow-y: auto", scroller)
+        self.assertIn("min-height: 0", scroller)
+        main = _decls(self.base, ".diary-main")
+        self.assertIn("flex: 1", main)
+        self.assertIn("min-width: 0", main)
 
-        self.assertGreater(
-            width(".diary-list-col"), width(".diary-sidebar"),
-            "the filtered entry list was asked to be wider than the rail",
-        )
-
-    def test_the_detail_pane_takes_the_leftover_width(self):
-        merged = _decls(self.base, ".diary-main")
-        self.assertIn("flex: 1", merged, merged)
-        # A flex item's default `min-width: auto` refuses to shrink below its
-        # content, so one long transcription would widen the detail pane and
-        # squeeze the rails instead of wrapping.
-        self.assertIn("min-width: 0", merged, merged)
-
-    def test_the_pickers_come_before_the_entry_on_a_phone(self):
-        """Stacked, DOM order is visual order, so `order` has to state it.
-
-        The stacked column reads rail, entry list, then the entry being read,
-        which is also how the desktop row reads. The two currently agree -- the
-        rail is the first column in the DOM too -- so these rules are a no-op
-        on the markup as it stands. They are pinned anyway, because the only
-        failure that would make a phone unusable is someone reordering the
-        columns on desktop and taking the stacked layout with them.
-        """
+    def test_mobile_orders_sidebar_then_main_and_bounds_sidebar(self):
         tablet = _declarations(_media_block(900))
-        for selector in (".diary-sidebar", ".diary-list-col", ".diary-main"):
-            with self.subTest(selector=selector):
-                merged = _decls(tablet, selector)
-                self.assertTrue(
-                    "order:" in merged,
-                    f"{selector} is not re-ranked on a phone, so the stacked "
-                    f"column stops reading in the order the desktop row does; "
-                    f"got: {merged.strip()!r}",
-                )
-
-    def test_the_list_column_holds_the_scroller_not_the_rail(self):
-        """`#diary-dates-list` is the zero-basis scroller the mobile block releases.
-
-        It moved out of `.diary-sidebar` and into `.diary-list-col`. If it were
-        still in the rail, the rail's bounded `max-height` scroll region and
-        the list's own released scroller would nest, and the entry list would
-        be bounded twice.
-        """
-        # Both regions have to be *bounded*, and the order matters: the rail is
-        # the first column, so a tail slice from `class="diary-sidebar"` to the
-        # end of the layout swallows the list column -- and `#diary-dates-list`
-        # is legitimately in there. That is why this test failed on a template
-        # that was already correct: the assertion was reading a region three
-        # times larger than the rail and calling it the rail. `_column` cuts at
-        # whichever of the other two columns comes next.
-        # Sorted by position, then each column is the slice between its own
-        # opening tag and the next column's. Only the *following* boundaries may
-        # be consulted -- a column that happens to be first has no earlier
-        # sibling to stop at, which is exactly what made the old tail slice
-        # reach past the rail into the list.
-        # COLUMNS carries the opening tags verbatim because the order test
-        # compares against them; strip the wrapper to get the class names back.
-        names = [column.split('"')[1] for column in self.COLUMNS]
-        boundaries = sorted(
-            (self.layout.index(f'class="{name}"'), name) for name in names
-        )
-
-        def _column(name):
-            at = next(i for i, n in boundaries if n == name)
-            end = next((i for i, _ in boundaries if i > at), len(self.layout))
-            return self.layout[at:end]
-
-        list_col = _column("diary-list-col")
-        self.assertIn('id="diary-dates-list"', list_col,
-                      "the entry list column is where the scroller lives")
-        self.assertNotIn('id="diary-dates-list"', _column("diary-sidebar"),
-                         "the rail must not hold the list's scroller as well")
+        sidebar = _decls(tablet, ".diary-sidebar")
+        self.assertIn("order: 1", sidebar)
+        self.assertIn("max-height", sidebar)
+        self.assertIn("overflow-y: auto", sidebar)
+        self.assertIn("order: 2", _decls(tablet, ".diary-main"))
+        self.assertNotIn(".diary-list-col", CSS)
 
 
 class DiaryFillsThePageTests(unittest.TestCase):
@@ -2249,9 +2170,9 @@ class CollapsiblePanelsTests(unittest.TestCase):
 
     On a phone the stacked filters and calendar take most of the screen. The
     memories twistie hides only its combined filter sidebar, leaving search,
-    sort and the list visible; the diary twistie leaves just the search box
-    and a live search still shows its results list. On desktop the panels
-    start open.
+    sort and the list visible; the diary twistie hides only the calendar pager
+    and month grid, leaving the entries header, search box and entry list
+    visible. On desktop the panels start open.
     """
 
     @classmethod
@@ -2299,14 +2220,20 @@ class CollapsiblePanelsTests(unittest.TestCase):
         self.assertIn('aria-controls="memories-filters"', toggle.group(0))
         self.assertIn("Filters", toggle.group(0))
 
-    def test_collapsed_diary_hides_calendar_and_list_but_not_search(self):
+    def test_collapsed_diary_hides_only_calendar_and_keeps_search_and_list(self):
         for selector in ("#page-diary.panel-collapsed .diary-month-pager",
-                         "#page-diary.panel-collapsed .diary-month-dates",
-                         "#page-diary.panel-collapsed .diary-list-col"):
+                         "#page-diary.panel-collapsed .diary-month-dates"):
             with self.subTest(selector=selector):
                 self.assertIn("display: none", _decls(self.base, selector))
-        self.assertIn("display: flex", _decls(
-            self.base, "#page-diary.panel-collapsed.search-active .diary-list-col"))
+        for selector in ("#page-diary.panel-collapsed #diary-search-input",
+                         "#page-diary.panel-collapsed #diary-dates-list",
+                         "#page-diary.panel-collapsed .diary-sidebar"):
+            with self.subTest(selector=selector):
+                self.assertNotIn("display: none", _decls(self.base, selector))
+        toggle = re.search(r'<button[^>]*id="diary-panel-toggle"[^>]*>.*?</button>', SOURCE, re.S)
+        self.assertIsNotNone(toggle)
+        self.assertIn('aria-controls="diary-month-pager diary-month-dates"', toggle.group(0))
+        self.assertNotIn('diary-dates-list', toggle.group(0))
 
     def test_the_twistie_turns_when_expanded(self):
         merged = _decls(self.base, '.twistie[aria-expanded="true"] .twistie-arrow')

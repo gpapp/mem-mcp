@@ -886,13 +886,12 @@
     .diary-sidebar-header .twistie { padding: 0; }
     .filter-toggle-row { display: flex; align-items: center; }
     /* Collapsing the memories panel hides only the combined filter sidebar;
-       search, sort and the list stay visible. The diary twistie leaves just
-       the search box, and a live search still shows its results list. */
+       search, sort and the list stay visible. The diary twistie hides only
+       its calendar pager and month grid, leaving the entries header, search
+       box and entry list visible. */
     #page-memories.panel-collapsed .memories-sidebar { display: none; }
     #page-diary.panel-collapsed .diary-month-pager,
-    #page-diary.panel-collapsed .diary-month-dates,
-    #page-diary.panel-collapsed .diary-list-col { display: none; }
-    #page-diary.panel-collapsed.search-active .diary-list-col { display: flex; }
+    #page-diary.panel-collapsed .diary-month-dates { display: none; }
     .alpha-btn {
       width: 28px; height: 28px; border: 1px solid var(--border);
       border-radius: 4px; background: var(--bg); color: var(--muted);
@@ -1002,28 +1001,25 @@
                         border-radius: 6px; border: 1px solid var(--border); }
 
     /* ── Diary Layout ──
-       Three columns, left-anchored: the calendar + search rail comes first,
-       then the filtered entry list, and the entry being read takes all the
-       leftover width on the right. `min-width: 0` on
+       Two columns, left-anchored: one sidebar holds the calendar pager/month
+       grid then the entries header, search and filtered list; the entry being
+       read takes all the leftover width on the right. `min-width: 0` on
        .diary-main is load-bearing -- a flex item's default `min-width: auto`
        refuses to shrink below its content, so one long transcription would
-       widen the detail pane and squeeze the two rails instead of wrapping. */
+       widen the detail pane and squeeze the sidebar instead of wrapping. */
     /* The subtracted constant is the chrome above the pane -- nav, the tab
        rail and this page's own padding -- not a guess: 180 was sized for the
        old `.page` padding of 1.5rem (48px) and left ~50px of dead band at the
        bottom once the page went full-bleed. It now matches
        `.memories-layout`, which is the same chrome with the same padding. */
     .diary-layout { display: flex; gap: 1rem; height: calc(100dvh - 65px); min-height: 500px; }
-    .diary-list-col { width: 340px; flex-shrink: 0; min-width: 0; background: var(--surface);
-                      border: 1px solid var(--border); border-radius: var(--radius);
-                      overflow: hidden; display: flex; flex-direction: column; }
     .diary-list-head { padding: .6rem .9rem; border-bottom: 1px solid var(--border);
                        font-weight: 700; font-size: .72rem; text-transform: uppercase;
                        color: var(--muted); display: flex; justify-content: space-between;
                        align-items: center; gap: .5rem; }
     .diary-list-count { font-weight: 600; text-transform: none; letter-spacing: 0;
                         font-size: .72rem; color: var(--muted); white-space: nowrap; }
-    .diary-sidebar { width: 250px; flex-shrink: 0; background: var(--surface); border: 1px solid var(--border);
+    .diary-sidebar { width: 340px; flex-shrink: 0; min-width: 0; background: var(--surface); border: 1px solid var(--border);
                      border-radius: var(--radius); overflow: hidden; display: flex; flex-direction: column; }
     .diary-sidebar-header { padding: .6rem .9rem; border-bottom: 1px solid var(--border); font-weight: 700; font-size: .72rem;
                             text-transform: uppercase; color: var(--muted); display: flex; justify-content: space-between; align-items: center; }
@@ -1393,7 +1389,7 @@
       .clients-layout, .actions-layout {
         flex-direction: column; height: auto; min-height: 0; gap: .5rem;
       }
-      .memories-sidebar, .memories-list-col, .diary-sidebar, .diary-list-col, .graph-sidebar,
+      .memories-sidebar, .memories-list-col, .diary-sidebar, .graph-sidebar,
       .clients-sidebar, .actions-sidebar {
         width: auto; flex-shrink: 1; border-right: none; padding-right: 0;
       }
@@ -1415,11 +1411,9 @@
       .memories-main { overflow-y: visible; }
       .memories-sidebar { max-height: 40vh; }
       .memories-list-col { max-height: 45vh; overflow-y: auto; }
-      /* The diary now has two rails, so both need a bound: the calendar rail
-         above, the filtered entry list below it, each scrolling on its own
-         rather than nesting a scroller inside a scroller. */
-      .diary-sidebar { max-height: 40vh; overflow-y: auto; }
-      .diary-list-col { max-height: 45vh; overflow-y: auto; }
+      /* The diary has one sidebar holding the calendar and entry list, so it
+         is a single bounded scroll region on a phone. */
+      .diary-sidebar { max-height: 60vh; overflow-y: auto; }
       .memories-main { padding: .85rem; }
 
       /* Every desktop scroll pane here is a flex item with a ZERO flex
@@ -1442,9 +1436,9 @@
          .memories-list-scroll and #diary-dates-list all carry the same
          declaration, and the diary one is the date/search-results list, so
          failing to release it makes search results invisible while the entries
-         pane looks fine. The list now lives in its own .diary-list-col
-         rather than inside .diary-sidebar, which does not change the trap --
-         #diary-dates-list is still the zero-basis scroller inside it. */
+         pane looks fine. The list now lives inside .diary-sidebar, which
+         does not change the trap -- #diary-dates-list is still the
+         zero-basis scroller inside it. */
 
 
       .diary-main, .memories-main,
@@ -1454,15 +1448,13 @@
 
       /* Stacked, the diary would read in DOM order, so `order` states the
          same reading order as the desktop row rather than leaving it implicit:
-         pickers first, the entry they select last. The two currently agree --
-         the rail is the first column in the DOM too -- so these rules are a
-         no-op on the markup as it stands today. They are kept anyway, because
-         a reordering of the columns on desktop would otherwise silently
-         reorder the phone with it, and the only reason anyone would read this
-         block is to find out why the stacked layout is usable. */
+         the sidebar first, the entry it selects last. The two currently agree
+         -- the sidebar is the first column in the DOM too -- so these rules
+         are a no-op on the markup as it stands today. They are kept anyway,
+         because a reordering of the columns on desktop would otherwise
+         silently reorder the phone with it. */
       .diary-sidebar { order: 1; }
-      .diary-list-col { order: 2; }
-      .diary-main { order: 3; }
+      .diary-main { order: 2; }
 
       /* Live notes stacks rail -> toolbar/panes. Both halves of the
          zero-basis fix are needed, exactly as for the other panes:

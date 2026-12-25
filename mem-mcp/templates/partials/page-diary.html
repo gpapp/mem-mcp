@@ -3,11 +3,8 @@
     <div class="diary-sidebar">
       <div class="diary-sidebar-header">
         <button type="button" id="diary-panel-toggle" class="twistie" aria-expanded="true"
-                aria-controls="diary-month-pager diary-month-dates diary-dates-list"
+                aria-controls="diary-month-pager diary-month-dates"
                 onclick="toggleDiaryPanel()"><span class="twistie-arrow" aria-hidden="true">▸</span><span>Calendar</span></button>
-      </div>
-      <div class="diary-search-box">
-        <input type="search" id="diary-search-input" placeholder="Search entries…" oninput="onDiarySearch(this.value)" autocomplete="off">
       </div>
       <div class="diary-month-pager" id="diary-month-pager">
         <button class="btn-month" onclick="prevMonth()">◀</button>
@@ -16,12 +13,13 @@
         <button class="btn-month" onclick="goToToday()" title="Jump to today">📅</button>
       </div>
       <div class="diary-month-dates" id="diary-month-dates"></div>
-    </div>
-    <div class="diary-list-col">
       <div class="diary-list-head">
         <span>Entries</span>
         <span class="diary-list-count" id="diary-list-count"></span>
         <button class="btn btn-primary btn-sm" onclick="showDiaryEditor()">{{ icon_plus }} New</button>
+      </div>
+      <div class="diary-search-box">
+        <input type="search" id="diary-search-input" placeholder="Search entries…" oninput="onDiarySearch(this.value)" autocomplete="off">
       </div>
       <div id="diary-dates-list"></div>
     </div>
