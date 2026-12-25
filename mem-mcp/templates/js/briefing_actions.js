@@ -108,7 +108,15 @@
       // look identical otherwise, and the reader's only move is to reload.
       const scopeEmpty = (text) => `<p class="scope-empty">${text}</p>`;
       const rosterHtml = rosterRows.length
-        ? `<div class="markdown-body" style="font-size:.76rem;">${marked.parse(roster.markdown || '')}</div>`
+        ? `<div style="font-size:.76rem;">` + rosterRows.map(p => {
+            const name = escHtml(p.name || p.text || 'Unnamed');
+            const last = p.lastSeen ? escHtml(String(p.lastSeen).slice(0,10)) : 'never';
+            const mentions = (p.mentionCount != null) ? ` · ${p.mentionCount} mention${p.mentionCount === 1 ? '' : 's'}` : '';
+            const link = p.id
+              ? `<span style="cursor:pointer;text-decoration:underline;text-decoration-style:dotted;" onclick="showFactInMemories('${escHtml(p.id)}')">${name}</span>`
+              : name;
+            return `<div style="padding:.15rem 0;">&bull; ${link} <span style="color:var(--muted);">· last seen ${last}${mentions}</span></div>`;
+          }).join('') + `</div>`
         : scopeEmpty('Nobody is linked to this scope yet. Names mentioned in a diary entry are linked here automatically.');
       // A month group per heading, newest first, undated last.
       const timelineHtml = tlEvents.length
@@ -117,8 +125,15 @@
           + ((timeline.months) || []).map(g => {
               const rows = (g.events || []).map(ev => {
                 const when = String(ev.at || '').slice(0, 10);
-                return `<div style="padding:.1rem 0;">&bull; ${escHtml(when)} &mdash; ${escHtml(ev.title || '(untitled)')}`
-                  + ` <span style="color:var(--muted);">(${escHtml(ev.kind || 'entry')})</span></div>`;
+                const kind = ev.kind || 'entry';
+                const title = escHtml(ev.title || '(untitled)');
+                let labelHtml = title;
+                if (kind === 'diary' && when) {
+                  labelHtml = `<span style="cursor:pointer;text-decoration:underline;text-decoration-style:dotted;" onclick="goToDiaryDate('${escHtml(when)}')">${title}</span>`;
+                } else if (kind === 'fact' && ev.id) {
+                  labelHtml = `<span style="cursor:pointer;text-decoration:underline;text-decoration-style:dotted;" onclick="showFactInMemories('${escHtml(ev.id)}')">${title}</span>`;
+                }
+                return `<div style="padding:.1rem 0;">&bull; ${escHtml(when)} &mdash; ${labelHtml} <span style="color:var(--muted);">(${escHtml(kind)})</span></div>`;
               }).join('');
               return `<div style="margin-top:.35rem;"><strong>${escHtml(g.label || 'Undated')}</strong>${rows}</div>`;
             }).join('')
@@ -161,10 +176,10 @@
           </div>`;
         }
       }).join('');
-      panes.overview = briefHtml + (rows.length
+      panes.overview = (rows.length
         ? rowsHtml
         : scopeEmpty('No items linked yet. Facts and diary entries filed under this scope appear here.'));
-      panel.innerHTML = tabBar + `<div class="scope-panes">`
+      panel.innerHTML = briefHtml + tabBar + `<div class="scope-panes">`
         + tabs.map(t => `<div class="scope-pane" data-scope-pane="${t.key}" style="display:none;">${panes[t.key]}</div>`).join('')
         + `</div>`;
       _switchScopeTab(panelKey, 'overview');
