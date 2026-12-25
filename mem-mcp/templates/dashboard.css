@@ -686,8 +686,9 @@
       font-weight: 700; font-size: .72rem; text-transform: uppercase; color: var(--muted); }
     .clients-sidebar-note, .actions-sidebar-note { padding: .75rem .9rem; font-size: .78rem;
       color: var(--muted); line-height: 1.4; }
-    .clients-main, .actions-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1rem;
-      overflow-y: auto; }
+    .clients-main, .actions-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1rem; }
+    .actions-main { overflow-y: auto; }
+    .clients-main { overflow: hidden; }
     /* The stack gap already spaces the cards; `.card + .card` would add its
        own margin on top of it. */
     .clients-main > .card + .card, .actions-main > .card + .card { margin-top: 0; }
@@ -760,7 +761,7 @@
       text-transform: uppercase; color: var(--muted); }
     #shared-with-me { padding: .15rem .5rem .5rem; }
     #client-back { display: none; }
-    #client-detail { display: flex; flex-direction: column; gap: 1rem; }
+    #client-detail { display: flex; flex-direction: column; gap: 1rem; flex: 1 1 0; min-height: 0; }
     .client-detail-head { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem;
       padding: .9rem 1rem; background: var(--surface); border: 1px solid var(--border);
       border-radius: var(--radius); }
@@ -774,6 +775,14 @@
     .client-tab-btn:hover { color: var(--text); }
     .client-tab-btn.active { color: var(--primary); border-bottom-color: var(--primary); font-weight: 600; }
     .client-tab-panel[hidden] { display: none; }
+    .client-tab-panel[data-tab="items"]:not([hidden]) {
+      display: flex; flex-direction: column; flex: 1 1 0; min-height: 0;
+    }
+    /* The main column no longer scrolls, so the other tabs own their scroll. */
+    .client-tab-panel[data-tab="sharing"]:not([hidden]),
+    .client-tab-panel[data-tab="corrections"]:not([hidden]) {
+      min-height: 0; overflow-y: auto;
+    }
     .client-section { background: var(--surface); border: 1px solid var(--border);
       border-radius: var(--radius); padding: .9rem 1rem; }
     .client-section h3 { margin: 0 0 .6rem; font-size: .72rem; text-transform: uppercase;
@@ -838,9 +847,35 @@
     .scope-card-actions { display: flex; gap: .35rem; flex-shrink: 0; }
     .scope-items-panel {
       display: none; border-top: 1px solid var(--border);
-      padding: .5rem .75rem; max-height: 320px; overflow-y: auto; background: var(--bg);
+      padding: .5rem .75rem; background: var(--bg);
     }
-    .scope-items-panel.open { display: block; }
+    .scope-items-panel.open {
+      display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow: hidden;
+    }
+    .scope-brief-block {
+      flex: 0 0 auto; padding: .35rem .4rem; border-bottom: 1px solid var(--border);
+      display: flex; flex-direction: column; min-height: 0;
+    }
+    .scope-brief-status {
+      font-size: .8rem; color: var(--muted); margin-bottom: .4rem;
+      max-height: 10rem; overflow-y: auto; flex: 0 0 auto;
+    }
+    .scope-brief-body { font-size: .84rem; margin-bottom: .5rem; min-height: 0; overflow-y: auto; }
+    .scope-tabs-panes {
+      display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow: hidden;
+    }
+    .scope-panes { display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow: hidden; }
+    .scope-pane { flex: 1 1 0; min-height: 0; overflow-y: auto; }
+    .scope-items-panel.open.has-brief .scope-brief-block { flex: 1 1 50%; min-height: 0; }
+    .scope-items-panel.open.has-brief .scope-brief-block #scope-brief-inline {
+      display: flex; flex-direction: column; flex: 1 1 0; min-height: 0;
+    }
+    .scope-items-panel.open.has-brief .scope-brief-body {
+      flex: 1 1 0; min-height: 0; overflow-y: auto;
+    }
+    .scope-items-panel.open.has-brief .scope-tabs-panes {
+      flex: 1 1 50%; min-height: 0; display: flex; flex-direction: column; overflow: hidden;
+    }
     .scope-item-row {
       display: flex; align-items: center; gap: .5rem;
       font-size: .82rem; padding: .3rem 0; border-bottom: 1px solid var(--border);
@@ -1196,6 +1231,7 @@
       display: flex; gap: .25rem; padding: .3rem .35rem;
       border-bottom: 1px solid var(--border);
       overflow-x: auto; scrollbar-width: none;
+      flex: 0 0 auto;
     }
     .scope-tabs::-webkit-scrollbar { display: none; }
     .scope-tab {
@@ -1404,6 +1440,18 @@
       .clients-layout.detail-open #client-back { display: inline-flex; }
       #client-list { max-height: 45vh; }
       .clients-shared { max-height: 30vh; }
+      /* The fill layout above is desktop-only: stacked, the detail column is
+         content-sized, so every fixed-height pane is released back to auto. */
+      #client-detail { flex: 0 0 auto; min-height: auto; }
+      .client-tab-panel[data-tab="items"]:not([hidden]) { flex: 0 0 auto; min-height: auto; }
+      .scope-items-panel.open { flex: 0 0 auto; min-height: auto; overflow: visible; }
+      .scope-tabs-panes, .scope-panes { flex: 0 0 auto; min-height: auto; overflow: visible; }
+      .scope-pane { flex: 0 0 auto; min-height: auto; overflow-y: visible; }
+      .scope-items-panel.open.has-brief .scope-brief-block,
+      .scope-items-panel.open.has-brief .scope-brief-block #scope-brief-inline,
+      .scope-items-panel.open.has-brief .scope-brief-body,
+      .scope-items-panel.open.has-brief .scope-tabs-panes { flex: 0 0 auto; }
+      .scope-items-panel.open.has-brief .scope-brief-body { overflow-y: visible; }
       /* Undo the per-pane scroll trap. The two that stay scrollable are
          bounded on purpose -- they are lists, like a dropdown, and a list
          tall enough to scroll the whole page would bury the detail pane

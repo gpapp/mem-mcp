@@ -571,6 +571,28 @@ class RouteWiringTests(unittest.TestCase):
                       msg="the button has to be on the panel, not only in a menu")
         self.assertIn("briefHtml +", panel,
                       msg="the brief is offered even when the panel has no items")
+        for marker in ('class="scope-brief-block"', 'class="scope-tabs-panes"',
+                       'class="scope-brief-status"', 'class="scope-brief-body"'):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, panel,
+                              msg="the brief and tab panes must be sized by "
+                                  "CSS classes, not inline styles")
+
+    def test_a_rendered_brief_marks_and_clears_the_split(self):
+        import test_auth_guard
+
+        render = test_auth_guard._js_function_source("templates/dashboard.html",
+                                                    "renderBriefResult")
+        self.assertIn("classList.add('has-brief')", render)
+        close = test_auth_guard._js_function_source("templates/dashboard.html",
+                                                    "_closeScopeBrief")
+        self.assertIn("classList.remove('has-brief')", close)
+        show = test_auth_guard._js_function_source("templates/dashboard.html",
+                                                   "showScopeBrief")
+        self.assertIn("classList.remove('has-brief')", show)
+        toggle = test_auth_guard._js_function_source("templates/dashboard.html",
+                                                    "toggleScopeItems")
+        self.assertIn("classList.remove('has-brief')", toggle)
 
     def test_the_brief_modal_shows_a_live_status_line(self):
         dashboard = _source("templates", "dashboard.html")

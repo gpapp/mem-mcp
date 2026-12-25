@@ -29,6 +29,8 @@
     // Render inline in the scope panel (above the tabs), not in a modal.
     const statusEl = document.getElementById('scope-brief-status');
     const bodyEl = document.getElementById('scope-brief-body');
+    const panel = bodyEl && bodyEl.closest ? bodyEl.closest('.scope-items-panel') : null;
+    if (panel) panel.classList.remove('has-brief');
     if (statusEl) statusEl.innerHTML = '';
     if (bodyEl) bodyEl.innerHTML = '<span style="color:var(--muted);font-size:.8rem;">Starting…</span>';
 
@@ -60,6 +62,7 @@
     if (panel.classList.contains('open')) { panel.classList.remove('open'); return; }
     panel.classList.add('open');
     if (panel.dataset.loaded) return;   // already fetched
+    panel.classList.remove('has-brief');
     panel.innerHTML = '<p style="padding:.4rem;font-size:.8rem;color:var(--muted);">Loading…</p>';
     try {
       const data = type === 'client'
@@ -86,10 +89,10 @@
       // an engagement with nothing recorded is exactly when a person wants to
       // read the gap list before walking in. Result/status render inline above
       // the button (no modal) so the brief stays in context.
-      const briefHtml = `<div style="padding:.35rem .4rem;border-bottom:1px solid var(--border);">`
+      const briefHtml = `<div class="scope-brief-block">`
         + `<div id="scope-brief-inline">`
-        +   `<div id="scope-brief-status" style="font-size:.8rem;color:var(--muted);margin-bottom:.4rem;max-height:10rem;overflow-y:auto;"></div>`
-        +   `<div id="scope-brief-body" class="markdown-body" style="font-size:.84rem;margin-bottom:.5rem;"></div>`
+        +   `<div id="scope-brief-status" class="scope-brief-status"></div>`
+        +   `<div id="scope-brief-body" class="scope-brief-body"></div>`
         + `</div>`
         + `<button class="btn btn-sm btn-ghost" style="padding:.15rem .5rem;font-size:.72rem;"`
         + ` onclick="event.stopPropagation(); showScopeBrief('${type}', '${id}')">📋 Brief</button></div>`;
@@ -171,9 +174,9 @@
       panes.overview = (rows.length
         ? rowsHtml
         : scopeEmpty('No items linked yet. Facts and diary entries filed under this scope appear here.'));
-      panel.innerHTML = briefHtml + tabBar + `<div class="scope-panes">`
+      panel.innerHTML = briefHtml + `<div class="scope-tabs-panes">` + tabBar + `<div class="scope-panes">`
         + tabs.map(t => `<div class="scope-pane" data-scope-pane="${t.key}" style="display:none;">${panes[t.key]}</div>`).join('')
-        + `</div>`;
+        + `</div></div>`;
       _switchScopeTab(panelKey, 'overview');
     } catch(e) { panel.innerHTML = '<p style="padding:.4rem;font-size:.8rem;color:var(--muted);">⚠️ Could not load items.</p>'; }
   }

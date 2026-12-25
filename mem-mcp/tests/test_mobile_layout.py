@@ -548,7 +548,10 @@ class ClientsActionsFullBleedTests(unittest.TestCase):
                 self.assertIn("min-width: 0", decls,
                               msg="a flex item's min-width:auto lets long "
                                   "text widen the pane and squeeze the rail")
-                self.assertIn("overflow-y: auto", decls)
+                self.assertIn("overflow: hidden", decls,
+                              msg="the detail pane now fills the height and "
+                                  "scrolls inside the scope pane; the main "
+                                  "column itself must not scroll")
 
     def test_each_page_has_the_rail_and_main_in_its_markup(self):
         for page, rail, main in zip(self._PAGES, self._RAILS, self._MAINS):
@@ -1968,6 +1971,52 @@ class ScopePanelSwitcherTests(unittest.TestCase):
         self.assertIn("background: var(--accent)", _decls(base, ".scope-tab.active"),
                       msg="the active pill is the only indication of which "
                           "pane is showing")
+
+
+class ScopePanelFillTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.base = _declarations(_base_css())
+
+    def test_clients_main_lets_the_detail_fill(self):
+        main = _decls(self.base, ".clients-main")
+        self.assertIn("overflow: hidden", main)
+        detail = _decls(self.base, "#client-detail")
+        self.assertIn("flex: 1 1 0", detail)
+        self.assertIn("min-height: 0", detail)
+
+    def test_scope_panel_fills_without_a_fixed_cap(self):
+        panel = _decls(self.base, ".scope-items-panel.open")
+        self.assertIn("display: flex", panel)
+        self.assertIn("flex-direction: column", panel)
+        self.assertIn("flex: 1 1 0", panel)
+        self.assertIn("min-height: 0", panel)
+        self.assertNotIn("max-height: 320px", _decls(self.base, ".scope-items-panel"))
+        tabs = _decls(self.base, ".scope-tabs-panes")
+        self.assertIn("flex: 1 1 0", tabs)
+        self.assertIn("min-height: 0", tabs)
+        pane = _decls(self.base, ".scope-pane")
+        self.assertIn("overflow-y: auto", pane)
+
+    def test_brief_rendered_splits_brief_and_tabs_50_50(self):
+        brief = _decls(self.base, ".scope-items-panel.open.has-brief .scope-brief-block")
+        self.assertIn("flex: 1 1 50%", brief)
+        self.assertIn("min-height: 0", brief)
+        tabs = _decls(self.base, ".scope-items-panel.open.has-brief .scope-tabs-panes")
+        self.assertIn("flex: 1 1 50%", tabs)
+        self.assertIn("min-height: 0", tabs)
+
+    def test_scope_markup_uses_wrapper_and_css_sizing(self):
+        actions = source_lookup.read("templates/js/briefing_actions.js")
+        clients = source_lookup.read("templates/js/clients.js")
+        self.assertIn('class="scope-brief-block"', actions)
+        self.assertIn('class="scope-tabs-panes"', actions)
+        self.assertIn('class="scope-brief-status"', actions)
+        self.assertIn('class="scope-brief-body"', actions)
+        self.assertNotIn("max-height:10rem", actions)
+        self.assertIn("classList.add('has-brief')", clients)
+        self.assertIn("classList.remove('has-brief')", clients)
+        self.assertIn("classList.remove('has-brief')", actions)
 
 
 class LiveLevelMeterTests(unittest.TestCase):

@@ -709,6 +709,7 @@
 
   function _closeScopeBrief() {
     briefJobScope = null;
+    document.querySelectorAll('.scope-items-panel.has-brief').forEach(p => p.classList.remove('has-brief'));
   }
 
   function setBriefStatus(phase, detail) {
@@ -758,6 +759,8 @@
       html = '<p style="color:var(--muted);font-size:.78rem;">Model unavailable — this is the plain brief.</p>' + html;
     }
     body.innerHTML = html;
+    const panel = body.closest ? body.closest('.scope-items-panel') : null;
+    if (panel) panel.classList.add('has-brief');
   }
 
   function onBriefJobEvent(data) {
