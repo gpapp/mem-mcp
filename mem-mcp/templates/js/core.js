@@ -357,31 +357,73 @@
   let buildGraphEdges = new Set();
   let currentContextNode = null;
 
+  // One state shape for localStorage persistence and browser history entries.
+  // Both paths restore through applySessionState so a new field cannot be saved
+  // by one and forgotten by the other.
+  function captureSessionState() {
+    return {
+      activeTab: activeTab,
+      serviceTab: serviceTab,
+      lastSearchQuery: lastSearchQuery,
+      lastSortOrder: lastSortOrder,
+      activeCategory: activeCategory,
+      activeGraphCategories: Array.from(activeGraphCategories),
+      activeLetterFilter: activeLetterFilter,
+      hideInactiveClients: clientFilter === 'active',  // back-compat
+      clientFilter: clientFilter,
+      contextFilter: contextFilter,
+      selectedFactId: selectedFactId,
+      diarySearchQuery: diarySearchQuery,
+      diaryMonthYear: diaryMonthYear,
+      selectedDiaryDate: selectedDiaryDate,
+      selectedMonth: selectedMonth,
+      activeDiaryId: activeDiaryId,
+      activeLiveTranscriptionId: activeLiveTranscriptionId,
+      liveTab: liveTab,
+      isBuildMode: isBuildMode,
+      buildGraphNodes: Array.from(buildGraphNodes)
+    };
+  }
+
+  function applySessionState(state) {
+    if (!state) return;
+    if (state.activeTab) activeTab = state.activeTab;
+    // Validated by loadSessionState before it calls here: a sub-tab name that
+    // has since been renamed would otherwise clear every panel's `active` class.
+    if (SERVICE_TABS.indexOf(state.serviceTab) !== -1) serviceTab = state.serviceTab;
+    if (state.lastSearchQuery !== undefined) lastSearchQuery = state.lastSearchQuery;
+    if (state.lastSortOrder !== undefined) lastSortOrder = state.lastSortOrder;
+    if (state.activeCategory !== undefined) activeCategory = state.activeCategory;
+    if (state.activeGraphCategories !== undefined) activeGraphCategories = new Set(state.activeGraphCategories);
+    if (state.activeLetterFilter !== undefined) activeLetterFilter = state.activeLetterFilter;
+    if (state.clientFilter !== undefined) clientFilter = state.clientFilter;
+    else if (state.hideInactiveClients !== undefined) clientFilter = state.hideInactiveClients ? 'active' : 'all';
+    hideInactiveClients = clientFilter === 'active';  // back-compat
+    if (state.contextFilter !== undefined) contextFilter = state.contextFilter;
+    if (state.selectedFactId !== undefined) selectedFactId = state.selectedFactId;
+
+    if (state.diarySearchQuery !== undefined) diarySearchQuery = state.diarySearchQuery;
+    if (state.diaryMonthYear !== undefined) diaryMonthYear = state.diaryMonthYear;
+    if (state.selectedDiaryDate !== undefined) selectedDiaryDate = state.selectedDiaryDate;
+    if (state.selectedMonth !== undefined) selectedMonth = state.selectedMonth;
+    if (state.activeDiaryId !== undefined) activeDiaryId = state.activeDiaryId;
+    if (state.activeLiveTranscriptionId !== undefined) activeLiveTranscriptionId = state.activeLiveTranscriptionId;
+    if (LIVE_TABS.indexOf(state.liveTab) !== -1) liveTab = state.liveTab;
+
+    if (state.isBuildMode !== undefined) isBuildMode = state.isBuildMode;
+    if (state.buildGraphNodes !== undefined) buildGraphNodes = new Set(state.buildGraphNodes);
+
+    const searchEl = document.getElementById('search-query');
+    if (searchEl && state.lastSearchQuery !== undefined) searchEl.value = lastSearchQuery;
+    const sortEl = document.getElementById('sort-order');
+    if (sortEl && state.lastSortOrder !== undefined) sortEl.value = lastSortOrder;
+    const diaryEl = document.getElementById('diary-search-input');
+    if (diaryEl && state.diarySearchQuery !== undefined) diaryEl.value = diarySearchQuery;
+  }
+
   function saveSessionState() {
     try {
-      const state = {
-        activeTab: activeTab,
-        serviceTab: serviceTab,
-        lastSearchQuery: lastSearchQuery,
-        lastSortOrder: lastSortOrder,
-        activeCategory: activeCategory,
-        activeGraphCategories: Array.from(activeGraphCategories),
-        activeLetterFilter: activeLetterFilter,
-        hideInactiveClients: clientFilter === 'active',  // back-compat
-        clientFilter: clientFilter,
-        contextFilter: contextFilter,
-        selectedFactId: selectedFactId,
-        diarySearchQuery: diarySearchQuery,
-        diaryMonthYear: diaryMonthYear,
-        selectedDiaryDate: selectedDiaryDate,
-        selectedMonth: selectedMonth,
-        activeDiaryId: activeDiaryId,
-        activeLiveTranscriptionId: activeLiveTranscriptionId,
-        liveTab: liveTab,
-        isBuildMode: isBuildMode,
-        buildGraphNodes: Array.from(buildGraphNodes)
-      };
-      localStorage.setItem('mem_vault_session_state', JSON.stringify(state));
+      localStorage.setItem('mem_vault_session_state', JSON.stringify(captureSessionState()));
     } catch(e) {
       console.error("Failed to save session state", e);
     }
@@ -392,33 +434,11 @@
       const saved = localStorage.getItem('mem_vault_session_state');
       if (saved) {
         const state = JSON.parse(saved);
-        if (state.activeTab) activeTab = state.activeTab;
-        // Validated against the list, because this is read from localStorage
-        // before any panel has rendered: a sub-tab name that has since been
-        // renamed would otherwise clear every panel's `active` class on entry
-        // and leave the Service tab blank with nothing in the console.
-        if (SERVICE_TABS.indexOf(state.serviceTab) !== -1) serviceTab = state.serviceTab;
-        if (state.lastSearchQuery !== undefined) lastSearchQuery = state.lastSearchQuery;
-        if (state.lastSortOrder !== undefined) lastSortOrder = state.lastSortOrder;
-        if (state.activeCategory !== undefined) activeCategory = state.activeCategory;
-        if (state.activeGraphCategories !== undefined) activeGraphCategories = new Set(state.activeGraphCategories);
-        if (state.activeLetterFilter !== undefined) activeLetterFilter = state.activeLetterFilter;
-        if (state.clientFilter !== undefined) clientFilter = state.clientFilter;
-        else if (state.hideInactiveClients !== undefined) clientFilter = state.hideInactiveClients ? 'active' : 'all';
-        hideInactiveClients = clientFilter === 'active';  // back-compat
-        if (state.contextFilter !== undefined) contextFilter = state.contextFilter;
-        if (state.selectedFactId !== undefined) selectedFactId = state.selectedFactId;
-
-        if (state.diarySearchQuery !== undefined) diarySearchQuery = state.diarySearchQuery;
-        if (state.diaryMonthYear !== undefined) diaryMonthYear = state.diaryMonthYear;
-        if (state.selectedDiaryDate !== undefined) selectedDiaryDate = state.selectedDiaryDate;
-        if (state.selectedMonth !== undefined) selectedMonth = state.selectedMonth;
-        if (state.activeDiaryId !== undefined) activeDiaryId = state.activeDiaryId;
-        if (state.activeLiveTranscriptionId !== undefined) activeLiveTranscriptionId = state.activeLiveTranscriptionId;
-        if (LIVE_TABS.indexOf(state.liveTab) !== -1) liveTab = state.liveTab;
-
-        if (state.isBuildMode !== undefined) isBuildMode = state.isBuildMode;
-        if (state.buildGraphNodes !== undefined) buildGraphNodes = new Set(state.buildGraphNodes);
+        // Validated against the lists because this is read from localStorage
+        // before any panel has rendered (see applySessionState).
+        if (SERVICE_TABS.indexOf(state.serviceTab) === -1) delete state.serviceTab;
+        if (LIVE_TABS.indexOf(state.liveTab) === -1) delete state.liveTab;
+        applySessionState(state);
       }
     } catch(e) {
       console.warn("Failed to load session state", e);
