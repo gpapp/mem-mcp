@@ -13,9 +13,6 @@ mem-mcp/
 ├── fact_manager.py        # Fact CRUD, search, dedup, graph operations
 ├── diary_manager.py       # Diary CRUD, search, keyword extraction, consistency
 ├── client_manager.py      # Client/Context nodes, scope inference, status management
-├── action_manager.py      # The :ActionItem register — commitments parsed out of diary entries
-├── decision_manager.py    # The :Decision register — what was decided, by whom, and what replaced it
-├── deliverable_manager.py # The :Deliverable register — what was shipped, in what state
 ├── timeline_manager.py    # One engagement's story: meetings, decisions, closed commitments, facts
 ├── roster_manager.py      # Stakeholder roster: People facts, their mentions, last-seen
 ├── brief_manager.py       # Assembles a brief's material, then has the model polish it
@@ -33,7 +30,6 @@ mem-mcp/
 ├── routes_memories.py     # Memory, duplicate-cluster and category routes
 ├── routes_diary.py        # Diary routes: entries, mentions, people candidates, scope and search
 ├── routes_clients.py      # Client and context routes: CRUD, roster, brief and timeline
-├── routes_registers.py    # Commitment, deliverable and decision routes
 ├── routes_graph.py        # Knowledge-graph routes: graph view, neighbours, focus, connections, insights
 ├── routes_sharing.py      # Share links, grants, the audit feed and the share landing page
 ├── routes_admin.py        # Admin, settings, maintenance, status, events and skills routes
@@ -69,7 +65,7 @@ mem-mcp/
 ├── search_diagnostics.py  # CLI: trace one query through Neo4j, Qdrant and the merge, to a jsonl log
 ├── search_batch_test.py   # CLI: run a fixed query suite and print a pass/fail summary table
 ├── search_report.py       # CLI: render that jsonl log as a markdown report
-├── test_*.py              # 39 dependency-light regression suites (see Testing)
+├── test_*.py              # 37 dependency-light regression suites (see Testing)
 ├── skills/                # Markdown skill workflows, loaded at request time
 ├── templates/             # Landing page, the split dashboard (entry template, css, partials/, js/), chat and live frontends, prompt files
 ├── requirements.txt
@@ -94,6 +90,7 @@ mem-mcp/
 - **Split Chat Model Roles** — High-volume extraction — diary keywords, people names, search-query rewriting — runs on `MEM_EXTRACT_MODEL`; the judgement calls, scope classification and merge drafts, run on `MEM_SCOPE_MODEL` and `MEM_MERGE_MODEL`. See [Chat models](#chat-models) for why the split is not a preference.
 - **Skills System** — Pluggable skill workflows loaded from Markdown files, no restart needed. `find_skills` returns each skill's **name, description and path** (from its front matter, falling back to the first heading), so an agent can tell what a skill does before loading it; every skill is also addressable as a `skill://` resource, derived from the directory rather than hand-registered. The shipped set splits into write workflows (`process-transcription`, `process-directory`, `memory-deduplication`, `meeting-prep`) and read workflows (`search-and-recall`, `vault-orientation` for a first session in an unfamiliar vault, `client-context-hygiene` for auditing which records are filed where and what must not be "fixed" from an agent session, and `weekly-review` for the cross-client page that answers "where are we across everything?"). The Setup page's **Available Skills & Workflows** card lists the same catalogue through `GET /api/skills`, so the workflows an MCP client is offered are visible to a human before anything is loaded.
 - **Unified Web UI** — A modern, proxy-aware dashboard to manage memories, view diary history, and explore insights.
+- **Record Link Navigation History** — Following a linked fact or diary mention from a fact or diary entry pushes `#record/fact/<id>` / `#record/diary/<id>` browser history with a view snapshot; Back/Forward restores the tab, selection, search, category, letter and scope filters instead of leaving `/gui`. Deep links resolve on load; menus and action links stay outside history.
 - **Multi-user Isolation** — Secure per-user vaults, resolved from a verified dashboard session, a password-checked `Basic` credential, or an access key. Nothing else names a user.
 - **Project/Context Sharing** — Hand one client or one project to another signed-in user, read-only or read-write, with a revocable link token (`MEM_SHARING_ENABLED`, off by default). A grantee sees their own vault plus the records under what was shared with them — including records that only *mention* it — and never the owner's other clients, sibling projects, or the owner's scope names. A write through a grant keeps the record in the owner's vault and stamps who actually changed it, and every grant decision lands in an audit trail an owner can read. Off by default, and with the flag off every share route answers 404 and every read path is byte-identical to its pre-sharing shape.
 - **Client & Context Scoping** — Facts and diary entries can be scoped to a Client (e.g. "Deutsche Bank") and a Context within it (e.g. "SAP Implementation") via `FOR_CLIENT` / `IN_CONTEXT` graph links.
@@ -398,7 +395,7 @@ Keep `MEM_EMBEDDER_MODEL` on `nomic-embed-text` regardless of card size.
 ## Testing
 
 Run the focused dependency-light regression suite. Any `python` or `python3` on
-`PATH` runs all thirty-five of them, and none of them needs Neo4j, Qdrant or
+`PATH` runs all thirty-seven of them, and none of them needs Neo4j, Qdrant or
 Ollama:
 
 ```bash
@@ -413,7 +410,8 @@ MEM_SESSION_DIR=/tmp/mem-vault-test-sessions python3 -m unittest -v \
   test_registration test_vault_migration test_sharing test_share_endpoints \
   test_sharing_readpaths test_live_notes test_live_transcript test_skill_catalogue \
   test_briefing test_roster test_model_bench test_decision_log \
-  test_timeline test_asr_corrections test_prompts test_docs_trees
+  test_timeline test_asr_corrections test_prompts test_docs_trees \
+  test_dashboard_theme test_dashboard_ia test_dashboard_split test_dashboard_history
 ```
 
 `MEM_SESSION_DIR` matters: without it the session and PSK tests write a
@@ -431,8 +429,9 @@ container, the session and PSK stores, which credential each gate accepts, the
 OAuth redirect flow, the registration routes, the vault-move planner, the
 sharing policy and its read paths, the live-notes gate, pause tail and transcript reconstruction, skill
 discovery and registration, the commitments register and its reconciliation,
-the brief's rendering and its degrade-don't-raise contract, and the stakeholder
-roster's query shape.
+the brief's rendering and its degrade-don't-raise contract, the stakeholder
+roster's query shape, the dashboard shell/theme/wiring, and browser Back/Forward
+for followed record links.
 
 Most suites cannot import their subject — `gui.py`, `common.py` and
 `backup.py` need FastAPI, httpx and the database drivers. Those suites lift the

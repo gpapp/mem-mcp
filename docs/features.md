@@ -389,7 +389,7 @@ surface.
   the templates and a matching name→svg map in `core.js` for the JS renderers;
   the two must stay in step.
 
-The three dashboard suites pin it without a browser:
+The dashboard suites pin it without a browser:
 `tests.test_dashboard_theme` (the token blocks and the theme runtime),
 `tests.test_dashboard_ia` (the shell surfaces and the page IA) and
 `tests.test_dashboard_split` (the script structure plus the wiring guards: an

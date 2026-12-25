@@ -5,6 +5,55 @@ recorded in `AGENTS.md` (Task Tracking).
 
 ---
 
+# Browser Back/Forward for followed record links
+
+**Why.** The dashboard is a single-page app with no history handling, so
+following a linked fact or diary mention and pressing Back left `/gui` for the
+landing page. Only record-link navigation was in scope — menus, "Extract names",
+scope chips, link editing and other action links were deliberately left out.
+
+**What shipped.** Merged on `main` at `d9f95ae` (commits `e7db825`, `9375f05`,
+`a1a4b59`, `d9f95ae`; spec `docs/superpowers/specs/2026-12-25-browser-history-navigation-design.md`,
+plan `docs/superpowers/plans/2026-12-25-browser-history-navigation.md`).
+- `templates/js/core.js`: one `captureSessionState()`/`applySessionState()`
+  shape shared by localStorage and history (20 keys); `parseNavHash`,
+  `recordHash`, `seedHistoryState` (initial `replaceState`), one delegated
+  `handleNavClick` push point, and one `restoreHistoryState` path for
+  `popstate`, `hashchange` and boot deep links. Restore also repaints the
+  filter controls (category/letter/graph chips, client scope button, diary
+  search panel), guards against stale restore generations and companion
+  hashchange events, and cancels `jumpToMemory`'s deferred selection.
+- `templates/js/fact_pane.js` and `diary.js`: the three `.link-content` badges
+  carry `data-nav-kind`/`data-nav-id` instead of inline `onclick`;
+  `jumpToMemory` exposes a cancellable `cancelPendingJump()` timer;
+  `clearDiaryView()` handles restoring an entry with no selection.
+- Docs: `docs/features.md` ("Record Link Navigation History"),
+  `docs/focused-tests.md`, `AGENTS.md`, `README.md`.
+- Tests: `tests/test_dashboard_history.py` (21 tests under a fake DOM in node,
+  including source pins on the three-badge boundary and call-site pins for the
+  restore renderers and pending-jump cancellation).
+
+**Verification.** `python3 -m unittest -v tests.test_dashboard_history
+tests.test_dashboard_split tests.test_dashboard_theme tests.test_dashboard_ia
+tests.test_mobile_layout` → **276 tests OK**; `node --check` clean on the three
+edited JS files; `git -c core.whitespace=cr-at-eol,-blank-at-eof diff --check`
+clean. The full AGENTS.md focused run (2485 tests) still has 6 pre-existing
+drift failures outside this change (`test_live_notes.NoteStorageTests`,
+`test_decision_log`, `test_briefing.ManagerSourceTests`,
+`test_roster.WiringTests`, and two `test_docs_trees.DocTreeDriftTests` README
+drift failures — the latter two fixed in this commit).
+
+**The thing to rediscover later.** `jumpToMemory` clears the search/category/
+letter filters and defers `selectFact` by 100 ms, so both the pushed snapshot
+and the pending timer must be handled explicitly; restoring globals alone
+leaves the filter chips visually stale. `_historyPopped` suppresses the
+browser's companion `hashchange` after `popstate`, and the restore token keeps
+a superseded hashchange restore from calling `replaceState` over the
+authoritative popstate snapshot. `cancelLinkEdit`'s regenerated fact→fact badge
+remains action-only outside the approved three-badge boundary.
+
+---
+
 # LLM inference: model-recommended sampling, server-owned context
 
 **Why.** The chat context fix removed one client-side preset (`num_ctx`) but
