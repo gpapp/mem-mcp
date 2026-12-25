@@ -71,8 +71,7 @@ from middleware import (
 )
 # The fact and duplicate routes live in routes_memories.py, the diary
 # routes in routes_diary.py, the client/context routes in routes_clients.py,
-# the commitment/deliverable/decision routes in routes_registers.py, the
-# graph routes in routes_graph.py, the sharing/audit routes in
+# the graph routes in routes_graph.py, the sharing/audit routes in
 # routes_sharing.py, the admin/settings/maintenance/status/events/skills
 # routes in routes_admin.py, the backup/restore routes in routes_backup.py
 # and the live notes routes in routes_live.py now. Imported here for the
@@ -84,7 +83,6 @@ from routes_memories import MERGE_MAX_CLUSTER
 from routes_diary import router as diary_router
 from routes_clients import router as clients_router
 from routes_clients import _roster_with_actions
-from routes_registers import router as registers_router
 from routes_graph import router as graph_router
 from routes_sharing import router as sharing_router
 from routes_admin import router as admin_router
@@ -161,7 +159,6 @@ web_app.include_router(admin_router)
 web_app.include_router(memories_router)
 web_app.include_router(diary_router)
 web_app.include_router(clients_router)
-web_app.include_router(registers_router)
 
 
 web_app.include_router(backup_router)

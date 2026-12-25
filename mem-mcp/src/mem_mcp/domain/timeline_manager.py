@@ -1,7 +1,7 @@
 """timeline_manager.py -- the reading half of the engagement timeline.
 
-One function composes four reads that already exist rather than inventing a
-fifth way to ask "what is linked to this client":
+Composes scope reads that already exist rather than inventing a fifth way to
+ask "what is linked to this client":
 
 * **facts and diary entries** come from ``client_manager._scope_items``, which
   is the only place the scope question is answered through the ``FOR_CLIENT`` /
@@ -9,29 +9,13 @@ fifth way to ask "what is linked to this client":
   would get both wrong: no ``Fact`` or ``DiaryEntry`` node carries a
   ``clientId`` property — that key is a Qdrant payload key — so a property read
   answers ``None`` for every node and the whole timeline comes back empty.
-* **decisions** come from ``decision_manager.db_list_decisions``, which already
-  filters by a scope id and already includes superseded rows.
-* **closed commitments** are the one read that has no existing caller, so the
-  query lives here. It selects rows with a terminal status and orders them by
-  when they were closed rather than by their due date.
 
 The merging, month grouping and ordering are in ``timeline.py``, which has no
 database in it and is therefore testable on this box.
-
-**A shared engagement shows its meetings and facts, and says so about the
-rest.** Facts and diary entries belong to the scope node's owner and
-``_scope_items`` already filters them through the sharing rules. Decisions and
-commitments are read under the *caller's* ``userId`` — a grantee may read the
-owner's records but does not own their decision log — so for a shared panel the
-two streams are skipped and a ``note`` explains it. Rendering an owner's
-decisions in a grantee's panel would be a leak, and rendering an empty list
-without the note would read as "this engagement has no decisions", which is
-false.
 """
 
 from common import get_neo4j, logger
 from client_manager import _scope_items
-from decision_manager import db_list_decisions
 from timeline import build_timeline
 
 DEFAULT_LIMIT = 200
@@ -124,19 +108,13 @@ def db_engagement_timeline(user_id: str, client_id: str = "", context_id: str = 
 
     with neo4j_driver.session() as session:
         participants = _participants(session, [row["id"] for row in diary])
-        if shared:
-            decisions = []
-        else:
-            decisions = db_list_decisions(user_id, client_id=client_id or None,
-                                          context_id=context_id or None,
-                                          limit=limit, include_inactive=True)
 
     for row in diary:
         row["participants"] = participants.get(row["id"], [])
 
     payload = build_timeline(
         diary=diary,
-        decisions=decisions,
+        decisions=[],
         actions=[],
         facts=_recent_facts(facts, limit),
         limit=limit,
@@ -144,11 +122,6 @@ def db_engagement_timeline(user_id: str, client_id: str = "", context_id: str = 
     payload["clientId"] = client_id or None
     payload["contextId"] = context_id or None
     payload["shared"] = shared
-    if shared:
-        payload["note"] = (
-            "This engagement was shared with you. Its meetings and records are "
-            "included; its decision log and commitments belong to the owner."
-        )
     logger.debug(
         "timeline: client=%s context=%s events=%s months=%s shared=%s",
         client_id or "-", context_id or "-", len(payload["events"]),

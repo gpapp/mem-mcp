@@ -85,24 +85,10 @@
           ? await api.get('clients/' + id + '/roster')
           : await api.get('contexts/' + id + '/roster');
       } catch(e) { roster = null; }
-      // The decision log is the one block that answers "why is this the way it
-      // is" rather than "what is outstanding", so it is read alongside the
-      // other scope views. Superseded rows are included on purpose: the
-      // history is the point.
-      let decisions = [];
-      try {
-        const dparams = type === 'client'
-          ? 'clientId=' + encodeURIComponent(id)
-          : 'contextId=' + encodeURIComponent(id);
-        const dj = await api.get('decisions?' + dparams);
-        decisions = (dj && dj.items) || [];
-      } catch(e) { decisions = []; }
       // The timeline is the only block that answers "where did this get to?"
-      // rather than "where does it stand": it merges the meetings, the
-      // decisions taken in them and the records added into one stream, so a
-      // sequence is visible without opening several records. It reads scope
-      // from the edges server-side, which is why it shares the same
-      // clientId/contextId parameters as everything else.
+      // rather than "where does it stand": it merges the meetings and the
+      // records added into one stream, so a sequence is visible without
+      // opening several records. It reads scope from the edges server-side.
       let timeline = null;
       try {
         timeline = type === 'client'
@@ -124,36 +110,15 @@
       const rosterHtml = rosterRows.length
         ? `<div class="markdown-body" style="font-size:.76rem;">${marked.parse(roster.markdown || '')}</div>`
         : scopeEmpty('Nobody is linked to this scope yet. Names mentioned in a diary entry are linked here automatically.');
-      const decisionsHtml = decisions.length
-        ? `<div style="font-size:.76rem;">`
-          + decisions.map(d => {
-              const who = d.decider ? ' &mdash; <strong>' + escHtml(d.decider) + '</strong>' : '';
-              const when = d.decidedAt ? ' &middot; ' + escHtml(String(d.decidedAt).slice(0,10)) : '';
-              const mark = d.superseded
-                ? ' <span style="color:var(--muted);text-decoration:line-through;">(superseded)</span>'
-                : (d.status && d.status !== 'active' ? ' <span style="color:var(--muted);">(' + escHtml(d.status) + ')</span>' : '');
-              return `<div style="padding:.15rem 0;">&bull; ${escHtml(d.text || '')}${who}${when}${mark}</div>`;
-            }).join('')
-          + `</div>`
-        : scopeEmpty('No decisions recorded. Write <code>## Decisions</code> in a diary entry, one per bullet.');
-      // A month group per heading, newest first, undated last. The nested
-      // decision lines are the reason this block exists: a decision shown under
-      // the meeting that took it is history, while the same rows sorted by
-      // decision date are a register -- and the register already exists above.
+      // A month group per heading, newest first, undated last.
       const timelineHtml = tlEvents.length
         ? `<div style="font-size:.76rem;">`
           + (timeline.note ? `<div style="color:var(--muted);margin-bottom:.3rem;">${escHtml(timeline.note)}</div>` : '')
           + ((timeline.months) || []).map(g => {
               const rows = (g.events || []).map(ev => {
                 const when = String(ev.at || '').slice(0, 10);
-                const inner = (ev.decisions || []).map(d =>
-                  `<div style="margin-left:.9rem;color:var(--muted);">decided: ${escHtml(d.title || '')}`
-                  + `${d.decider ? ' &mdash; ' + escHtml(d.decider) : ''}</div>`
-                ).join('');
-                const tail = ev.kind === 'decision' && ev.status && ev.status !== 'active'
-                  ? ` <span style="color:var(--muted);">(${escHtml(ev.status)})</span>` : '';
                 return `<div style="padding:.1rem 0;">&bull; ${escHtml(when)} &mdash; ${escHtml(ev.title || '(untitled)')}`
-                  + ` <span style="color:var(--muted);">(${escHtml(ev.kind || 'entry')})</span>${tail}</div>` + inner;
+                  + ` <span style="color:var(--muted);">(${escHtml(ev.kind || 'entry')})</span></div>`;
               }).join('');
               return `<div style="margin-top:.35rem;"><strong>${escHtml(g.label || 'Undated')}</strong>${rows}</div>`;
             }).join('')
@@ -163,7 +128,6 @@
       const tabs = [
         { key: 'overview',  label: 'Overview' },
         { key: 'timeline',  label: 'Timeline (' + tlEvents.length + ')' },
-        { key: 'decisions', label: 'Decisions (' + decisions.length + ')' },
         { key: 'roster',    label: 'Roster (' + rosterRows.length + ')' },
       ];
       const tabBar = `<div class="scope-tabs" role="tablist">`
@@ -172,7 +136,6 @@
         + `</div>`;
       const panes = {
         timeline: timelineHtml,
-        decisions: decisionsHtml,
         roster: rosterHtml,
       };
       const rows = [];

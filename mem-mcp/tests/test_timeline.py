@@ -87,14 +87,9 @@ class _StubLogger(object):
         self.errors.append(args)
 
 
-def _load_manager(script=None, scope=None, decisions=None, driver=True):
-    """Exec timeline_manager.py with stub collaborators.
-
-    Returns ``(namespace, session, calls)`` where ``calls`` records the decision
-    reads, so a test can assert that a shared panel never made one.
-    """
+def _load_manager(script=None, scope=None, driver=True):
+    """Exec timeline_manager.py with stub collaborators."""
     session = _FakeSession(script)
-    calls = {"decisions": []}
 
     common = types.ModuleType("common")
     common.get_neo4j = lambda: (_FakeDriver(session) if driver else None)
@@ -103,17 +98,8 @@ def _load_manager(script=None, scope=None, decisions=None, driver=True):
     client_manager = types.ModuleType("client_manager")
     client_manager._scope_items = lambda user_id, clause, params: scope
 
-    decision_manager = types.ModuleType("decision_manager")
-
-    def _list_decisions(user_id, **kwargs):
-        calls["decisions"].append(kwargs)
-        return list(decisions or [])
-
-    decision_manager.db_list_decisions = _list_decisions
-
     saved = {}
-    for name, module in (("common", common), ("client_manager", client_manager),
-                         ("decision_manager", decision_manager)):
+    for name, module in (("common", common), ("client_manager", client_manager)):
         saved[name] = sys.modules.get(name)
         sys.modules[name] = module
 
@@ -129,7 +115,7 @@ def _load_manager(script=None, scope=None, decisions=None, driver=True):
                 sys.modules.pop(name, None)
             else:
                 sys.modules[name] = previous
-    return namespace, session, calls
+    return namespace, session
 
 
 def _scope(facts=None, diary=None):
@@ -321,7 +307,7 @@ class SummariseTests(unittest.TestCase):
 
 class CleanLimitTests(unittest.TestCase):
     def test_a_missing_or_bad_limit_falls_back_to_the_default(self):
-        namespace, _, _ = _load_manager()
+        namespace, _ = _load_manager()
         clean = namespace["_clean_limit"]
         self.assertEqual(clean(None), namespace["DEFAULT_LIMIT"])
         self.assertEqual(clean("abc"), namespace["DEFAULT_LIMIT"])
@@ -329,13 +315,13 @@ class CleanLimitTests(unittest.TestCase):
         self.assertEqual(clean(-4), namespace["DEFAULT_LIMIT"])
 
     def test_a_positive_limit_is_used(self):
-        namespace, _, _ = _load_manager()
+        namespace, _ = _load_manager()
         self.assertEqual(namespace["_clean_limit"](25), 25)
 
 
 class RecentFactsTests(unittest.TestCase):
     def test_the_newest_fact_comes_first_not_the_alphabetically_first(self):
-        namespace, _, _ = _load_manager()
+        namespace, _ = _load_manager()
         facts = [
             {"id": "a", "name": "Aardvark", "timestamp": "2025-01-01"},
             {"id": "z", "name": "Zebra", "timestamp": "2026-11-12"},
@@ -344,7 +330,7 @@ class RecentFactsTests(unittest.TestCase):
         self.assertEqual([f["id"] for f in ordered], ["z", "a"])
 
     def test_an_undated_fact_trails_the_dated_ones(self):
-        namespace, _, _ = _load_manager()
+        namespace, _ = _load_manager()
         facts = [{"id": "n", "name": "NoDate"}, {"id": "d", "name": "Dated",
                                                  "timestamp": "2026-11-12"}]
         ordered = namespace["_recent_facts"](facts, 10)
@@ -353,66 +339,47 @@ class RecentFactsTests(unittest.TestCase):
 
 class EngagementTimelineTests(unittest.TestCase):
     def _run(self, **kwargs):
-        namespace, session, calls = _load_manager(**kwargs)
-        return namespace["db_engagement_timeline"], session, calls
+        namespace, session = _load_manager(**kwargs)
+        return namespace["db_engagement_timeline"], session
 
     def test_two_scopes_is_refused(self):
-        call, _, _ = self._run(scope=_scope())
+        call, _ = self._run(scope=_scope())
         with self.assertRaises(ValueError) as caught:
             call("alice", client_id="c1", context_id="x1")
         self.assertIn("not both", str(caught.exception))
 
     def test_no_scope_is_refused(self):
-        call, _, _ = self._run(scope=_scope())
+        call, _ = self._run(scope=_scope())
         with self.assertRaises(ValueError):
             call("alice")
 
     def test_an_unreachable_graph_is_a_runtime_error(self):
-        call, _, _ = self._run(scope=_scope(), driver=False)
+        call, _ = self._run(scope=_scope(), driver=False)
         with self.assertRaises(RuntimeError):
             call("alice", client_id="c1")
 
     def test_an_unknown_scope_is_refused_rather_than_answer_empty(self):
-        call, _, _ = self._run(scope=None)
+        call, _ = self._run(scope=None)
         with self.assertRaises(ValueError) as caught:
             call("alice", client_id="nope")
         self.assertIn("No such client", str(caught.exception))
 
-    def test_a_shared_panel_shows_the_records_and_says_what_is_missing(self):
-        call, session, calls = self._run(
+    def test_a_shared_panel_shows_the_records(self):
+        call, session = self._run(
             scope=_scope(diary=[{"id": "d1", "date": "2026-11-12", "name": "Kickoff",
                                  "timestamp": "2026-11-12T09:00:00", "readOnly": True}])
         )
         payload = call("alice", client_id="c1")
         self.assertTrue(payload["shared"])
-        self.assertIn("shared with you", payload["note"])
         self.assertEqual(session.ran("ActionItem"), [])
-        self.assertEqual(calls["decisions"], [])
 
     def test_a_shared_panel_still_shows_the_meetings(self):
-        call, _, _ = self._run(
+        call, _ = self._run(
             scope=_scope(diary=[{"id": "d1", "date": "2026-11-12", "name": "Kickoff",
                                  "timestamp": "2026-11-12T09:00:00", "readOnly": True}])
         )
         payload = call("alice", client_id="c1")
         self.assertEqual([e["title"] for e in payload["events"]], ["Kickoff"])
-
-    def test_the_decision_log_is_read_for_a_non_shared_panel(self):
-        call, _, calls = self._run(
-            scope=_scope(),
-            decisions=[{"id": "x1", "text": "Use Postgres", "decidedAt": "2026-11-12",
-                        "sourceId": "d1"}],
-        )
-        payload = call("alice", client_id="c1")
-        self.assertEqual(len(calls["decisions"]), 1)
-        self.assertEqual(calls["decisions"][0]["client_id"], "c1")
-        self.assertEqual([e["title"] for e in payload["events"]], ["Use Postgres"])
-
-    def test_a_project_timeline_passes_the_context_not_the_client(self):
-        call, _, calls = self._run(scope=_scope())
-        call("alice", context_id="x1")
-        self.assertIsNone(calls["decisions"][0]["client_id"])
-        self.assertEqual(calls["decisions"][0]["context_id"], "x1")
 
     def test_participants_are_read_from_the_mentions_edges(self):
         def script(query, params):
@@ -424,7 +391,7 @@ class EngagementTimelineTests(unittest.TestCase):
                 ])
             return _FakeResult([])
 
-        call, _, _ = self._run(script=script, scope=_scope(diary=[DIARY[0]]))
+        call, _ = self._run(script=script, scope=_scope(diary=[DIARY[0]]))
         payload = call("alice", client_id="c1")
         meeting = [e for e in payload["events"] if e["id"] == "d1"][0]
         self.assertEqual(meeting["participants"], ["Alice", "Bob Smith"])
@@ -436,13 +403,13 @@ class EngagementTimelineTests(unittest.TestCase):
                                     for i in range(30)])
             return _FakeResult([])
 
-        namespace, _, _ = _load_manager(script=script, scope=_scope(diary=[DIARY[0]]))
+        namespace, _ = _load_manager(script=script, scope=_scope(diary=[DIARY[0]]))
         payload = namespace["db_engagement_timeline"]("alice", client_id="c1")
         meeting = [e for e in payload["events"] if e["id"] == "d1"][0]
         self.assertEqual(len(meeting["participants"]), namespace["MAX_PARTICIPANTS"])
 
     def test_the_payload_names_the_scope_it_answered_for(self):
-        call, _, _ = self._run(scope=_scope())
+        call, _ = self._run(scope=_scope())
         payload = call("alice", client_id="c1")
         self.assertEqual(payload["clientId"], "c1")
         self.assertIsNone(payload["contextId"])

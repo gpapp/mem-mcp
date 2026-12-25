@@ -2015,22 +2015,18 @@ class ScopePanelSwitcherTests(unittest.TestCase):
     def test_every_pill_carries_its_count(self):
         seg = self._segment("async function toggleScopeItems(", "  /* One pill per question")
         for pill in ("'Timeline (' + tlEvents.length + ')'",
-                     "'Decisions (' + decisions.length + ')'",
                      "'Roster (' + rosterRows.length + ')'"):
             self.assertIn(pill, seg)
         self.assertNotIn("'Actions ('", seg, msg="Actions/commitments removed")
         self.assertNotIn("'Deliverables ('", seg, msg="Deliverables removed")
+        self.assertNotIn("'Decisions ('", seg, msg="Decisions removed")
         self.assertIn("_switchScopeTab(panelKey, 'overview')", seg,
                       msg="Overview is the default, so the facts and diary "
                           "rows are what a reader sees first")
 
     def test_an_empty_register_names_the_diary_heading_that_fills_it(self):
         seg = self._segment("async function toggleScopeItems(", "  /* One pill per question")
-        for heading in ("## Decisions",):
-            self.assertIn("<code>" + heading + "</code>", seg,
-                          msg="a blank tab and a broken tab look identical; "
-                              "the remedy has to be stated")
-        for heading in ("## Actions", "## Deliverables"):
+        for heading in ("## Actions", "## Deliverables", "## Decisions"):
             self.assertNotIn("<code>" + heading + "</code>", seg,
                              msg=f"{heading} removed")
 

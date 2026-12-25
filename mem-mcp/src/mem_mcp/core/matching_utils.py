@@ -1578,7 +1578,7 @@ _DECISION_SECTIONS = {
 }
 
 # ``superseded`` is a link to a later decision and is only ever set from a
-# sentence someone wrote or an explicit call -- see ``db_supersede_decision``.
+# sentence someone wrote or an explicit call.
 # ``reversed`` is the source saying this one was overturned. ``withdrawn`` is
 # narrower and more honest than either: the record no longer lists the decision,
 # which is not the same as the client having changed its mind.

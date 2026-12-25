@@ -586,66 +586,7 @@ async def get_skill_workflow(skillName: str):
     path = os.path.join(skill_catalogue.default_skills_dir(), f"{skillName}.md")
     with open(path, "r", encoding="utf-8") as f:
         return f.read()
-def _format_decisions(rows, heading="Decisions"):
-    """Render the log newest-first, with what replaced what.
 
-    Ordering is chronological, not grouped by status: a decision log is read as
-    a history, and "what did we decide in March, and what changed in June?" is
-    the question it answers. Grouping by status would put every superseded row
-    in one place, which is exactly the reading that loses the sequence.
-    """
-    if not rows:
-        return "_No decisions recorded._"
-    lines = [f"## {heading}\n"]
-    for row in rows:
-        item = mem.describe_decision(row)
-        decider = f" — **{item['decider']}**" if item.get("decider") else ""
-        when = f" — {item['decidedAt']}" if item.get("decidedAt") else ""
-        scope = ""
-        if item.get("clientName"):
-            scope = f" — {item['clientName']}"
-            if item.get("contextName"):
-                scope += f" / {item['contextName']}"
-        marker = ""
-        if item.get("superseded"):
-            marker = " ~~(superseded)~~"
-        elif item.get("status") and item["status"] != "active":
-            marker = f" _({item['status']})_"
-        line = (f"- {item['text']}{decider}{when}{scope}{marker} "
-                f"_(id: {item['id']})_")
-        lines.append(line)
-        if item.get("replaces"):
-            lines.append("  - replaced: " + "; ".join(
-                str(x) for x in item["replaces"] if x))
-    lines.append("")
-    return "\n".join(lines)
-
-
-@mcp.tool()
-@monitor_mcp_tool("list_decisions", context_provider=_current_user)
-async def list_decisions(client: Optional[str] = None,
-                         context: Optional[str] = None,
-                         status: Optional[str] = None,
-                         includeSuperseded: bool = True):
-    """List engagement decisions, newest first (from diary `## Decisions`).
-
-    `client`/`context` FILTER (not scope-priority): other engagements are wrong answers. Unknown client name widens to whole vault to avoid typo-as-empty.
-
-    Args:
-        client: client name (abbreviations resolve).
-        context: project within client.
-        status: active|superseded|reversed|withdrawn.
-        includeSuperseded: keep replaced decisions (default true) to preserve history.
-
-    Returns: Markdown rows with id; superseded rows name what replaced them."""
-    user = _current_user()
-    client_id, context_id = _action_scope_ids(client, context, user)
-    rows = mem.db_list_decisions(user, client_id=client_id, context_id=context_id,
-                                 status=status, include_inactive=includeSuperseded)
-    heading = "Decisions"
-    if client:
-        heading = f"Decisions — {client}"
-    return _format_decisions(rows, heading)
 
 
 @mcp.tool()
@@ -702,8 +643,6 @@ _TIMELINE_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
 
 _TIMELINE_KIND_LABEL = {
     "diary": "meeting",
-    "decision": "decision",
-    "action": "commitment",
     "fact": "record",
 }
 
@@ -727,14 +666,7 @@ def _short_day(value) -> str:
 
 
 def _format_timeline(payload, heading="Timeline") -> str:
-    """Render a timeline payload as Markdown, newest month first.
-
-    Only the conversation is printed: meetings, with the people in them, and
-    decisions. Closed commitments and added records stay in the payload for
-    the dashboard panel, but a chat answer that leads with a commitment log
-    buries the conversations the timeline exists to tell -- the commitment
-    register and the records themselves answer those questions directly.
-    """
+    """Render a timeline payload as Markdown, newest month first."""
     summary = payload.get("summary") or {}
     lines = [f"## {heading}", ""]
 
@@ -743,7 +675,7 @@ def _format_timeline(payload, heading="Timeline") -> str:
         lines.extend([f"_{note}_", ""])
 
     counts = []
-    for kind, label in (("diary", "meetings"), ("decision", "decisions")):
+    for kind, label in (("diary", "meetings"),):
         value = summary.get(kind) or 0
         if value:
             counts.append(f"{value} {label}")
@@ -767,20 +699,7 @@ def _format_timeline(payload, heading="Timeline") -> str:
             people = [p for p in (event.get("participants") or ()) if p]
             if event.get("kind") == "diary" and people:
                 row += " — with " + ", ".join(people)
-            if event.get("kind") == "decision":
-                who = (event.get("decider") or "").strip()
-                status = (event.get("status") or "active").strip()
-                bits = [b for b in (who, "" if status == "active" else status) if b]
-                if bits:
-                    row += " — " + ", ".join(bits)
-                if event.get("id"):
-                    row += f" _({event['id']})_"
             lines.append(row)
-            for nested in event.get("decisions") or ():
-                nested_title = (nested.get("title") or "").strip() or "(untitled)"
-                extra = (nested.get("decider") or "").strip()
-                suffix = f" — {extra}" if extra else ""
-                lines.append(f"  - _decided:_ {nested_title}{suffix}")
         lines.append("")
     if not shown:
         lines.append("_Nothing recorded for this engagement yet._")
@@ -825,14 +744,14 @@ def _resolve_scope(client: str, context, user):
 @mcp.tool()
 @monitor_mcp_tool("client_timeline", context_provider=_current_user)
 async def client_timeline(client: str, context: Optional[str] = None, limit: int = 200):
-    """Chronological engagement timeline of meetings and decisions, grouped by month.
+    """Chronological engagement timeline of meetings, grouped by month.
 
     Args:
         client: client name.
         context: optional project name within client.
         limit: max events (default 200).
 
-    Scope read from FOR_CLIENT/IN_CONTEXT edges. Returns Markdown newest-month-first, undated last; each meeting names the people in it and decisions carry ids; closed commitments and added records are not listed. Shared engagements omit owner's private decision/commitment registers and state that."""
+    Scope read from FOR_CLIENT/IN_CONTEXT edges. Returns Markdown newest-month-first, undated last; each meeting names the people in it; added records are not listed."""
     user = _current_user()
     found, context_id, error = _resolve_scope(client, context, user)
     if error:

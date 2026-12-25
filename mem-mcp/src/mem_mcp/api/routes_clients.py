@@ -391,20 +391,6 @@ async def api_context_timeline(request: Request, context_id: str, limit: int = 2
         raise _service_unavailable(e)
 
 
-@router.get("/api/clients/{client_id}/decisions", response_class=JSONResponse)
-async def api_client_decisions(client_id: str, request: Request,
-                               includeInactive: bool = True):
-    """One engagement's decision log, newest first."""
-    user_id = _require_user(request)
-    try:
-        rows = mem.db_list_decisions(user_id, client_id=client_id,
-                                     include_inactive=includeInactive)
-        return {"clientId": client_id,
-                "items": [mem.describe_decision(r) for r in rows]}
-    except RuntimeError as e:
-        raise _service_unavailable(e)
-
-
 @router.get("/api/contexts/{context_id}/items", response_class=JSONResponse)
 async def api_context_items(context_id: str, request: Request):
     """Facts + diary entries linked to a project."""
