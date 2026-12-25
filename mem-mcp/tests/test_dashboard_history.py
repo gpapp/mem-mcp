@@ -475,6 +475,149 @@ out.historyCalls = __historyCalls;
         self.assertEqual(out["restores"], 0)
         self.assertEqual(out["historyCalls"], [])
 
+    def test_restore_repaints_filter_controls(self):
+        out = _run_node(r"""
+_bootMemories = Promise.resolve();
+_bootDiary = Promise.resolve();
+_calls = [];
+for (const fn of ['renderCategorySidebar', 'renderAlphabetFilter',
+                  'renderGraphCategorySidebar', 'renderClientFilterSelect',
+                  '_applyDiaryPanelState']) {
+  globalThis[fn] = () => _calls.push(fn);
+}
+switchTab = (t) => { activeTab = t; };
+renderMemories = () => {};
+selectFact = () => {};
+clearFactPane = () => {};
+selectDiaryEntry = () => {};
+initRecordHistory();
+const snap = Object.assign(captureSessionState(), {
+  activeCategory: 'Decision', activeLetterFilter: 'B',
+  clientFilter: 'c1', diarySearchQuery: 'review'
+});
+__listeners['win:popstate'].forEach(fn => fn({ state: snap }));
+await new Promise(r => setTimeout(r, 0));
+out.calls = _calls;
+""")
+        self.assertEqual(out["calls"], [
+            'renderCategorySidebar', 'renderAlphabetFilter',
+            'renderGraphCategorySidebar', 'renderClientFilterSelect',
+            '_applyDiaryPanelState',
+        ])
+
+    def test_restore_and_new_navigation_cancel_pending_jump(self):
+        out = _run_node(r"""
+_bootMemories = Promise.resolve();
+_bootDiary = Promise.resolve();
+_cancelled = 0;
+_jumpCalls = [];
+cancelPendingJump = () => { _cancelled++; };
+jumpToMemory = (id) => _jumpCalls.push(id);
+switchTab = (t) => { activeTab = t; };
+renderMemories = () => {};
+selectFact = () => {};
+clearFactPane = () => {};
+selectDiaryEntry = () => {};
+initRecordHistory();
+__listeners['win:popstate'].forEach(fn => fn({ state: captureSessionState() }));
+await new Promise(r => setTimeout(r, 0));
+await handleNavClick({ target: { closest: () =>
+  ({ dataset: { navKind: 'fact', navId: 'f2' } }) } });
+out.cancelled = _cancelled;
+out.jumps = _jumpCalls;
+""")
+        self.assertEqual(out["cancelled"], 2)
+        self.assertEqual(out["jumps"], ["f2"])
+
+    def test_jump_to_memory_timer_is_cancellable(self):
+        self.assertIn("let _jumpSelectTimer = null;", FACT_PANE)
+        self.assertIn("function cancelPendingJump()", FACT_PANE)
+        self.assertIn("clearTimeout(_jumpSelectTimer)", FACT_PANE)
+        self.assertIn("_jumpSelectTimer = setTimeout(() => {", FACT_PANE)
+        self.assertIn("selectFact(targetId);", FACT_PANE)
+        self.assertIn("if (typeof cancelPendingJump === 'function') cancelPendingJump();", CORE)
+
+    def test_superseded_hashchange_restores_do_not_replace_history_state(self):
+        out = _run_node(r"""
+let resolveBoot;
+_bootMemories = new Promise(r => { resolveBoot = r; });
+_bootDiary = Promise.resolve();
+_tabs = [];
+switchTab = (t) => { _tabs.push(t); activeTab = t; };
+renderMemories = () => {};
+selectFact = (id) => { selectedFactId = id; };
+clearFactPane = () => {};
+selectDiaryEntry = (id) => { activeDiaryId = id; };
+initRecordHistory();
+location.hash = '#record/fact/f1';
+__listeners['win:hashchange'].forEach(fn => fn());
+location.hash = '#record/diary/d2';
+__listeners['win:hashchange'].forEach(fn => fn());
+resolveBoot();
+await new Promise(r => setTimeout(r, 10));
+out.tabs = _tabs;
+out.historyCalls = __historyCalls;
+""")
+        self.assertEqual(out["tabs"], ["diary"])
+        self.assertEqual([c[0] for c in out["historyCalls"]], ["replaceState"])
+        self.assertEqual(out["historyCalls"][0][1]["activeDiaryId"], "d2")
+
+    def test_popstate_suppresses_companion_hashchange_then_accepts_next(self):
+        out = _run_node(r"""
+_bootMemories = Promise.resolve();
+_bootDiary = Promise.resolve();
+_tabs = [];
+switchTab = (t) => { _tabs.push(t); activeTab = t; };
+renderMemories = () => {};
+selectFact = () => {};
+clearFactPane = () => {};
+selectDiaryEntry = () => {};
+location.hash = '';
+initRecordHistory();
+location.hash = '#record/fact/f1';
+const snap = Object.assign(captureSessionState(), {
+  activeTab: 'memories', selectedFactId: 'f1'
+});
+__listeners['win:popstate'].forEach(fn => fn({ state: snap }));
+__listeners['win:hashchange'].forEach(fn => fn());
+await new Promise(r => setTimeout(r, 0));
+out.tabsAfterSuppressed = _tabs.slice();
+out.historyCalls = __historyCalls.slice();
+location.hash = '#record/diary/d2';
+__listeners['win:hashchange'].forEach(fn => fn());
+await new Promise(r => setTimeout(r, 0));
+out.tabsAfterGenuine = _tabs.slice();
+""")
+        self.assertEqual(out["tabsAfterSuppressed"], ["memories"])
+        self.assertEqual(out["historyCalls"], [])
+        self.assertEqual(out["tabsAfterGenuine"], ["memories", "diary"])
+
+    def test_restoring_diary_without_selection_clears_detail_pane(self):
+        out = _run_node(r"""
+_bootMemories = Promise.resolve();
+_bootDiary = Promise.resolve();
+_calls = { diary: [], clear: [] };
+switchTab = (t) => { activeTab = t; };
+renderMemories = () => {};
+selectFact = () => {};
+clearFactPane = () => {};
+selectDiaryEntry = (id) => _calls.diary.push(id);
+clearDiaryView = () => _calls.clear.push(true);
+initRecordHistory();
+const snap = Object.assign(captureSessionState(), {
+  activeTab: 'diary', activeDiaryId: null, diarySearchQuery: 'standup'
+});
+__listeners['win:popstate'].forEach(fn => fn({ state: snap }));
+await new Promise(r => setTimeout(r, 0));
+out.calls = _calls;
+out.activeDiaryId = activeDiaryId;
+out.diaryQuery = __el('diary-search-input').value;
+""")
+        self.assertEqual(out["calls"], {"diary": [], "clear": [True]})
+        self.assertIsNone(out["activeDiaryId"])
+        self.assertEqual(out["diaryQuery"], "standup")
+        self.assertIn("function clearDiaryView()", DIARY)
+
 
 if __name__ == "__main__":
     unittest.main()

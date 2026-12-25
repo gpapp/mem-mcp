@@ -480,6 +480,8 @@
     const kind = target.dataset.navKind;
     const id = target.dataset.navId;
     if ((kind !== 'fact' && kind !== 'diary') || !id) return;
+    // A previous link click's deferred selection must not land after this one.
+    if (typeof cancelPendingJump === 'function') cancelPendingJump();
     if (_bootMemories) await _bootMemories;
     if (_bootDiary) await _bootDiary;
     if (kind === 'fact') {
@@ -500,6 +502,26 @@
 
   let _historyRestoreToken = 0;
   let _historyPopped = false;
+  let _historyPoppedTimer = null;
+
+  function _armPoppedGuard() {
+    _historyPopped = true;
+    if (_historyPoppedTimer) clearTimeout(_historyPoppedTimer);
+    _historyPoppedTimer = setTimeout(() => {
+      _historyPopped = false;
+      _historyPoppedTimer = null;
+    }, 0);
+  }
+
+  function _consumePoppedGuard() {
+    if (!_historyPopped) return false;
+    _historyPopped = false;
+    if (_historyPoppedTimer) {
+      clearTimeout(_historyPoppedTimer);
+      _historyPoppedTimer = null;
+    }
+    return true;
+  }
 
   function _navDestinationState(dest) {
     const state = captureSessionState();
@@ -512,6 +534,8 @@
   // Single restore path for popstate, hashchange and boot deep links. Never
   // writes history: every entry's state is already the snapshot to restore.
   async function restoreHistoryState(state) {
+    // A link click's deferred selectFact must not outlive a Back/Forward.
+    if (typeof cancelPendingJump === 'function') cancelPendingJump();
     const token = ++_historyRestoreToken;
     if (_bootMemories) await _bootMemories;
     if (_bootDiary) await _bootDiary;
@@ -520,16 +544,29 @@
     applySessionState(snapshot);
     const tab = snapshot.activeTab || 'memories';
     switchTab(tab);
+    // Filter controls paint from the same globals on their own cadence, so
+    // restoring the snapshot must repaint them too: otherwise Back restores
+    // the filtered list while the chips and scope button still show the
+    // cleared filters left by jumpToMemory.
+    if (typeof renderCategorySidebar === 'function') renderCategorySidebar();
+    if (typeof renderAlphabetFilter === 'function') renderAlphabetFilter();
+    if (typeof renderGraphCategorySidebar === 'function') renderGraphCategorySidebar();
+    if (typeof renderClientFilterSelect === 'function') renderClientFilterSelect();
+    else if (typeof _cfUpdateBtn === 'function') _cfUpdateBtn();
+    if (typeof _applyDiaryPanelState === 'function') _applyDiaryPanelState();
     if (tab === 'memories') {
       renderMemories();
       if (snapshot.selectedFactId) selectFact(snapshot.selectedFactId);
       else clearFactPane();
-    } else if (tab === 'diary' && snapshot.activeDiaryId) {
-      selectDiaryEntry(snapshot.activeDiaryId);
+    } else if (tab === 'diary') {
+      if (snapshot.activeDiaryId) selectDiaryEntry(snapshot.activeDiaryId);
+      else if (typeof clearDiaryView === 'function') clearDiaryView();
     }
+    return token;
   }
 
-  function _replaceResolvedHistoryState() {
+  function _replaceResolvedHistoryState(expectedToken) {
+    if (expectedToken === undefined || expectedToken !== _historyRestoreToken) return;
     try {
       history.replaceState(captureSessionState(), '', location.href);
     } catch(e) {
@@ -541,12 +578,11 @@
     window.addEventListener('popstate', (e) => {
       // Back/Forward also fires hashchange when the fragment changes; the
       // popstate snapshot is authoritative, so suppress that hashchange.
-      _historyPopped = true;
-      setTimeout(() => { _historyPopped = false; }, 0);
+      _armPoppedGuard();
       restoreHistoryState(e && e.state);
     });
     window.addEventListener('hashchange', () => {
-      if (_historyPopped) return;
+      if (_consumePoppedGuard()) return;
       const dest = parseNavHash(location.hash);
       if (!dest) return;  // #setup-connect and other anchors are not record nav
       restoreHistoryState(_navDestinationState(dest)).then(_replaceResolvedHistoryState);

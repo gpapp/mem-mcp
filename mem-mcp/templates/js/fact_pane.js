@@ -1186,7 +1186,16 @@
     `;
   }
 
+  let _jumpSelectTimer = null;
+  function cancelPendingJump() {
+    if (_jumpSelectTimer !== null) {
+      clearTimeout(_jumpSelectTimer);
+      _jumpSelectTimer = null;
+    }
+  }
+
   function jumpToMemory(targetId) {
+    cancelPendingJump();
     switchTab('memories');
     const m = memories.find(x => x.id === targetId);
     if (m && typeof activeCategory !== 'undefined' && activeCategory !== null && activeCategory !== m.category) {
@@ -1197,7 +1206,10 @@
     activeLetterFilter = null;
     renderMemories();
     renderAlphabetFilter();
-    setTimeout(() => selectFact(targetId), 100);
+    _jumpSelectTimer = setTimeout(() => {
+      _jumpSelectTimer = null;
+      selectFact(targetId);
+    }, 100);
   }
 
   // A vis focus() lands the node at canvas-centre + offset.x, so a negative x

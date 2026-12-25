@@ -465,6 +465,18 @@
     renderDiaryEntryView(entry);
   }
 
+  function clearDiaryView() {
+    activeDiaryId = null;
+    renderDiaryMonthPager();
+    renderDiarySidebar();
+    saveSessionState();
+    document.getElementById('diary-editor').style.display = 'none';
+    document.getElementById('diary-viewer').style.display = 'block';
+    const viewEl = document.getElementById('diary-view-content');
+    viewEl.classList.remove('empty');
+    viewEl.innerHTML = '<p class="empty">No entry selected.</p>';
+  }
+
   function renderDiaryEntryView(entry) {
     const viewEl = document.getElementById('diary-view-content');
     viewEl.classList.remove('empty');
