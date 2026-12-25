@@ -739,6 +739,232 @@ out.diaryQuery = __el('diary-search-input').value;
         self.assertEqual(out["diaryQuery"], "standup")
         self.assertIn("function clearDiaryView()", DIARY)
 
+    def test_context_deep_link_restores_client_selection_after_load(self):
+        out = _run_node(r"""
+loadMemories = async () => {};
+loadDiary = async () => {};
+location.hash = '#context/ctx1';
+location.href = 'http://localhost/gui#context/ctx1';
+_bootMemories = Promise.resolve();
+_bootDiary = Promise.resolve();
+_order = [];
+switchTab = (t) => { activeTab = t; _order.push('tab:' + t); };
+loadClients = async () => { _order.push('loadClients'); };
+selectContext = (ctx, cli) => { _order.push('context:' + ctx); selectedContextId = ctx; selectedClientId = cli || 'c1'; };
+selectClient = (id) => { _order.push('client:' + id); selectedClientId = id; };
+renderMemories = () => {};
+selectFact = () => {};
+clearFactPane = () => {};
+selectDiaryEntry = () => {};
+seedHistoryState();
+initRecordHistory();
+await new Promise(r => setTimeout(r, 10));
+out.order = _order;
+out.state = captureSessionState();
+out.urls = __historyCalls.map(c => c[0] + ':' + c[2]);
+""")
+        self.assertEqual(out["order"], ["tab:clients", "loadClients", "context:ctx1"])
+        self.assertEqual(out["state"]["activeTab"], "clients")
+        self.assertEqual(out["state"]["selectedContextId"], "ctx1")
+        self.assertEqual(out["state"]["selectedClientId"], "c1")
+        self.assertEqual(out["urls"][-1], "replaceState:http://localhost/gui#context/ctx1")
+
+    def test_live_transcription_and_subtab_hashes_restore_muted(self):
+        out = _run_node(r"""
+loadMemories = async () => {};
+loadDiary = async () => {};
+loadLiveLanguages = async () => {};
+loadLive = async () => {};
+_calls = [];
+switchTab = (t) => { activeTab = t; };
+switchLiveTab = (tab, opts) => { _calls.push(['liveTab', tab, !!(opts && opts.silent)]); liveTab = tab; };
+openLiveTranscription = async (id, opts) => { _calls.push(['open', id, !!(opts && opts.background)]); activeLiveTranscriptionId = id; };
+_bootMemories = Promise.resolve();
+_bootDiary = Promise.resolve();
+location.hash = '#live/lt1/notes';
+location.href = 'http://localhost/gui#live/lt1/notes';
+initRecordHistory();
+await new Promise(r => setTimeout(r, 10));
+out.calls = _calls;
+out.state = captureSessionState();
+out.historyCalls = __historyCalls;
+""")
+        self.assertEqual(out["state"]["activeTab"], "live")
+        self.assertEqual(out["state"]["activeLiveTranscriptionId"], "lt1")
+        self.assertEqual(out["state"]["liveTab"], "notes")
+        self.assertIn(["liveTab", "notes", True], out["calls"])
+        self.assertIn(["open", "lt1", True], out["calls"])
+        self.assertEqual([c[0] for c in out["historyCalls"]], ["replaceState"])
+
+    def test_service_subtab_hash_restores_without_push(self):
+        out = _run_node(r"""
+loadMemories = async () => {};
+loadDiary = async () => {};
+_calls = [];
+switchServiceTab = (tab) => { _calls.push(tab); serviceTab = tab; };
+switchTab = (t) => { activeTab = t; if (t === 'service') switchServiceTab(serviceTab); };
+_bootMemories = Promise.resolve();
+_bootDiary = Promise.resolve();
+location.hash = '#tab/service/backup';
+location.href = 'http://localhost/gui#tab/service/backup';
+initRecordHistory();
+await new Promise(r => setTimeout(r, 10));
+out.calls = _calls;
+out.state = captureSessionState();
+out.historyCalls = __historyCalls;
+""")
+        self.assertEqual(out["calls"], ["backup"])
+        self.assertEqual(out["state"]["activeTab"], "service")
+        self.assertEqual(out["state"]["serviceTab"], "backup")
+        self.assertEqual([c[0] for c in out["historyCalls"]], ["replaceState"])
+
+    def test_unrelated_navigation_during_boot_restore_await_is_not_suppressed(self):
+        out = _run_node(r"""
+let resolveBoot;
+_bootMemories = new Promise(r => { resolveBoot = r; });
+_bootDiary = Promise.resolve();
+switchTab = (t) => { activeTab = t; };
+renderMemories = () => {};
+selectFact = (id) => { selectedFactId = id; };
+clearFactPane = () => {};
+selectDiaryEntry = () => {};
+seedHistoryState();
+__historyCalls.length = 0;
+location.hash = '#record/fact/f1';
+location.href = 'http://localhost/gui#record/fact/f1';
+initRecordHistory();
+activeTab = 'diary';
+pushViewHistory();
+out.duringBoot = __historyCalls.map(c => c[0] + ':' + c[2]);
+resolveBoot();
+await new Promise(r => setTimeout(r, 10));
+out.historyCalls = __historyCalls.map(c => c[0] + ':' + c[2]);
+out.state = captureSessionState();
+""")
+        self.assertEqual(out["duringBoot"], ["pushState:#tab/diary"])
+        self.assertEqual(out["historyCalls"], [
+            "pushState:#tab/diary",
+            "replaceState:http://localhost/gui#record/fact/f1",
+        ])
+        self.assertEqual(out["state"]["activeTab"], "memories")
+        self.assertEqual(out["state"]["selectedFactId"], "f1")
+
+    def test_unrelated_navigation_during_client_load_await_is_not_suppressed(self):
+        out = _run_node(r"""
+let resolveClients;
+loadMemories = async () => {};
+loadDiary = async () => {};
+loadClients = () => new Promise(r => { resolveClients = r; });
+switchTab = (t) => { activeTab = t; };
+renderMemories = () => {};
+selectFact = () => {};
+clearFactPane = () => {};
+selectDiaryEntry = () => {};
+selectContext = (ctx, cli) => {
+  selectedContextId = ctx;
+  selectedClientId = cli || 'c1';
+  pushViewHistory();
+};
+_bootMemories = Promise.resolve();
+_bootDiary = Promise.resolve();
+seedHistoryState();
+__historyCalls.length = 0;
+location.hash = '#context/ctx1';
+location.href = 'http://localhost/gui#context/ctx1';
+initRecordHistory();
+await new Promise(r => setTimeout(r, 0));
+activeTab = 'diary';
+pushViewHistory();
+out.duringLoad = __historyCalls.map(c => c[0] + ':' + c[2]);
+resolveClients();
+await new Promise(r => setTimeout(r, 10));
+out.historyCalls = __historyCalls.map(c => c[0] + ':' + c[2]);
+""")
+        self.assertEqual(out["duringLoad"], ["pushState:#tab/diary"])
+        self.assertEqual(out["historyCalls"], [
+            "pushState:#tab/diary",
+            "replaceState:http://localhost/gui#context/ctx1",
+        ])
+
+
+class NavDestinationStateTest(unittest.TestCase):
+    def test_builds_every_parse_shape(self):
+        out = _run_node(r"""
+const base = {
+  activeTab: 'memories',
+  selectedFactId: 'f1', activeDiaryId: 'd1',
+  selectedClientId: 'c1', selectedContextId: 'ctx1',
+  serviceTab: 'audit', liveTab: 'notes',
+  activeLiveTranscriptionId: 'lt1',
+};
+const stateFor = (dest) => {
+  applySessionState(base);
+  return _navDestinationState(dest);
+};
+out.fact = stateFor({kind: 'fact', id: 'f2'});
+out.diary = stateFor({kind: 'diary', id: 'd2'});
+out.client = stateFor({kind: 'client', id: 'c2'});
+out.contextOther = stateFor({kind: 'context', id: 'ctx2'});
+out.contextSame = stateFor({kind: 'context', id: 'ctx1'});
+out.liveDefault = stateFor({kind: 'live', id: 'lt2', tab: 'transcription'});
+out.liveNotes = stateFor({kind: 'live', id: 'lt2', tab: 'notes'});
+out.tabMemories = stateFor({kind: 'tab', tab: 'memories', sub: null});
+out.tabDiary = stateFor({kind: 'tab', tab: 'diary', sub: null});
+out.tabClients = stateFor({kind: 'tab', tab: 'clients', sub: null});
+out.tabLive = stateFor({kind: 'tab', tab: 'live', sub: 'notes'});
+out.tabService = stateFor({kind: 'tab', tab: 'service', sub: 'backup'});
+out.tabGraph = stateFor({kind: 'tab', tab: 'graph', sub: null});
+""")
+        self.assertEqual(
+            (out["fact"]["activeTab"], out["fact"]["selectedFactId"], out["fact"]["activeDiaryId"]),
+            ("memories", "f2", None),
+        )
+        self.assertEqual(
+            (out["diary"]["activeTab"], out["diary"]["activeDiaryId"], out["diary"]["selectedFactId"]),
+            ("diary", "d2", None),
+        )
+        self.assertEqual(
+            (out["client"]["activeTab"], out["client"]["selectedClientId"], out["client"]["selectedContextId"]),
+            ("clients", "c2", None),
+        )
+        self.assertEqual(
+            (out["contextOther"]["activeTab"], out["contextOther"]["selectedContextId"], out["contextOther"]["selectedClientId"]),
+            ("clients", "ctx2", None),
+        )
+        self.assertEqual(
+            (out["contextSame"]["selectedContextId"], out["contextSame"]["selectedClientId"]),
+            ("ctx1", "c1"),
+        )
+        self.assertEqual(
+            (out["liveDefault"]["activeTab"], out["liveDefault"]["activeLiveTranscriptionId"], out["liveDefault"]["liveTab"]),
+            ("live", "lt2", "transcription"),
+        )
+        self.assertEqual(
+            (out["liveNotes"]["activeLiveTranscriptionId"], out["liveNotes"]["liveTab"]),
+            ("lt2", "notes"),
+        )
+        self.assertEqual(
+            (out["tabMemories"]["activeTab"], out["tabMemories"]["selectedFactId"], out["tabMemories"]["activeDiaryId"]),
+            ("memories", None, "d1"),
+        )
+        self.assertEqual(
+            (out["tabDiary"]["activeTab"], out["tabDiary"]["activeDiaryId"], out["tabDiary"]["selectedFactId"]),
+            ("diary", None, "f1"),
+        )
+        self.assertEqual(
+            (out["tabClients"]["activeTab"], out["tabClients"]["selectedClientId"], out["tabClients"]["selectedContextId"]),
+            ("clients", None, None),
+        )
+        self.assertEqual(
+            (out["tabLive"]["activeTab"], out["tabLive"]["liveTab"], out["tabLive"]["activeLiveTranscriptionId"]),
+            ("live", "notes", None),
+        )
+        self.assertEqual(
+            (out["tabService"]["activeTab"], out["tabService"]["serviceTab"]),
+            ("service", "backup"),
+        )
+        self.assertEqual(out["tabGraph"]["activeTab"], "graph")
+
 
 if __name__ == "__main__":
     unittest.main()

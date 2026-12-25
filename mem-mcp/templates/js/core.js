@@ -559,15 +559,6 @@
     }
   }
 
-  async function _muteHistoryAsync(fn) {
-    _historySuppress += 1;
-    try {
-      return await fn();
-    } finally {
-      _historySuppress -= 1;
-    }
-  }
-
   // Central history writer: tab and selection changes push one canonical entry
   // per distinct view, and composite navigation mutes intermediate pushes.
   function pushViewHistory() {
@@ -644,25 +635,68 @@
 
   function _navDestinationState(dest) {
     const state = captureSessionState();
-    state.activeTab = dest.kind === 'fact' ? 'memories' : 'diary';
-    state.selectedFactId = dest.kind === 'fact' ? dest.id : null;
-    state.activeDiaryId = dest.kind === 'diary' ? dest.id : null;
+    if (dest.kind === 'fact' || dest.kind === 'diary') {
+      state.activeTab = dest.kind === 'fact' ? 'memories' : 'diary';
+      state.selectedFactId = dest.kind === 'fact' ? dest.id : null;
+      state.activeDiaryId = dest.kind === 'diary' ? dest.id : null;
+      return state;
+    }
+    if (dest.kind === 'client') {
+      state.activeTab = 'clients';
+      state.selectedClientId = dest.id;
+      state.selectedContextId = null;
+      return state;
+    }
+    if (dest.kind === 'context') {
+      const sameContext = state.selectedContextId === dest.id;
+      state.activeTab = 'clients';
+      state.selectedContextId = dest.id;
+      // Keep the client only when the current snapshot already pairs this
+      // project with it; otherwise restore resolves the owning client from
+      // loadClients()/selectContext().
+      if (!sameContext) state.selectedClientId = null;
+      return state;
+    }
+    if (dest.kind === 'live') {
+      state.activeTab = 'live';
+      state.activeLiveTranscriptionId = dest.id;
+      state.liveTab = dest.tab || 'transcription';
+      return state;
+    }
+    if (dest.kind === 'tab') {
+      state.activeTab = dest.tab;
+      if (dest.sub) {
+        if (dest.tab === 'service') state.serviceTab = dest.sub;
+        else if (dest.tab === 'live') state.liveTab = dest.sub;
+      }
+      if (dest.tab === 'memories') state.selectedFactId = null;
+      else if (dest.tab === 'diary') state.activeDiaryId = null;
+      else if (dest.tab === 'clients') {
+        state.selectedClientId = null;
+        state.selectedContextId = null;
+      } else if (dest.tab === 'live') state.activeLiveTranscriptionId = null;
+    }
     return state;
   }
 
   // Single restore path for popstate, hashchange and boot deep links. Never
   // writes history: every entry's state is already the snapshot to restore.
   async function restoreHistoryState(state) {
-    return _muteHistoryAsync(async () => {
-      // A link click's deferred selectFact must not outlive a Back/Forward.
-      if (typeof cancelPendingJump === 'function') cancelPendingJump();
-      const token = ++_historyRestoreToken;
-      if (_bootMemories) await _bootMemories;
-      if (_bootDiary) await _bootDiary;
-      if (token !== _historyRestoreToken) return;
-      const snapshot = state || captureSessionState();
+    // A link click's deferred selectFact must not outlive a Back/Forward.
+    if (typeof cancelPendingJump === 'function') cancelPendingJump();
+    const token = ++_historyRestoreToken;
+    // Boot awaits run before muting: a slow initial load must not hold the
+    // global suppression counter while unrelated user navigation runs.
+    if (_bootMemories) await _bootMemories;
+    if (_bootDiary) await _bootDiary;
+    if (token !== _historyRestoreToken) return;
+    const snapshot = state || captureSessionState();
+    const tab = snapshot.activeTab || 'memories';
+    // Keep suppression narrow: only the synchronous restore calls below are
+    // muted, so awaits (loadClients/openLiveTranscription) do not swallow an
+    // unrelated user navigation that happens while they are in flight.
+    _muteHistory(() => {
       applySessionState(snapshot);
-      const tab = snapshot.activeTab || 'memories';
       switchTab(tab);
       // Filter controls paint from the same globals on their own cadence, so
       // restoring the snapshot must repaint them too: otherwise Back restores
@@ -676,15 +710,42 @@
       if (typeof _applyDiaryPanelState === 'function') _applyDiaryPanelState();
       if (tab === 'memories') {
         renderMemories();
-        if (snapshot.selectedFactId) selectFact(snapshot.selectedFactId);
+        if (snapshot.selectedFactId) selectFact(snapshot.selectedFactId, {history: false});
         else clearFactPane();
       } else if (tab === 'diary') {
-        if (snapshot.activeDiaryId) selectDiaryEntry(snapshot.activeDiaryId);
+        if (snapshot.activeDiaryId) selectDiaryEntry(snapshot.activeDiaryId, {history: false});
         else if (typeof clearDiaryView === 'function') clearDiaryView();
       }
-      _historyEntryHash = _canonicalViewHash(captureSessionState());
-      return token;
     });
+    if (tab === 'clients') {
+      if (typeof loadClients === 'function') {
+        try { await loadClients(); } catch(e) { /* loadClients reports its own error */ }
+      }
+      if (token !== _historyRestoreToken) return;
+      _muteHistory(() => {
+        if (snapshot.selectedContextId && typeof selectContext === 'function') {
+          selectContext(snapshot.selectedContextId, snapshot.selectedClientId || null);
+        } else if (snapshot.selectedClientId && typeof selectClient === 'function') {
+          selectClient(snapshot.selectedClientId);
+        } else {
+          const layout = document.querySelector('.clients-layout');
+          if (layout) layout.classList.remove('detail-open');
+        }
+      });
+    } else if (tab === 'live') {
+      _muteHistory(() => {
+        if (typeof switchLiveTab === 'function') {
+          switchLiveTab(snapshot.liveTab || 'transcription', {silent: true});
+        }
+      });
+      if (snapshot.activeLiveTranscriptionId &&
+          typeof openLiveTranscription === 'function') {
+        await openLiveTranscription(snapshot.activeLiveTranscriptionId, {background: true});
+        if (token !== _historyRestoreToken) return;
+      }
+    }
+    _historyEntryHash = _canonicalViewHash(captureSessionState());
+    return token;
   }
 
   function _replaceResolvedHistoryState(expectedToken) {
@@ -694,6 +755,7 @@
     } catch(e) {
       // Sandboxed contexts may refuse the History API; navigation still works.
     }
+    _historyEntryHash = _canonicalViewHash(captureSessionState());
   }
 
   function initRecordHistory() {
