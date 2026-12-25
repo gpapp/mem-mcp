@@ -703,18 +703,12 @@
     } catch(e) { el.innerHTML = '<p class="empty">⚠️ Could not load.</p>'; }
   }
 
-  // A brief is a document, not a panel, so it gets a modal rather than a row.
-  // It is also a read the server may take seconds over on a cold model, which
-  // is why the modal opens with the plain heading already in it: a modal that
-  // appears to do nothing for ten seconds gets closed and reported as broken.
-  // The brief is a job now, so the modal also tracks which scope it is showing
-  // and updates its status line from the job's SSE events.
-  let briefJobScope = null;  // {type, id, jobId} while a brief modal is open
+  // A brief is a job now, so the panel tracks which scope it is showing and
+  // updates its inline status/result area from the job's SSE events.
+  let briefJobScope = null;  // {type, id, jobId} while a brief is active
 
   function _closeScopeBrief() {
     briefJobScope = null;
-    const el = document.getElementById('scope-brief-modal');
-    if (el) el.remove();
   }
 
   function setBriefStatus(phase, detail) {

@@ -26,24 +26,11 @@
   }
 
   async function showScopeBrief(type, id) {
-    _closeScopeBrief();
-    const overlay = document.createElement('div');
-    overlay.id = 'scope-brief-modal';
-    overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:2000;display:flex;align-items:center;justify-content:center;';
-    overlay.innerHTML = `
-      <div style="background:var(--surface);border:1px solid var(--border);border-radius:10px;
-                  padding:1.5rem 2rem;min-width:340px;max-width:820px;width:94%;max-height:90vh;
-                  display:flex;flex-direction:column;box-shadow:0 8px 32px rgba(0,0,0,.3);">
-        <div style="font-weight:700;font-size:1rem;margin-bottom:1rem;">📋 Brief</div>
-        <div id="scope-brief-status" style="font-size:.8rem;color:var(--muted);margin-bottom:.6rem;max-height:10rem;overflow-y:auto;"></div>
-        <div id="scope-brief-body" class="markdown-body"
-             style="font-size:.875rem;overflow-y:auto;min-height:0;flex:1;"></div>
-        <div style="margin-top:1.2rem;display:flex;gap:.5rem;justify-content:flex-end;">
-          <button class="btn btn-ghost btn-sm" onclick="_closeScopeBrief()">Close</button>
-        </div>
-      </div>`;
-    overlay.addEventListener('click', e => { if (e.target === overlay) _closeScopeBrief(); });
-    document.body.appendChild(overlay);
+    // Render inline in the scope panel (above the tabs), not in a modal.
+    const statusEl = document.getElementById('scope-brief-status');
+    const bodyEl = document.getElementById('scope-brief-body');
+    if (statusEl) statusEl.innerHTML = '';
+    if (bodyEl) bodyEl.innerHTML = '<span style="color:var(--muted);font-size:.8rem;">Starting…</span>';
 
     briefJobScope = { type: type, id: id, jobId: null };
     const scope = briefJobScope;
@@ -61,9 +48,9 @@
       }
     } catch (err) {
       if (briefJobScope !== scope) return;
-      const status = document.getElementById('scope-brief-status');
-      if (status) status.textContent =
-        '⚠️ Could not build the brief: ' + (err && err.detail ? err.detail : err);
+      setBriefStatus('error', (err && err.detail) ? err.detail : String(err));
+      const body = document.getElementById('scope-brief-body');
+      if (body) body.textContent = '⚠️ Could not build the brief: ' + (err && err.detail ? err.detail : err);
     }
   }
 
@@ -97,8 +84,13 @@
       } catch(e) { timeline = null; }
       // The brief is offered on every panel, including one with no items --
       // an engagement with nothing recorded is exactly when a person wants to
-      // read the gap list before walking in.
+      // read the gap list before walking in. Result/status render inline above
+      // the button (no modal) so the brief stays in context.
       const briefHtml = `<div style="padding:.35rem .4rem;border-bottom:1px solid var(--border);">`
+        + `<div id="scope-brief-inline">`
+        +   `<div id="scope-brief-status" style="font-size:.8rem;color:var(--muted);margin-bottom:.4rem;max-height:10rem;overflow-y:auto;"></div>`
+        +   `<div id="scope-brief-body" class="markdown-body" style="font-size:.84rem;margin-bottom:.5rem;"></div>`
+        + `</div>`
         + `<button class="btn btn-sm btn-ghost" style="padding:.15rem .5rem;font-size:.72rem;"`
         + ` onclick="event.stopPropagation(); showScopeBrief('${type}', '${id}')">📋 Brief</button></div>`;
       const rosterRows = (roster && roster.rows) || [];
